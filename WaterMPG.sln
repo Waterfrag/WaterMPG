@@ -1,0 +1,68 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37614.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WaterMPG", "WaterMPG\WaterMPG.vcxproj", "{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WaterTools", "WaterTools", "{02EA681E-C7D8-13C7-8484-4AC65E1B71E8}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WaterGraphics", "..\WaterTools\WaterGraphics\WaterGraphics.vcxproj", "{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WaterUI", "..\WaterTools\WaterUI\WaterUI.vcxproj", "{DD187030-E636-44C0-A9DA-79F22F872B23}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WaterUtils", "..\WaterTools\WaterUtils\WaterUtils.vcxproj", "{8A1F1852-C1D2-45E3-8D52-63C2662910F9}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Debug|x86 = Debug|x86
+		Release|x64 = Release|x64
+		Release|x86 = Release|x86
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Debug|x64.ActiveCfg = Debug|x64
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Debug|x64.Build.0 = Debug|x64
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Debug|x86.ActiveCfg = Debug|Win32
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Debug|x86.Build.0 = Debug|Win32
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Release|x64.ActiveCfg = Release|x64
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Release|x64.Build.0 = Release|x64
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Release|x86.ActiveCfg = Release|Win32
+		{1EC091E5-F4F7-4B3E-8B6D-40C42EBA29D7}.Release|x86.Build.0 = Release|Win32
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Debug|x64.ActiveCfg = Debug|x64
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Debug|x64.Build.0 = Debug|x64
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Debug|x86.ActiveCfg = Debug|Win32
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Debug|x86.Build.0 = Debug|Win32
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Release|x64.ActiveCfg = Release|x64
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Release|x64.Build.0 = Release|x64
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Release|x86.ActiveCfg = Release|Win32
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA}.Release|x86.Build.0 = Release|Win32
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Debug|x64.ActiveCfg = Debug|x64
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Debug|x64.Build.0 = Debug|x64
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Debug|x86.ActiveCfg = Debug|Win32
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Debug|x86.Build.0 = Debug|Win32
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Release|x64.ActiveCfg = Release|x64
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Release|x64.Build.0 = Release|x64
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Release|x86.ActiveCfg = Release|Win32
+		{DD187030-E636-44C0-A9DA-79F22F872B23}.Release|x86.Build.0 = Release|Win32
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Debug|x64.ActiveCfg = Debug|x64
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Debug|x64.Build.0 = Debug|x64
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Debug|x86.ActiveCfg = Debug|Win32
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Debug|x86.Build.0 = Debug|Win32
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Release|x64.ActiveCfg = Release|x64
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Release|x64.Build.0 = Release|x64
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Release|x86.ActiveCfg = Release|Win32
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9}.Release|x86.Build.0 = Release|Win32
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{9EE89DA9-1CF3-42ED-96EF-7D75D5D5B5BA} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
+		{DD187030-E636-44C0-A9DA-79F22F872B23} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
+		{8A1F1852-C1D2-45E3-8D52-63C2662910F9} = {02EA681E-C7D8-13C7-8484-4AC65E1B71E8}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {5D13F71B-F3FB-4CD1-A0A7-0559B5A927A1}
+	EndGlobalSection
+EndGlobal
