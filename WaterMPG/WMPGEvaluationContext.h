@@ -88,6 +88,13 @@ class WMPGEvaluationContext
 		double m_goalShrinkMatches = 5.0;
 		double m_ratingShrinkMatches = 3.0;
 		std::array<double, WMPG_POSITION_COUNT> m_ratingShrinkFactor = { 1.0, 1.0, 1.0, 1.0 };
+		double m_luckRemoval = 0.0;
+		std::array<double, WMPG_POSITION_COUNT> m_luckConceded = { 0.75, 0.52, 0.26, 0.16 };
+		std::array<double, WMPG_POSITION_COUNT> m_luckScored = { 0.15, 0.25, 0.25, 0.22 };
+		// Score de chaque match joue : (club, journee) -> (buts marques, buts encaisses, adversaire).
+		struct MatchResult { double goalsFor = 0.0, goalsAgainst = 0.0; std::string opponentId; };
+		std::map<std::pair<std::string, int>, MatchResult> m_results;
+		double m_leagueGoals = 1.3;
 		double m_clubShrinkMatches = 6.0;
 		double m_clubPreviousSeasonWeight = 0.35;
 		double m_penaltyWeight = 1.0;

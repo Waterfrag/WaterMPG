@@ -106,6 +106,9 @@ void WMPGSquadPanel::DrawContent()
 
 				ImGui::TableSetColumnIndex(1);
 				ImGui::Text("%.3f", entry.points);
+				if (entry.targets > 0 && entry.idealPoints != entry.points && ImGui::IsItemHovered())
+					ImGui::SetTooltip("%.3f pts si toutes les encheres sont remportees ; %.1f encheres sur %d remportees en moyenne, effectif complete ensuite avec les credits rendus.",
+						entry.idealPoints, entry.expectedWins, entry.targets);
 				ImGui::TableSetColumnIndex(2);
 				if (entry.tie) ImGui::TextUnformatted("=");
 				if (entry.tie && ImGui::IsItemHovered()) ImGui::SetTooltip("A egalite avec le premier : ecart inferieur au bruit de simulation.");
@@ -181,7 +184,12 @@ void WMPGSquadPanel::DrawContent()
 		ImGui::Text("%d", player.quotation);
 
 		ImGui::TableSetColumnIndex(5);
-		ImGui::Text("%d", pick.price);
+		if (!pick.owned && pick.winProbability < 1.0)
+			{
+			ImGui::Text("%d (%.0f%%)", pick.price, pick.winProbability * 100.0);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Chance de remporter le joueur avec cette mise (encheres observees sur MPGStats).");
+			}
+		else ImGui::Text("%d", pick.price);
 
 		ImGui::TableSetColumnIndex(6);
 		if (pick.owned) ImGui::TextDisabled("-");

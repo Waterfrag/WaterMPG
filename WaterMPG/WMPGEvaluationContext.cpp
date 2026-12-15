@@ -56,6 +56,21 @@ void WMPGEvaluationContext::DeclareParameters(WMPGParameterSet& parameters)
 		parameters.AddFloat(std::string("data.ratingShrinkFactor.") + key, std::string("Lissage note : facteur ") + key, 1.0, 0.0, 30.0,
 			"Multiplie le lissage de la note pour ce poste. Plus la note du poste est imprevisible d'apres la moyenne du joueur, plus il faut "
 			"la tirer vers la moyenne du poste (gardien surtout : sa note depend de sa defense).");
+	parameters.AddFloat("data.luckRemoval", "Chance du club retiree de la note", 0.0, 0.0, 1.0,
+		"Part retiree de la note moyenne (saison en cours) de l'effet des buts encaisses et marques par son club au-dela de son niveau : "
+		"un gardien dont la defense a peu encaisse n'est pas forcement meilleur. 0 = note brute, 1 = correction complete.");
+	{
+	const double conceded[] = { 0.75, 0.52, 0.26, 0.16 };
+	const double scored[] = { 0.15, 0.25, 0.25, 0.22 };
+	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+		{
+		const std::string key(1, "GDMA"[position]);
+		parameters.AddFloat("data.luckConceded." + key, "Chance : note par but encaisse " + key, conceded[position], 0.0, 1.5,
+			"Note perdue pour chaque but encaisse par son club (sert a retirer la chance du club ; backtest : G 0,75, D 0,52, M 0,26, A 0,16).");
+		parameters.AddFloat("data.luckScored." + key, "Chance : note par but marque " + key, scored[position], 0.0, 1.5,
+			"Note gagnee pour chaque but marque par son club hors ses buts (sert a retirer la chance du club ; backtest : G 0,15, D 0,25, M 0,25, A 0,22).");
+		}
+	}
 	parameters.AddFloat("data.penaltyWeight", "Poids des penaltys", 1.0, 0.0, 1.0,
 		"Valeur d'un but sur penalty par rapport a un but dans le jeu (0 : ignore les penaltys).");
 	parameters.AddFloat("data.reliableMatchCount", "Matchs pour fiabilite max", 15.0, 1.0, 50.0,
@@ -103,6 +118,12 @@ void WMPGEvaluationContext::Build(const WMPGMercatoDataSet& dataSet, const WMPGP
 	m_ratingShrinkMatches = parameters.Get("data.ratingShrinkMatches");
 	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 		m_ratingShrinkFactor[position] = parameters.Get(std::string("data.ratingShrinkFactor.") + "GDMA"[position]);
+	m_luckRemoval = parameters.Get("data.luckRemoval");
+	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+		{
+		m_luckConceded[position] = parameters.Get(std::string("data.luckConceded.") + "GDMA"[position]);
+		m_luckScored[position] = parameters.Get(std::string("data.luckScored.") + "GDMA"[position]);
+		}
 	m_penaltyWeight = parameters.Get("data.penaltyWeight");
 	m_reliableMatchCount = parameters.Get("data.reliableMatchCount");
 	m_injuredStartFactor = parameters.Get("data.injuredStartFactor");
@@ -114,6 +135,7 @@ void WMPGEvaluationContext::Build(const WMPGMercatoDataSet& dataSet, const WMPGP
 	m_defenderCalendarAttackShare = parameters.Get("club.defenderCalendarAttackShare");
 
 	m_clubs.clear();
+	m_results.clear();
 	m_neutralClub = {};
 	m_neutralClub.windowMatches = dataSet.league.GameweekCount();
 	m_neutralClub.windowKnownMatches = 0;
@@ -148,6 +170,8 @@ void WMPGEvaluationContext::BuildClubStrengths()
 
 		playedGameweeks[fixture.homeClubId].insert(fixture.gameweek);
 		playedGameweeks[fixture.awayClubId].insert(fixture.gameweek);
+		m_results[{ fixture.homeClubId, fixture.gameweek }] = { double(*fixture.homeScore), double(*fixture.awayScore), fixture.awayClubId };
+		m_results[{ fixture.awayClubId, fixture.gameweek }] = { double(*fixture.awayScore), double(*fixture.homeScore), fixture.homeClubId };
 		}
 
 	std::set<std::string> clubIds;
@@ -186,6 +210,7 @@ void WMPGEvaluationContext::BuildClubStrengths()
 
 	const double currentAverage = currentLeague.matches > 0.0 ? currentLeague.goalsFor / currentLeague.matches : DEFAULT_GOALS_PER_TEAM_MATCH;
 	const double previousAverage = previousLeague.matches > 0.0 ? previousLeague.goalsFor / previousLeague.matches : currentAverage;
+	m_leagueGoals = currentAverage;
 
 	for (const std::string& id : clubIds)
 		{
@@ -428,8 +453,31 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 		{
 		const double ratingSample = (hasCurrentRating ? currentPlayed : 0.0) + (hasPreviousRating ? previousPlayed * m_previousSeasonWeight : 0.0);
 
+		// Chance du club retiree (saison en cours) : ecart entre le score de son club dans ses matchs notes et
+		// le niveau habituel du club (son club ce jour-la = l'adversaire de son adversaire, robuste aux transferts).
+		double currentRating = hasCurrentRating ? *current.averageRating : 0.0;
+		if (hasCurrentRating && m_luckRemoval > 0.0)
+			{
+			double luck = 0.0;
+			int count = 0;
+			for (const WMPGPlayerMatchStats& entry : current.matches)
+				{
+				if (!entry.rating) continue;
+				const auto opponent = m_results.find({ entry.opponentClubId, entry.gameweek });
+				if (opponent == m_results.end()) continue;
+				const WMPGClubStrength& club = GetClubStrength(opponent->second.opponentId);
+				const double goalsFor = opponent->second.goalsAgainst;
+				const double goalsAgainst = opponent->second.goalsFor;
+				luck += m_luckConceded[position] * (club.defenseWeakness * m_leagueGoals - goalsAgainst)
+					+ m_luckScored[position] * (goalsFor - club.attack * m_leagueGoals);
+				count++;
+				}
+			if (count > 0)
+				currentRating -= m_luckRemoval * luck / count;
+			}
+
 		const double rating = Blend(
-			hasCurrentRating ? *current.averageRating : 0.0, hasCurrentRating ? currentPlayed : 0.0,
+			currentRating, hasCurrentRating ? currentPlayed : 0.0,
 			hasPreviousRating ? *previous.averageRating : 0.0, hasPreviousRating ? previousPlayed : 0.0,
 			m_previousSeasonWeight);
 

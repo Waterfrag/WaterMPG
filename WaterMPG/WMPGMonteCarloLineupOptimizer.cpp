@@ -53,6 +53,8 @@ namespace
 		double clubShrinkMatches = 30.0;
 		std::array<double, 4> concededSensitivity = { 0.75, 0.52, 0.26, 0.16 };
 		std::array<double, 4> scoredSensitivity = { 0.15, 0.25, 0.25, 0.22 };
+		std::array<double, 4> luckRemoval = { 1.0, 1.0, 1.0, 1.0 };
+		bool linePrior = true;
 		double residualFactor = 0.8;
 		double opponentKeeperMargin = 0.5;
 		double ratingPerGoal = 1.25;
@@ -101,7 +103,9 @@ namespace
 			{
 			s.concededSensitivity[line] = p.Get(std::string("conceded") + LINE_KEYS[line]);
 			s.scoredSensitivity[line] = p.Get(std::string("scored") + LINE_KEYS[line]);
+			s.luckRemoval[line] = p.Get(std::string("luckRemoval") + LINE_KEYS[line]);
 			}
+		s.linePrior = p.GetBool("linePrior");
 		s.ratingPerGoal = p.Get("ratingPerGoal");
 		s.homeGoalFactor = p.Get("homeGoalFactor");
 		s.awayGoalFactor = p.Get("awayGoalFactor");
@@ -165,7 +169,22 @@ namespace
 					away.goalsFor += *fixture.awayScore; away.goalsAgainst += *fixture.homeScore; away.matches += 1.0;
 					totalGoals += *fixture.homeScore + *fixture.awayScore;
 					totalMatches += 2.0;
+					m_results[{ fixture.homeClubId, fixture.gameweek }] = { double(*fixture.homeScore), double(*fixture.awayScore), fixture.awayClubId };
+					m_results[{ fixture.awayClubId, fixture.gameweek }] = { double(*fixture.awayScore), double(*fixture.homeScore), fixture.homeClubId };
 					}
+
+				// Note moyenne de chaque poste dans le championnat (saison en cours).
+				{
+				std::array<double, 4> sum = {}, count = {};
+				for (const WMPGPlayerProfile& player : dataSet.players)
+					if (player.currentSeason.averageRating && player.currentSeason.matchesPlayed > 0)
+						{
+						sum[Line(player.position)] += *player.currentSeason.averageRating * player.currentSeason.matchesPlayed;
+						count[Line(player.position)] += player.currentSeason.matchesPlayed;
+						}
+				for (int line = 0; line < 4; ++line)
+					m_linePrior[line] = count[line] >= 20.0 ? sum[line] / count[line] : settings.defaultRating;
+				}
 
 				m_averageGoals = totalMatches > 0.0 ? totalGoals / totalMatches : 1.3;
 
@@ -332,7 +351,28 @@ namespace
 				double ratingSum = 0.0, ratingSample = 0.0;
 				if (current.averageRating && currentSample > 0.0) { ratingSum += *current.averageRating * currentSample; ratingSample += currentSample; }
 				if (previous && previous->averageRating && previousSample > 0.0) { ratingSum += *previous->averageRating * previousSample * previousWeight; ratingSample += previousSample * previousWeight; }
-				double mean = (ratingSum + m_settings.ratingShrinkMatches * m_settings.defaultRating) / (ratingSample + m_settings.ratingShrinkMatches);
+				// Chance du club retiree (saison en cours) : un gardien dont la defense a peu encaisse a une moyenne
+				// gonflee par des buts evites qui ne se repetent pas.
+				const int ratingLine = Line(player.position);
+				const double luckWeight = m_settings.luckRemoval[ratingLine];
+				std::map<int, double> luckByGameweek;
+				if (luckWeight > 0.0 && current.averageRating && currentSample > 0.0)
+					{
+					double luckSum = 0.0;
+					int luckCount = 0;
+					for (const WMPGPlayerMatchStats& entry : matches)
+						if (entry.rating)
+							{
+							const double luck = LuckEffect(entry, ratingLine);
+							luckByGameweek[entry.gameweek] = luck;
+							luckSum += luck;
+							luckCount++;
+							}
+					if (luckCount > 0)
+						ratingSum -= luckWeight * luckSum / luckCount * currentSample;
+					}
+				const double prior = m_settings.linePrior ? m_linePrior[ratingLine] : m_settings.defaultRating;
+				double mean = (ratingSum + m_settings.ratingShrinkMatches * prior) / (ratingSample + m_settings.ratingShrinkMatches);
 
 				const double goalSum = current.goals + (previous ? previous->goals * previousWeight : 0.0);
 				const double goalSample = currentSample + previousSample * previousWeight;
@@ -371,7 +411,16 @@ namespace
 					{
 					double sum = 0.0;
 					for (double rating : recentRatings) sum += rating;
-					const double recentMean = sum / recentRatings.size();
+					double recentMean = sum / recentRatings.size();
+					if (!luckByGameweek.empty())
+						{
+						double luck = 0.0;
+						int count = 0;
+						for (int i = static_cast<int>(matches.size()) - recentCount; i < static_cast<int>(matches.size()); ++i)
+							if (matches[i].rating)
+								if (const auto found = luckByGameweek.find(matches[i].gameweek); found != luckByGameweek.end()) { luck += found->second; count++; }
+						if (count > 0) recentMean -= luckWeight * luck / count;
+						}
 					detail.recentRating = recentMean;
 					mean = (1.0 - m_settings.recentRatingWeight) * mean + m_settings.recentRatingWeight * recentMean;
 
@@ -426,7 +475,23 @@ namespace
 			std::map<std::string, ClubOpponent> m_opponents;
 			std::vector<FixtureForecast> m_fixtures;
 			std::set<std::pair<std::string, int>> m_unplayed;
+			struct Result { double goalsFor = 0.0, goalsAgainst = 0.0; std::string opponentId; };
+			std::map<std::pair<std::string, int>, Result> m_results;  // (club, journee) -> score du match joue
+			std::array<double, 4> m_linePrior = { 5.0, 5.0, 5.0, 5.0 };
 			double m_averageGoals = 1.3;
+
+			// Effet sur la note du score de son club ce jour-la, au-dela du niveau habituel du club
+			// (positif = son club a moins encaisse / plus marque que d'habitude).
+			double LuckEffect(const WMPGPlayerMatchStats& entry, int line) const
+				{
+				// Son club ce jour-la : l'adversaire de son adversaire (robuste aux transferts).
+				const auto opponent = m_results.find({ entry.opponentClubId, entry.gameweek });
+				if (opponent == m_results.end()) return 0.0;
+				const ClubForm club = Form(opponent->second.opponentId);
+				const double goalsFor = opponent->second.goalsAgainst;
+				const double goalsAgainst = opponent->second.goalsFor;
+				return m_settings.concededSensitivity[line] * (club.goalsAgainst - goalsAgainst) + m_settings.scoredSensitivity[line] * (goalsFor - club.goalsFor);
+				}
 		};
 
 	// --- Construction de compos -------------------------------------------------------
@@ -840,7 +905,14 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 		WMPGParameter& s = p.AddFloat(std::string("scored") + LINE_KEYS[line], position + " : par but marque", scored[line], 0.0, 1.5, "Note gagnee par un titulaire de ce poste pour chaque but marque par son club, hors ses propres buts (backtest : G 0,15, D 0,25, M 0,25, A 0,22).");
 		s.rowLabel = position;
 		s.columnLabel = "Par but marque";
+		WMPGParameter& l = p.AddFloat(std::string("luckRemoval") + LINE_KEYS[line], position + " : chance du club retiree", 1.0, 0.0, 1.0,
+			"Part retiree de la note moyenne passee de l'effet des buts encaisses et marques par son club au-dela de son niveau "
+			"(chance qui ne se repete pas : un gardien dont la defense a peu encaisse n'est pas forcement meilleur). 0 = note brute, 1 = correction complete (backtest : erreur et pente meilleures sur toutes les lignes, J4-J10 et J11-J15).");
+		l.rowLabel = position;
+		l.columnLabel = "Chance retiree";
 		}
+	p.AddBool("linePrior", "Lissage vers la moyenne du poste", true,
+		"La note est lissee vers la note moyenne du poste dans le championnat (gardiens plus hauts que les defenseurs) plutot que vers la note par defaut.");
 
 	p.SetCurrentGroup("Composition");
 	p.AddFloat("replacementRating", "Note d'un remplacant", 4.5, 0.0, 6.0, "Pour le choix initial des titulaires : note retenue quand un joueur ne joue pas (il est remplace par le banc). Plus elle est haute, plus on ose aligner des joueurs forts mais incertains. La simulation tranche ensuite.");
@@ -1836,6 +1908,15 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		all.bias, all.rmse, all.slope, all.goalRatio, all.topGoalRatio, all.deviance,
 		fielded.bias, fielded.rmse, fielded.slope, fielded.goalRatio, fielded.topGoalRatio, fielded.deviance);
 	summary = buffer;
+
+	// Par ligne : pente note prevue -> reelle (1 = ecarts entre joueurs justes, < 1 = surestimes), EQ.
+	summary += "      notes par ligne (pente / EQ) :";
+	for (int line = 0; line < 4; ++line)
+		{
+		const PlayerSummary s = summarize([&](std::size_t i) { return records[i].line == line; });
+		summary += Format("  %c %.2f / %.3f", "GDMA"[line], s.slope, s.rmse);
+		}
+	summary += "\n";
 	}
 	if (summaryOnly) return summary;
 

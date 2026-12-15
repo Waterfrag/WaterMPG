@@ -150,6 +150,7 @@
     <ClCompile Include="WMPGMercatoEngine.cpp" />
     <ClCompile Include="WMPGKnapsackSquadOptimizer.cpp" />
     <ClCompile Include="WMPGValuePricingModel.cpp" />
+    <ClCompile Include="WMPGStatsSource.cpp" />
     <ClCompile Include="WMPGWeightedEvaluator.cpp" />
     <ClCompile Include="WMPGEvaluationCriteria.cpp" />
     <ClCompile Include="WMPGEvaluationContext.cpp" />
@@ -193,6 +194,7 @@
     <ClInclude Include="WMPGKnapsackSquadOptimizer.h" />
     <ClInclude Include="WMPGSquadOptimizer.h" />
     <ClInclude Include="WMPGValuePricingModel.h" />
+    <ClInclude Include="WMPGStatsSource.h" />
     <ClInclude Include="WMPGPricing.h" />
     <ClInclude Include="WMPGWeightedEvaluator.h" />
     <ClInclude Include="WMPGEvaluationCriteria.h" />

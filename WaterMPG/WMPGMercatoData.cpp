@@ -1,5 +1,8 @@
 #include "WMPGMercatoData.h"
 
+#include <algorithm>
+#include <cstdlib>
+
 const char* WMPGPositionShortName(WMPGPlayerPosition position)
 	{
 	switch (position)
@@ -88,4 +91,65 @@ std::string WMPGMercatoDataSet::GetClubName(const std::string& clubId) const
 	if (!club->shortName.empty()) return club->shortName;
 
 	return club->name;
+	}
+
+// --- Encheres MPGStats ------------------------------------------------------------------
+
+namespace
+	{
+	// Fonction de repartition lineaire par morceaux du prix paye (continue a droite sur les paliers).
+	double PriceDistribution(const std::vector<std::pair<double, double>>& quantiles, double price)
+		{
+		if (quantiles.empty() || price < quantiles.front().second) return 0.0;
+		for (std::size_t i = quantiles.size(); i-- > 0;)
+			if (quantiles[i].second <= price)
+				{
+				if (i + 1 == quantiles.size()) return 1.0;
+				const auto& [p0, v0] = quantiles[i];
+				const auto& [p1, v1] = quantiles[i + 1];
+				return v1 > v0 ? p0 + (p1 - p0) * (price - v0) / (v1 - v0) : p0;
+				}
+		return 0.0;
+		}
+	}
+
+const WMPGAuctionMarket::Sample* WMPGAuctionMarket::Select(int coachCount, int minimumSales) const
+	{
+	// Taille la plus proche parmi 6, 8 et 10 coachs.
+	const int sizes[] = { 6, 8, 10 };
+	int best = 1;
+	for (int i = 0; i < 3; ++i)
+		if (std::abs(sizes[i] - coachCount) < std::abs(sizes[best - 1] - coachCount))
+			best = i + 1;
+	if (samples[best].Valid() && samples[best].sales >= minimumSales) return &samples[best];
+	if (samples[0].Valid()) return &samples[0];
+	return samples[best].Valid() ? &samples[best] : nullptr;
+	}
+
+double WMPGAuctionMarket::MedianPrice(int coachCount) const
+	{
+	const Sample* sample = Select(coachCount);
+	if (sample == nullptr) return 0.0;
+	// Inverse de la repartition en 0,5.
+	const auto& q = sample->quantiles;
+	for (std::size_t i = 0; i + 1 < q.size(); ++i)
+		if (q[i].first <= 0.5 && q[i + 1].first >= 0.5)
+			return q[i + 1].first > q[i].first ? q[i].second + (q[i + 1].second - q[i].second) * (0.5 - q[i].first) / (q[i + 1].first - q[i].first) : q[i].second;
+	return q.back().second;
+	}
+
+double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount) const
+	{
+	const Sample* sample = Select(coachCount);
+	if (sample == nullptr) return 0.0;
+
+	// Part des ligues ou il est achete a ce tour, parmi celles ou il est encore libre.
+	const int t = std::clamp(turn, 1, 3);
+	double earlier = 0.0;
+	for (int i = 0; i < t - 1; ++i) earlier += sample->buyRate[i];
+	const double rate = std::clamp(sample->buyRate[t - 1] / std::max(0.05, 1.0 - earlier), 0.0, 1.0);
+
+	// Prix entiers : une egalite compte pour moitie.
+	const double below = 0.5 * (PriceDistribution(sample->quantiles, bid - 0.5) + PriceDistribution(sample->quantiles, bid + 0.5));
+	return (1.0 - rate) + rate * below;
 	}

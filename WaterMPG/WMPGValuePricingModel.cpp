@@ -33,6 +33,9 @@ WMPGValuePricingModel::WMPGValuePricingModel()
 		"Surcout moyen au-dessus de la cote pour un joueur tres demande, dans une ligue a 10 coachs.");
 	m_parameters.AddFloat("market.popularityExponent", "Exposant de popularite", 2.0, 0.5, 5.0,
 		"Plus il est eleve, plus la prime se concentre sur les joueurs les mieux cotes.");
+	m_parameters.AddBool("market.mpgStats", "Prix observes (MPGStats)", true,
+		"Quand MPGStats connait le joueur : prix de marche = prix median paye au premier tour dans les ligues de meme taille "
+		"(plutot que la cote + prime estimee ci-dessus).");
 
 	m_parameters.SetCurrentGroup("Valeur");
 
@@ -169,6 +172,7 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 
 	const double coachRatio = std::clamp((coachCount - 2) / 8.0, 0.0, 1.0);
 	const double basePremium = premiumMin + (premiumMax - premiumMin) * coachRatio;
+	const bool useObservedPrices = m_parameters.GetBool("market.mpgStats");
 
 	// --- Reserve pour completer l'effectif minimal --------------------------
 	std::array<int, WMPG_POSITION_COUNT> owned = {};
@@ -225,6 +229,9 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 
 		// Prix de marche.
 		range.marketEstimate = quotation * (1.0 + basePremium * popularity[p] * turnAggression);
+		if (useObservedPrices && player.auctionMarket)
+			if (const double median = player.auctionMarket->MedianPrice(dataSet.league.coachCount); median > 0.0)
+				range.marketEstimate = std::max(quotation, median);
 
 		// Fourchette brute.
 		range.minimum = static_cast<int>(quotation);

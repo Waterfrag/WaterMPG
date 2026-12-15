@@ -1,11 +1,14 @@
 #include "WMPGSimulatedSquadOptimizer.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <functional>
+#include <random>
 #include <set>
 
 namespace
@@ -42,7 +45,16 @@ namespace
 		double points = 0.0;
 		double matches = 0.0;
 
+		// Mises et risque des encheres (ligues).
+		std::vector<std::string> notes;
+		std::pair<double, double> bidResult = { 0.0, 1.0 };
+		double expectedWins = 0.0;
+		double expectedLoss = 0.0;   // Objectif perdu en moyenne (encheres perdues, joueurs partis).
+		double tailLoss = 0.0;       // Moyenne des 10 % pires tirages.
+		double penalty = 0.0;        // En points de match par journee.
+
 		double Average() const { return matches > 0 ? points / matches : 0.0; }
+		double Score() const { return Average() - penalty; }
 		};
 
 	std::string Format(const char* format, auto... values)
@@ -50,6 +62,19 @@ namespace
 		char buffer[1024];
 		std::snprintf(buffer, sizeof(buffer), format, values...);
 		return buffer;
+		}
+
+	// Joueur inconnu de MPGStats : encheres supposees centrees sur le prix de marche estime.
+	WMPGAuctionMarket SyntheticMarket(int quotation, int market)
+		{
+		WMPGAuctionMarket result;
+		WMPGAuctionMarket::Sample& sample = result.samples[0];
+		const double spread = std::max(1, market - quotation);
+		sample.sales = 100;
+		sample.buyRate = { 0.6, 0.2, 0.05 };
+		sample.quantiles = { { 0.0, double(quotation) }, { 0.25, quotation + 0.5 * spread }, { 0.5, quotation + spread },
+			{ 0.75, quotation + 1.5 * spread }, { 1.0, quotation + 3.0 * spread } };
+		return result;
 		}
 
 	int MarketPrice(const WMPGPlayerProfile& player, const WMPGBidRange& bid)
@@ -78,6 +103,23 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 		"Part du budget non engagee au prix de marche : elle finance les surencheres sur les cibles difficiles a remplacer.");
 	m_parameters.AddFloat("bids.lossShare", "Part de la perte misee", 0.5, 0.0, 1.0,
 		"Mise = prix de marche + cette part de la perte (en credits) si le joueur nous echappe. La mise maximale ajoute la perte entiere.");
+	m_parameters.AddBool("bids.optimal", "Mises au gain attendu", true,
+		"Mise qui maximise chance de l'emporter x (valeur de la cible - mise), la chance venant des encheres observees sur MPGStats "
+		"(taille de ligue et tour). Desactive : prix de marche + part de la perte ci-dessus.");
+
+	m_parameters.AddInt("bids.lossDraws", "Tirages pour la perte", 20, 0, 200,
+		"Perte si une cible nous echappe = moyenne sur ce nombre de tirages ou ses remplacants ont pu etre achetes par un adversaire "
+		"au meme tour (taux d'achat MPGStats). 0 : remplacants supposes toujours disponibles.");
+
+	m_parameters.SetCurrentGroup("Risque des encheres");
+	m_parameters.AddBool("risk.enabled", "Tenir compte des encheres perdues", true,
+		"Chaque effectif candidat est rejoue sur des issues de mercato tirees au hasard : chaque cible remportee avec sa chance (MPGStats), "
+		"les autres joueurs partis chez un adversaire avec leur taux d'achat au tour, l'effectif complete avec les credits rendus. "
+		"Le classement retire la note perdue en moyenne.");
+	m_parameters.AddInt("risk.draws", "Issues tirees", 100, 20, 1000, "Issues de mercato tirees par effectif candidat.");
+	m_parameters.AddFloat("risk.aversion", "Aversion au risque", 0.0, 0.0, 2.0,
+		"Penalite supplementaire = ce coefficient x (perte moyenne des 10 % pires issues - perte moyenne). 0 : seule l'esperance compte "
+		"(a augmenter si on est favori d'une ligue ou seule la premiere place compte).");
 	}
 
 WMPGSimulatedSquadOptimizer::SimulationResult WMPGSimulatedSquadOptimizer::Simulate(const WMPGMercatoDataSet& dataSet, const std::vector<std::string>& squad,
@@ -329,6 +371,42 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	// --- Mises (ligues) : prix de marche + part de la perte si la cible nous echappe ---------
 	// Calculees pour chaque candidat, pour pouvoir afficher l'effectif et les mises de chacun.
 	std::vector<std::string> capNotes, winnerCapNotes;
+	const bool optimalBids = m_parameters.GetBool("bids.optimal");
+
+	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete).
+	std::vector<double> goneRate(dataSet.players.size(), 0.05);
+	{
+	const int coachCount = dataSet.league.coachCount;
+	const int turn = std::clamp(dataSet.mercato.turn, 1, 3);
+	for (std::size_t p = 0; p < dataSet.players.size(); ++p)
+		if (const auto& market = dataSet.players[p].auctionMarket)
+			if (const WMPGAuctionMarket::Sample* sample = market->Select(coachCount))
+				{
+				double earlier = 0.0;
+				for (int i = 0; i < turn - 1; ++i) earlier += sample->buyRate[i];
+				goneRate[p] = std::clamp(sample->buyRate[turn - 1] / std::max(0.05, 1.0 - earlier), 0.0, 1.0);
+				}
+	}
+
+	// Perte si une cible nous echappe : ses remplacants ont pu partir chez un adversaire au meme tour. Tirages communs a
+	// toutes les cibles et a tous les candidats : joueur p parti au tirage d si goneDraws[d][p] < goneRate[p].
+	const int lossDraws = useShortlist && optimalBids ? m_parameters.GetInt("bids.lossDraws") : 0;
+	std::vector<std::vector<float>> goneDraws(static_cast<std::size_t>(std::max(0, lossDraws)));
+	{
+	std::mt19937 random(20261216);
+	std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
+	for (auto& draw : goneDraws)
+		{
+		draw.resize(dataSet.players.size());
+		for (float& value : draw) value = uniform(random);
+		}
+	}
+	// Au tour suivant, tout joueur encore libre peut etre achete, pas seulement ceux de la shortlist.
+	std::vector<WMPGBidRange> widerBids = input.bids;
+	for (std::size_t p = 0; p < widerBids.size(); ++p)
+		if (widerBids[p].affordable)
+			widerBids[p].target = widerBids[p].maximum = MarketPrice(dataSet.players[p], input.bids[p]);
+
 	auto applyBids = [&](WMPGSquadPlan& target, const Variant& variant) -> std::pair<double, double>
 		{
 		base.Set("formation.D", variant.defenders);
@@ -350,7 +428,6 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		for (const WMPGSquadPick& pick : target.picks) inSquad.insert(pick.playerIndex);
 
 		// Perte si chaque cible nous echappe : l'effectif est reconstruit sans elle.
-		double extraTotal = 0.0;
 		for (WMPGSquadPick& pick : target.picks)
 			{
 			if (pick.owned) continue;
@@ -361,7 +438,28 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			const WMPGSquadPlan replanned = m_generator.Optimize({ dataSet, input.evaluations, without, input.available });
 
 			// Irremplacable (effectif impossible sans elle, par ex. sous un plafond de ligne) : traite plus bas.
-			const double lost = std::max(0.0, reference - replanned.objective);
+			double lost = std::max(0.0, reference - replanned.objective);
+			if (replanned.feasible && !goneDraws.empty())
+				{
+				// Moyenne sur les tirages ou d'autres joueurs (hors effectif vise) sont partis. Si la shortlist ne suffit plus,
+				// on complete parmi tous les joueurs libres au prix de marche.
+				double sum = 0.0;
+				for (const auto& draw : goneDraws)
+					{
+					std::vector<bool> available = input.available;
+					for (std::size_t p = 0; p < available.size(); ++p)
+						if (available[p] && !inSquad.contains(p) && draw[p] < goneRate[p]) available[p] = false;
+					WMPGSquadPlan drawn = m_generator.Optimize({ dataSet, input.evaluations, without, available });
+					if (!drawn.feasible)
+						{
+						std::vector<WMPGBidRange> wider = widerBids;
+						wider[pick.playerIndex].affordable = false;
+						drawn = m_generator.Optimize({ dataSet, input.evaluations, wider, available });
+						}
+					sum += drawn.feasible ? std::max(0.0, reference - drawn.objective) : std::max(0.0, reference - replanned.objective);
+					}
+				lost = sum / goneDraws.size();
+				}
 			pick.lossCredits = !replanned.feasible ? -1.0 : perCredit > 0.0 ? lost / perCredit : 0.0;
 
 			// Repli : le meilleur nouveau joueur du meme poste.
@@ -382,35 +480,204 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		double maxLoss = 0.0;
 		for (const WMPGSquadPick& pick : target.picks) if (!pick.owned) maxLoss = std::max(maxLoss, pick.lossCredits);
 		for (WMPGSquadPick& pick : target.picks)
-			if (!pick.owned)
+			if (!pick.owned && pick.lossCredits < 0.0) pick.lossCredits = maxLoss;
+
+		const int reserve = static_cast<int>(std::lround(unspent - saved.at("budget.unspent")));
+		capNotes.clear();
+
+		if (optimalBids)
+			{
+			// --- Mise au gain attendu maximal ---------------------------------------------------
+			// Chaque cible vaut pour nous son prix de marche + ce qu'on perd si elle nous echappe. Une mise b la
+			// remporte avec la probabilite P(b) (MPGStats : personne d'autre ne l'achete a ce tour, ou la meilleure
+			// autre mise est plus basse) ; on choisit b qui maximise P(b) x (valeur - b). Une enchere perdue ne coute
+			// rien : ses credits reviennent au tour suivant. Le budget et les plafonds de ligne sont respectes par un
+			// "prix du credit" (multiplicateurs de Lagrange) ajuste par dichotomie.
+			const int coachCount = dataSet.league.coachCount;
+			const int turn = std::max(1, dataSet.mercato.turn);
+
+			struct Target
 				{
-				if (pick.lossCredits < 0.0) pick.lossCredits = maxLoss;
-				extraTotal += m_parameters.Get("bids.lossShare") * pick.lossCredits;
+				WMPGSquadPick* pick = nullptr;
+				std::size_t line = 0;
+				int low = 1;
+				double value = 0.0;
+				bool observed = false;
+				std::vector<double> chance;  // P(gagner) pour les mises low, low + 1, ...
+				};
+			std::vector<Target> targets;
+			for (WMPGSquadPick& pick : target.picks)
+				{
+				if (pick.owned) continue;
+				const WMPGPlayerProfile& player = dataSet.players[pick.playerIndex];
+				Target t;
+				t.pick = &pick;
+				t.line = WMPGPositionIndex(player.position);
+				t.low = std::max(1, player.quotation);
+				t.value = pick.market + pick.lossCredits;
+				t.observed = player.auctionMarket.has_value() && player.auctionMarket->Select(coachCount) != nullptr;
+				const WMPGAuctionMarket market = t.observed ? *player.auctionMarket : SyntheticMarket(t.low, pick.market);
+				const int high = std::max(t.low, static_cast<int>(std::ceil(t.value)));
+				for (int b = t.low; b <= high; ++b) t.chance.push_back(market.WinProbability(b, turn, coachCount));
+				targets.push_back(std::move(t));
 				}
 
-		// Surencheres financees par le budget non engage (reserve comprise).
-		const int reserve = static_cast<int>(std::lround(unspent - saved.at("budget.unspent")));
-		const int available = std::max(0, target.budget + reserve - target.totalCost);
-		const double scale = extraTotal > available ? available / extraTotal : 1.0;
+			std::array<int, WMPG_POSITION_COUNT> lineCap = {};
+			for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+				lineCap[line] = base.GetInt(std::string("budget.maxCredits.") + "GDMA"[line]);
 
+			std::vector<int> bids(targets.size());
+			auto bestBid = [&](const Target& t, double penalty)
+				{
+				int best = t.low;
+				double bestScore = -1e300;
+				for (std::size_t k = 0; k < t.chance.size(); ++k)
+					{
+					const int b = t.low + static_cast<int>(k);
+					const double score = t.chance[k] * (t.value - b) - penalty * b;
+					if (score > bestScore + 1e-12) { bestScore = score; best = b; }
+					}
+				return best;
+				};
+			auto lineTotal = [&](std::size_t line, double penalty)
+				{
+				int total = 0;
+				for (std::size_t i = 0; i < targets.size(); ++i)
+					if (targets[i].line == line) { bids[i] = bestBid(targets[i], penalty); total += bids[i]; }
+				return total;
+				};
+			// Bisection : plus petite penalite qui ramene le total sous la limite.
+			auto smallestPenalty = [](const std::function<int(double)>& total, int limit)
+				{
+				if (total(0.0) <= limit) return 0.0;
+				double low = 0.0, high = 1.0;
+				while (total(high) > limit && high < 1e6) high *= 2.0;
+				for (int iteration = 0; iteration < 40; ++iteration)
+					{
+					const double middle = 0.5 * (low + high);
+					(total(middle) > limit ? low : high) = middle;
+					}
+				return high;
+				};
+			std::array<double, WMPG_POSITION_COUNT> linePenalty = {};
+			auto solve = [&](double lambda)
+				{
+				int total = 0;
+				for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+					{
+					linePenalty[line] = lineCap[line] > 0 ? smallestPenalty([&](double mu) { return lineTotal(line, lambda + mu); }, lineCap[line]) : 0.0;
+					total += lineTotal(line, lambda + linePenalty[line]);
+					}
+				return total;
+				};
+			const int budgetForBids = target.budget + reserve;
+			const double lambda = smallestPenalty(solve, budgetForBids);
+			int total = solve(lambda);
+
+			std::array<int, WMPG_POSITION_COUNT> lineBids = {}, uncappedBids = {};
+			for (std::size_t i = 0; i < targets.size(); ++i) lineBids[targets[i].line] += bids[i];
+			{
+			const std::vector<int> kept = bids;
+			for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+				if (linePenalty[line] > 0.0) uncappedBids[line] = lineTotal(line, lambda);
+			bids = kept;
+			}
+
+			// Eviter les multiples de 5 (mises rondes des adversaires) quand budget et plafond le permettent.
+			for (std::size_t i = 0; i < targets.size(); ++i)
+				{
+				const std::size_t line = targets[i].line;
+				if (bids[i] > targets[i].low && bids[i] % 5 == 0 && total < budgetForBids && (lineCap[line] == 0 || lineBids[line] < lineCap[line]))
+					{
+					bids[i]++;
+					lineBids[line]++;
+					total++;
+					}
+				}
+
+			target.totalCost = 0;
+			target.spentByPosition = {};
+			double expectedWins = 0.0, expectedSpend = 0.0;
+			int unobserved = 0;
+			for (std::size_t i = 0; i < targets.size(); ++i)
+				{
+				Target& t = targets[i];
+				WMPGSquadPick& pick = *t.pick;
+				pick.price = bids[i];
+				const std::size_t k = static_cast<std::size_t>(bids[i] - t.low);
+				pick.winProbability = k < t.chance.size() ? t.chance[k] : t.chance.back();
+				// Mise maximale : la valeur de la cible (au-dela on y perd), dans le plafond de la ligne.
+				pick.maximum = std::max(pick.price, static_cast<int>(std::floor(t.value)));
+				if (lineCap[t.line] > 0)
+					pick.maximum = std::max(pick.price, std::min(pick.maximum, lineCap[t.line] - (lineBids[t.line] - pick.price)));
+				target.totalCost += pick.price;
+				expectedWins += pick.winProbability;
+				expectedSpend += pick.winProbability * pick.price;
+				if (!t.observed) unobserved++;
+				}
+			for (const WMPGSquadPick& pick : target.picks)
+				target.spentByPosition[WMPGPositionIndex(dataSet.players[pick.playerIndex].position)] += pick.price;
+
+			capNotes.push_back(Format("Mises au gain attendu maximal (chance de l'emporter selon MPGStats, ligues de %d coachs, tour %d) : %zu cibles, "
+				"%.1f remportees en moyenne, %.0f credits depenses en moyenne pour %d mises.", coachCount, turn, targets.size(), expectedWins, expectedSpend, total));
+			if (lambda > 0.0)
+				capNotes.push_back(Format("  Budget limitant : chaque credit mise doit rapporter %.2f credit de gain attendu.", lambda));
+			for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+				if (linePenalty[line] > 0.0)
+					capNotes.push_back(Format("  Plafond %c : %d credits (mises sans plafond : %d).", "GDMA"[line], lineCap[line], uncappedBids[line]));
+			if (unobserved > 0)
+				capNotes.push_back(Format("  %d cible(s) sans statistiques MPGStats : chances estimees autour du prix de marche.", unobserved));
+			target.budget += reserve;
+			return { perCredit, 1.0 };
+			}
+
+		// Surencheres financees par le budget non engage (reserve comprise).
+		const int available = std::max(0, target.budget + reserve - target.totalCost);
 		// Plafond des nouvelles mises par ligne (surencheres comprises) : le prix de marche le respecte deja
 		// (l'optimiseur de base l'applique), les surencheres de la ligne sont reduites pour tenir dessous.
 		std::array<int, WMPG_POSITION_COUNT> lineMarket = {};
-		std::array<double, WMPG_POSITION_COUNT> lineExtra = {};
+		std::array<double, WMPG_POSITION_COUNT> rawExtra = {};
 		for (const WMPGSquadPick& pick : target.picks)
 			if (!pick.owned)
 				{
 				const std::size_t position = WMPGPositionIndex(dataSet.players[pick.playerIndex].position);
 				lineMarket[position] += pick.market;
-				lineExtra[position] += m_parameters.Get("bids.lossShare") * pick.lossCredits * scale;
+				rawExtra[position] += m_parameters.Get("bids.lossShare") * pick.lossCredits;
 				}
 		std::array<int, WMPG_POSITION_COUNT> lineCap = {};
-		std::array<double, WMPG_POSITION_COUNT> lineScale = { 1.0, 1.0, 1.0, 1.0 };
+		std::array<double, WMPG_POSITION_COUNT> lineRoom = {};
 		for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 			{
 			lineCap[position] = base.GetInt(std::string("budget.maxCredits.") + "GDMA"[position]);
-			if (lineCap[position] > 0 && lineMarket[position] + lineExtra[position] > lineCap[position])
-				lineScale[position] = lineExtra[position] > 0.0 ? std::max(0.0, static_cast<double>(lineCap[position] - lineMarket[position])) / lineExtra[position] : 0.0;
+			lineRoom[position] = lineCap[position] > 0 ? std::max(0.0, static_cast<double>(lineCap[position] - lineMarket[position])) : 1e18;
+			}
+
+		// Reduction commune des surencheres pour tenir dans le budget, les lignes plafonnees ne prenant que leur
+		// marge : ce que le plafond libere profite aux autres lignes.
+		auto spent = [&](double s)
+			{
+			double total = 0.0;
+			for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position) total += std::min(rawExtra[position] * s, lineRoom[position]);
+			return total;
+			};
+		double scale = 1.0;
+		if (spent(1.0) > available)
+			{
+			double low = 0.0, high = 1.0;
+			for (int iteration = 0; iteration < 50; ++iteration)
+				{
+				const double middle = 0.5 * (low + high);
+				(spent(middle) > available ? high : low) = middle;
+				}
+			scale = low;
+			}
+		std::array<double, WMPG_POSITION_COUNT> lineExtra = {};
+		std::array<double, WMPG_POSITION_COUNT> lineScale = { 1.0, 1.0, 1.0, 1.0 };
+		for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+			{
+			lineExtra[position] = rawExtra[position] * scale;
+			if (lineExtra[position] > lineRoom[position])
+				lineScale[position] = lineRoom[position] / lineExtra[position];
 			}
 
 		target.totalCost = 0;
@@ -456,17 +723,191 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		return { perCredit, scale };
 		};
 
-	std::pair<double, double> winnerBids = { 0.0, 1.0 };
 	if (useShortlist)
+		for (Candidate& candidate : candidates)
+			{
+			candidate.bidResult = applyBids(candidate.plan, *candidate.variant);
+			candidate.notes = capNotes;
+			}
+
+	// --- Risque des encheres : issues de mercato tirees au hasard ------------------------
+	// On ne remporte pas toutes ses mises : chaque cible est gagnee avec sa chance, les credits des encheres perdues
+	// reviennent, et l'effectif est complete au tour suivant parmi les joueurs de la shortlist encore libres (chacun a pu
+	// partir chez un adversaire avec son taux d'achat au tour). La note perdue est convertie en points de match.
+	std::vector<std::string> riskNotes;
+	const bool assessRisk = useShortlist && optimalBids && m_parameters.GetBool("risk.enabled");
+	if (assessRisk)
+		{
+		const int draws = m_parameters.GetInt("risk.draws");
+		const double aversion = m_parameters.Get("risk.aversion");
+
+		// Copie modifiable : joueurs possedes et budget changent a chaque tirage.
+		WMPGMercatoDataSet drawn = dataSet;
+		const WMPGMercatoState initialState = dataSet.mercato;
+		const double reservedUnspent = base.Get("budget.unspent");
+		base.Set("budget.unspent", saved.at("budget.unspent"));
+		std::array<double, WMPG_POSITION_COUNT> savedShares = {};
+		for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+			{
+			const std::string key = std::string("budget.maxShare.") + "GDMA"[line];
+			savedShares[line] = base.Get(key);
+			base.Set(key, 1.0);
+			}
+
+		// Au tour suivant, tout joueur encore libre peut etre achete (pas seulement la shortlist), au prix de marche.
+		std::vector<WMPGBidRange> fallbackBids = input.bids;
+		for (std::size_t p = 0; p < fallbackBids.size(); ++p)
+			if (fallbackBids[p].affordable)
+				fallbackBids[p].target = fallbackBids[p].maximum = MarketPrice(dataSet.players[p], input.bids[p]);
+
+		struct Outcome { double loss; std::vector<std::string> ids; };
+		auto squadIds = [&](const WMPGSquadPlan& squad)
+			{
+			std::vector<std::string> ids;
+			for (const WMPGSquadPick& pick : squad.picks) ids.push_back(dataSet.players[pick.playerIndex].id);
+			std::sort(ids.begin(), ids.end());
+			return ids;
+			};
+		auto replan = [&](const Candidate& candidate, const std::vector<bool>& won, const std::vector<bool>& available)
+			{
+			drawn.mercato = initialState;
+			std::size_t k = 0;
+			for (const WMPGSquadPick& pick : candidate.plan.picks)
+				{
+				if (pick.owned) continue;
+				if (won[k++])
+					{
+					drawn.mercato.ownedPlayers.push_back({ dataSet.players[pick.playerIndex].id, pick.price });
+					drawn.mercato.remainingBudget -= pick.price;
+					}
+				}
+			return m_generator.Optimize({ drawn, input.evaluations, fallbackBids, available });
+			};
+
+		std::vector<std::vector<Outcome>> outcomes(candidates.size());
+		std::vector<WMPGSquadPlan> complete(candidates.size());
 		for (std::size_t c = 0; c < candidates.size(); ++c)
 			{
-			const auto result = applyBids(candidates[c].plan, *candidates[c].variant);
-			if (c == 0) { winnerBids = result; winnerCapNotes = capNotes; }
+			Candidate& candidate = candidates[c];
+			const Variant& variant = *candidate.variant;
+			base.Set("formation.D", variant.defenders);
+			base.Set("formation.M", variant.midfielders);
+			base.Set("formation.A", variant.attackers);
+			// Parts de budget par poste relachees : elles orientent le mercato initial, mais un effectif a completer apres des encheres
+			// perdues doit pouvoir mettre ses credits rendus la ou il manque des joueurs (plafonds de ligne conserves).
+
+			std::vector<std::size_t> targets;
+			std::set<std::size_t> inSquad;
+			for (const WMPGSquadPick& pick : candidate.plan.picks)
+				{
+				inSquad.insert(pick.playerIndex);
+				if (!pick.owned) targets.push_back(pick.playerIndex);
+				}
+
+			// Reference : toutes les encheres remportees.
+			complete[c] = replan(candidate, std::vector<bool>(targets.size(), true), input.available);
+			if (!complete[c].feasible) continue;
+
+			// Memes tirages pour tous les candidats (nombres aleatoires communs) : les ecarts viennent des effectifs.
+			std::mt19937 random(20261215);
+			std::uniform_real_distribution<double> uniform(0.0, 1.0);
+			int infeasible = 0;
+			for (int d = 0; d < draws; ++d)
+				{
+				std::vector<double> u(dataSet.players.size());
+				for (double& value : u) value = uniform(random);
+
+				std::vector<bool> available = input.available;
+				std::vector<bool> won(targets.size());
+				std::size_t k = 0;
+				for (const WMPGSquadPick& pick : candidate.plan.picks)
+					{
+					if (pick.owned) continue;
+					won[k] = u[pick.playerIndex] < pick.winProbability;
+					if (!won[k]) available[pick.playerIndex] = false;
+					candidate.expectedWins += won[k] ? 1.0 / draws : 0.0;
+					k++;
+					}
+				for (std::size_t p = 0; p < available.size(); ++p)
+					if (available[p] && !inSquad.contains(p) && u[p] < goneRate[p])
+						available[p] = false;
+
+				const WMPGSquadPlan result = replan(candidate, won, available);
+				if (!result.feasible) { infeasible++; continue; }
+				outcomes[c].push_back({ complete[c].objective - result.objective, squadIds(result) });
+				}
+
+			// Issue impossible (effectif minimal hors d'atteinte) : comptee comme la pire issue possible observee.
+			if (!outcomes[c].empty())
+				{
+				double worst = 0.0;
+				for (const Outcome& outcome : outcomes[c]) worst = std::max(worst, outcome.loss);
+				for (int i = 0; i < infeasible; ++i) outcomes[c].push_back({ worst, {} });
+				}
+			std::sort(outcomes[c].begin(), outcomes[c].end(), [](const Outcome& a, const Outcome& b) { return a.loss < b.loss; });
+
+			double sum = 0.0, tail = 0.0;
+			const std::size_t tailCount = std::max<std::size_t>(1, outcomes[c].size() / 10);
+			for (std::size_t i = 0; i < outcomes[c].size(); ++i)
+				{
+				sum += outcomes[c][i].loss;
+				if (i + tailCount >= outcomes[c].size()) tail += outcomes[c][i].loss;
+				}
+			candidate.expectedLoss = outcomes[c].empty() ? 0.0 : sum / outcomes[c].size();
+			candidate.tailLoss = outcomes[c].empty() ? 0.0 : tail / tailCount;
+			if (infeasible > 0)
+				candidate.notes.push_back(Format("%d issue(s) sur %d sans effectif complet possible (comptees comme la pire).", infeasible, draws));
 			}
+		base.Set("budget.unspent", reservedUnspent);
+		for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+			base.Set(std::string("budget.maxShare.") + "GDMA"[line], savedShares[line]);
+
+		// Conversion note -> points de match, mesuree sur le premier candidat : effectif complet, issue mediane et
+		// issue du 9e decile rejoues en simulation. En part de la note de l'effectif complet : l'echelle de la note
+		// differe d'une formation a l'autre (un effectif polyvalent est note sur deux formations).
+		double pointsPerShare = 0.0;
+		const std::size_t front = 0;
+		std::vector<const Outcome*> valid;
+		for (const Outcome& outcome : outcomes[front]) if (!outcome.ids.empty()) valid.push_back(&outcome);
+		if (complete[front].feasible && valid.size() >= 10)
+			{
+			const Outcome& median = *valid[valid.size() / 2];
+			const Outcome& bad = *valid[valid.size() * 9 / 10];
+			const double full = Simulate(dataSet, squadIds(complete[front]), m_lastReferences, side, gameweeks, simulations).Average();
+			const double middle = Simulate(dataSet, median.ids, m_lastReferences, side, gameweeks, simulations).Average();
+			const double low = Simulate(dataSet, bad.ids, m_lastReferences, side, gameweeks, simulations).Average();
+			const double lost = (median.loss + bad.loss) / std::max(1.0, complete[front].objective);
+			if (lost > 1e-6)
+				pointsPerShare = std::max(0.0, ((full - middle) + (full - low)) / lost);
+			riskNotes.push_back(Format("Risque des encheres (%d issues tirees par effectif) : pour %s, effectif complet %.3f pts, issue mediane %.3f, 9e decile %.3f "
+				"(1 %% de la note = %.3f pt de match).", draws, candidates[front].label.c_str(), full, middle, low, pointsPerShare / 100.0));
+			}
+		else
+			riskNotes.push_back("Risque des encheres : conversion en points impossible (trop peu d'issues), classement inchange.");
+
+		for (std::size_t c = 0; c < candidates.size(); ++c)
+			{
+			Candidate& candidate = candidates[c];
+			const double scale = pointsPerShare / std::max(1.0, complete[c].objective);
+			candidate.penalty = scale * (candidate.expectedLoss + aversion * std::max(0.0, candidate.tailLoss - candidate.expectedLoss));
+			}
+
+		std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.Score() > b.Score(); });
+		if (aversion > 0.0)
+			riskNotes.push_back(Format("Aversion au risque %.2f : penalite = perte moyenne + %.2f x (perte des 10 %% pires issues - perte moyenne).", aversion, aversion));
+		}
+
+	std::pair<double, double> winnerBids = candidates.front().bidResult;
+	winnerCapNotes = candidates.front().notes;
 
 	// --- Resultat : le meilleur candidat, et chaque candidat consultable ------------------
 	WMPGSquadPlan plan = candidates.front().plan;
-	plan.messages.push_back(Format("Effectif retenu : %s (%.3f pts de match par journee simulee).", candidates.front().label.c_str(), candidates.front().Average()));
+	if (assessRisk)
+		plan.messages.push_back(Format("Effectif retenu : %s (%.3f pts de match par journee simulee si toutes les encheres sont remportees, %.3f en tenant compte des encheres perdues).",
+			candidates.front().label.c_str(), candidates.front().Average(), candidates.front().Score()));
+	else
+		plan.messages.push_back(Format("Effectif retenu : %s (%.3f pts de match par journee simulee).", candidates.front().label.c_str(), candidates.front().Average()));
+	for (const std::string& note : riskNotes) plan.messages.push_back(note);
 	plan.messages.push_back(Format("Formations comparees sur %d journee(s) contre les effectifs %s, %d simulations par match.", gameweeks, referenceLabels.c_str(), simulations));
 	{
 	int known = 0;
@@ -482,8 +923,11 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		{
 		WMPGSquadAlternative alternative;
 		alternative.label = candidate.label;
-		alternative.points = candidate.Average();
-		alternative.tie = candidates.front().Average() - candidate.Average() < noise;
+		alternative.points = candidate.Score();
+		alternative.idealPoints = candidate.Average();
+		alternative.expectedWins = candidate.expectedWins;
+		for (const WMPGSquadPick& pick : candidate.plan.picks) alternative.targets += pick.owned ? 0 : 1;
+		alternative.tie = candidates.front().Score() - candidate.Score() < noise;
 		alternative.picks = candidate.plan.picks;
 		alternative.counts = candidate.plan.counts;
 		alternative.spentByPosition = candidate.plan.spentByPosition;
@@ -509,6 +953,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			plan.messages.push_back(line);
 			}
 
+		if (!optimalBids)
 		plan.messages.push_back(Format("Mises : prix de marche + %.0f %% de la perte si la cible nous echappe (1 credit = %.2f d'objectif%s).",
 			m_parameters.Get("bids.lossShare") * 100.0, winnerBids.first, winnerBids.second < 1.0 ? Format(", surencheres reduites a %.0f %% faute de budget", winnerBids.second * 100.0).c_str() : ""));
 		for (const std::string& note : winnerCapNotes)

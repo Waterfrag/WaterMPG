@@ -66,6 +66,9 @@
     <ClCompile Include="WMPGValuePricingModel.cpp">
       <Filter>Mercato\Cotation</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGStatsSource.cpp">
+      <Filter>Mercato\Cotation</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGKnapsackSquadOptimizer.cpp">
       <Filter>Mercato\Optimisation</Filter>
     </ClCompile>
@@ -192,6 +195,9 @@
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGValuePricingModel.h">
+      <Filter>Mercato\Cotation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGStatsSource.h">
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGSquadOptimizer.h">

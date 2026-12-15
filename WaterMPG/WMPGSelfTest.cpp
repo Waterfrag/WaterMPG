@@ -239,7 +239,15 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				engine.GetOptimizers().Selected().GetParameters().Set(Narrow(arg.substr(5, equal - 5)), _wtof(arg.substr(equal + 1).c_str()));
 				engine.GetOptimizers().SelectById(std::find(args.begin(), args.end(), std::wstring(L"knapsack")) != args.end() ? "knapsack" : "simulated");
 				}
-		const bool baseOverrides = std::any_of(args.begin(), args.end(), [](const std::wstring& arg) { return arg.rfind(L"base:", 0) == 0; });
+		// Reglage de l'optimiseur simule : sim:<id>=<valeur> (ex. sim:risk.aversion=1).
+		for (const std::wstring& arg : args)
+			if (arg.rfind(L"sim:", 0) == 0 && arg.find(L'=') != std::wstring::npos)
+				if (auto* simulated = dynamic_cast<WMPGSimulatedSquadOptimizer*>(&engine.GetOptimizers().Selected()))
+					{
+					const std::size_t equal = arg.find(L'=');
+					simulated->GetParameters().Set(Narrow(arg.substr(4, equal - 4)), _wtof(arg.substr(equal + 1).c_str()));
+					}
+		const bool baseOverrides = std::any_of(args.begin(), args.end(), [](const std::wstring& arg) { return arg.rfind(L"base:", 0) == 0 || arg.rfind(L"sim:", 0) == 0; });
 		const WMPGMercatoDataSet dataSetCopy = baseOverrides ? dataSet : WMPGMercatoDataSet{};
 		engine.SetDataSet(std::move(dataSet));
 		engine.Run(true);
@@ -269,9 +277,10 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				const auto defaults = simulated->Simulate(reference.GetDataSet(), ids(reference.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				const auto tuned = simulated->Simulate(reference.GetDataSet(), ids(engine.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				report << Format("\n=== Reglages base: contre defaut (memes references, %d journees, %d simulations) ===\n", gameweeks, simulations);
-				report << Format("  defaut : %.3f pts/journee, cout %d, depenses G %d D %d M %d A %d\n", defaults.Average(), reference.GetPlan().totalCost,
+				auto risk = [](const WMPGSquadPlan& plan) { return plan.alternatives.empty() ? 0.0 : plan.alternatives.front().idealPoints - plan.alternatives.front().points; };
+				report << Format("  defaut : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", defaults.Average(), risk(reference.GetPlan()), defaults.Average() - risk(reference.GetPlan()), reference.GetPlan().totalCost,
 					reference.GetPlan().spentByPosition[0], reference.GetPlan().spentByPosition[1], reference.GetPlan().spentByPosition[2], reference.GetPlan().spentByPosition[3]);
-				report << Format("  regle  : %.3f pts/journee, cout %d, depenses G %d D %d M %d A %d\n", tuned.Average(), engine.GetPlan().totalCost,
+				report << Format("  regle  : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", tuned.Average(), risk(engine.GetPlan()), tuned.Average() - risk(engine.GetPlan()), engine.GetPlan().totalCost,
 					engine.GetPlan().spentByPosition[0], engine.GetPlan().spentByPosition[1], engine.GetPlan().spentByPosition[2], engine.GetPlan().spentByPosition[3]);
 				}
 			}
@@ -368,15 +377,16 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		for (const std::string& message : plan.messages)
 			report << "  " << message << "\n";
 		for (const WMPGSquadAlternative& alternative : plan.alternatives)
-			report << Format("    %.3f pts %s %-34s cout %d, depenses G %d D %d M %d A %d\n", alternative.points, alternative.tie ? "=" : " ", alternative.label.c_str(),
+			report << Format("    %.3f pts (complet %.3f, %4.1f/%2d encheres) %s %-34s cout %d, depenses G %d D %d M %d A %d\n", alternative.points, alternative.idealPoints,
+				alternative.expectedWins, alternative.targets, alternative.tie ? "=" : " ", alternative.label.c_str(),
 				alternative.totalCost, alternative.spentByPosition[0], alternative.spentByPosition[1], alternative.spentByPosition[2], alternative.spentByPosition[3]);
 
 		for (const WMPGSquadPick& pick : plan.picks)
 			{
 			const WMPGPlayerProfile& player = data.players[pick.playerIndex];
-			report << Format("  %s %-3s %-26.26s %-6.6s cote %3d  mise %3d  note %5.1f  titu %3.0f%%  buts att. %5.2f\n",
+			report << Format("  %s %-3s %-26.26s %-6.6s cote %3d  mise %3d (%3.0f%%, marche %3d)  note %5.1f  titu %3.0f%%  buts att. %5.2f\n",
 				WMPGPositionShortName(player.position), pick.starter ? "TIT" : "", player.GetDisplayName().c_str(), data.GetClubName(player.clubId).c_str(),
-				player.quotation, pick.price, evaluations[pick.playerIndex].score, evaluations[pick.playerIndex].startProbability * 100.0,
+				player.quotation, pick.price, pick.winProbability * 100.0, pick.market, evaluations[pick.playerIndex].score, evaluations[pick.playerIndex].startProbability * 100.0,
 				evaluations[pick.playerIndex].expectedGoals);
 			if (pick.maximum > 0)
 				report << Format("        marche %3d  max %3d  perte %5.1f cr  repli %s\n", pick.market, pick.maximum, pick.lossCredits,

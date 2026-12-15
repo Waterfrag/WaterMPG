@@ -97,6 +97,32 @@ enum class WMPGPlayerAvailability
 
 const char* WMPGAvailabilityName(WMPGPlayerAvailability availability);
 
+// Encheres observees sur MPGStats (www.mpgstats.fr) pour un joueur : par taille de ligue, part des ligues
+// ou il est achete a chaque tour et distribution du prix paye au premier tour (quand il est achete).
+struct WMPGAuctionMarket
+	{
+	struct Sample
+		{
+		int sales = 0;                                  // Ventes observees (tous tours).
+		std::array<double, 3> buyRate = {};             // Part des ligues ou il est achete au tour 1, 2, 3 (0..1).
+		std::vector<std::pair<double, double>> quantiles; // (probabilite cumulee, prix) : min, deciles, quartiles, max.
+		bool Valid() const { return quantiles.size() >= 2; }
+		};
+
+	// Index 0 : toutes tailles ; 1, 2, 3 : ligues de 6, 8, 10 coachs.
+	std::array<Sample, 4> samples;
+
+	// Echantillon le plus proche de la taille de ligue (assez de ventes), sinon toutes tailles.
+	const Sample* Select(int coachCount, int minimumSales = 8) const;
+
+	// Prix median paye (quand il est achete au premier tour).
+	double MedianPrice(int coachCount) const;
+
+	// Probabilite de remporter le joueur avec cette mise au tour donne : personne d'autre ne l'achete a ce
+	// tour, ou la meilleure autre mise (le prix qu'il aurait atteint) est inferieure a la notre.
+	double WinProbability(double bid, int turn, int coachCount) const;
+	};
+
 struct WMPGPlayerProfile
 	{
 	std::string id;
@@ -113,6 +139,8 @@ struct WMPGPlayerProfile
 	std::optional<WMPGPlayerSeasonStats> previousSeason;
 
 	WMPGPlayerAvailability availability = WMPGPlayerAvailability::Available;
+
+	std::optional<WMPGAuctionMarket> auctionMarket;  // Encheres MPGStats (ligues), si connues.
 
 	std::string GetDisplayName() const;
 	};

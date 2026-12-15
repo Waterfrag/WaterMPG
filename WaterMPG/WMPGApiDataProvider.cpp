@@ -1,4 +1,5 @@
 #include "WMPGApiDataProvider.h"
+#include "WMPGStatsSource.h"
 
 #include "WMPGClient.h"
 #include "WMPGMatchParser.h"
@@ -1114,6 +1115,13 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		{
 		report("Match du tournoi", 0.995f);
 		LoadTournamentMatchDay(competition, *competitionJson, options, dataSet);
+		}
+
+	// --- Encheres observees (MPGStats) : prix de marche et chances de remporter chaque joueur -----
+	if (competition.type == WMPGCompetitionType::League)
+		{
+		report("Encheres MPGStats", 0.997f);
+		WMPGAttachAuctionMarkets(dataSet, m_cache, options.forceRefresh);
 		}
 
 	dataSet.sourceDescription = "API MPG - championnat " + league.championshipId + ", saison " + std::to_string(league.season) + "-" + std::to_string(league.season + 1)

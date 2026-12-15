@@ -31,7 +31,7 @@ WMPGMatchPointsEvaluator::WMPGMatchPointsEvaluator()
 		static const std::map<std::string, double> RECALIBRATED =
 			{
 			{ "club.shrinkMatches", 40.0 }, { "data.ratingShrinkMatches", 10.0 }, { "data.goalShrinkMatches", 15.0 },
-			{ "data.subAppearanceWeight", 0.5 }, { "data.recentStartWeight", 0.5 },
+			{ "data.subAppearanceWeight", 0.5 }, { "data.recentStartWeight", 0.5 }, { "data.luckRemoval", 1.0 },
 			};
 		if (const auto value = RECALIBRATED.find(parameter.id); value != RECALIBRATED.end())
 			parameter.value = parameter.defaultValue = value->second;

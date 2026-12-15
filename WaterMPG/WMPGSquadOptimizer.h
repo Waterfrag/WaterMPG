@@ -26,6 +26,7 @@ struct WMPGSquadPick
 	int maximum = 0;                // 0 : non calcule.
 	double lossCredits = 0.0;
 	std::size_t fallback = static_cast<std::size_t>(-1);  // Joueur de repli (index dans dataSet.players).
+	double winProbability = 1.0;    // Chance de remporter l'enchere avec cette mise (1 : deja possede ou non estimee).
 	};
 
 // Effectif candidat d'une formation (optimiseur simule) : consultable dans le classement.
@@ -33,6 +34,9 @@ struct WMPGSquadAlternative
 	{
 	std::string label;
 	double points = 0.0;            // Points de match par journee simulee.
+	double idealPoints = 0.0;       // Si toutes les encheres sont remportees (points = idealPoints - perte attendue).
+	double expectedWins = 0.0;      // Encheres remportees en moyenne.
+	int targets = 0;
 	bool tie = false;               // A egalite avec le premier (bruit de simulation).
 
 	std::vector<WMPGSquadPick> picks;
