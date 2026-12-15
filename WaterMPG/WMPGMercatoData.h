@@ -1,0 +1,245 @@
+#pragma once
+
+// Modele de donnees neutre du mercato.
+// Il est rempli par un WMPGDataProvider (API MPG ou autre source) et consomme
+// par l'evaluation, la cotation et l'optimisation. Aucune de ces etapes ne
+// connait la source des donnees.
+
+#include "WMPGMatchDay.h"
+#include "WMPGPlayer.h"
+
+#include <array>
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+constexpr std::size_t WMPG_POSITION_COUNT = 4;
+
+inline std::size_t WMPGPositionIndex(WMPGPlayerPosition position) { return static_cast<std::size_t>(position); }
+inline WMPGPlayerPosition WMPGPositionFromIndex(std::size_t index) { return static_cast<WMPGPlayerPosition>(index); }
+
+const char* WMPGPositionShortName(WMPGPlayerPosition position);
+const char* WMPGPositionName(WMPGPlayerPosition position);
+
+// Poste fin MPG (ultraPosition) : permet notamment de reperer les defenseurs
+// lateraux / offensifs et les milieux offensifs.
+enum class WMPGUltraPosition
+	{
+	Unknown = 0,
+	Goalkeeper = 10,
+	CentralDefender = 20,
+	FullBack = 21,
+	DefensiveMidfielder = 30,
+	OffensiveMidfielder = 31,
+	Forward = 40
+	};
+
+const char* WMPGUltraPositionShortName(WMPGUltraPosition position);
+
+// Prestation d'un joueur sur un match reel.
+struct WMPGPlayerMatchStats
+	{
+	int gameweek = 0;
+	std::string opponentClubId;
+	bool home = false;
+
+	bool played = false;
+	bool started = false;
+	int minutes = 0;
+
+	std::optional<double> rating;
+	int goals = 0;
+	int penaltyGoals = 0;
+	int ownGoals = 0;
+	int assists = 0;
+	bool cleanSheet = false;
+
+	// Raison de l'absence (enum MPG playerPerformances) : 4 blesse, 5 suspendu, 6 hors du groupe, 0 sinon.
+	int absenceStatus = 0;
+	bool Unavailable() const { return !played && (absenceStatus == 4 || absenceStatus == 5); }
+	};
+
+// Statistiques d'un joueur sur une saison.
+struct WMPGPlayerSeasonStats
+	{
+	int season = 0;
+
+	int clubMatches = 0;        // Matchs joues par le club sur la periode (denominateur du taux de titularisation).
+	int matchesPlayed = 0;
+	int matchesStarted = 0;
+	int minutes = 0;
+
+	std::optional<double> averageRating;
+	int goals = 0;
+	int penaltyGoals = 0;
+	int assists = 0;
+	int cleanSheets = 0;
+
+	// Detail match par match, du plus ancien au plus recent (peut etre vide).
+	std::vector<WMPGPlayerMatchStats> matches;
+	bool matchesComplete = false;   // matches couvre toute la saison (detail joueur charge), sinon seulement les derniers matchs.
+
+	bool HasData() const { return matchesPlayed > 0 || !matches.empty(); }
+	};
+
+// Statut MPG du joueur pour la prochaine journee.
+enum class WMPGPlayerAvailability
+	{
+	Available,
+	Uncertain,      // Incertain.
+	Injured,        // Blesse.
+	Suspended,      // Suspendu.
+	Absent,         // Absent (selection nationale, raison personnelle...).
+	Unknown
+	};
+
+const char* WMPGAvailabilityName(WMPGPlayerAvailability availability);
+
+struct WMPGPlayerProfile
+	{
+	std::string id;
+	std::string firstName;
+	std::string lastName;
+	std::string clubId;
+
+	WMPGPlayerPosition position = WMPGPlayerPosition::Goalkeeper;
+	WMPGUltraPosition ultraPosition = WMPGUltraPosition::Unknown;
+
+	int quotation = 1;          // Cote MPG : mise minimale.
+
+	WMPGPlayerSeasonStats currentSeason;
+	std::optional<WMPGPlayerSeasonStats> previousSeason;
+
+	WMPGPlayerAvailability availability = WMPGPlayerAvailability::Available;
+
+	std::string GetDisplayName() const;
+	};
+
+// Bilan d'un club sur une saison (sert a la force des equipes et au calendrier).
+struct WMPGClubSeasonStats
+	{
+	int season = 0;
+
+	int homeMatches = 0;
+	int homeGoalsFor = 0;
+	int homeGoalsAgainst = 0;
+
+	int awayMatches = 0;
+	int awayGoalsFor = 0;
+	int awayGoalsAgainst = 0;
+
+	int Matches() const { return homeMatches + awayMatches; }
+	int GoalsFor() const { return homeGoalsFor + awayGoalsFor; }
+	int GoalsAgainst() const { return homeGoalsAgainst + awayGoalsAgainst; }
+	};
+
+struct WMPGClubProfile
+	{
+	std::string id;
+	std::string name;
+	std::string shortName;
+
+	WMPGClubSeasonStats currentSeason;
+	std::optional<WMPGClubSeasonStats> previousSeason;
+	};
+
+// Match reel du championnat.
+struct WMPGFixture
+	{
+	std::string id;
+	int gameweek = 0;
+	std::string date;           // ISO 8601, tel que fourni par la source.
+
+	std::string homeClubId;
+	std::string awayClubId;
+
+	std::optional<int> homeScore;
+	std::optional<int> awayScore;
+
+	bool IsPlayed() const { return homeScore.has_value() && awayScore.has_value(); }
+	};
+
+// Regles et calendrier de la ligue / du tournoi MPG.
+struct WMPGLeagueContext
+	{
+	std::string competitionId;
+	std::string competitionName;
+	std::string divisionId;
+	std::string championshipId;
+
+	int season = 0;
+	int coachCount = 8;
+	int budget = 500;
+
+	std::array<int, WMPG_POSITION_COUNT> minimumPlayers = { 2, 6, 6, 4 };
+	int maximumSquadSize = 30;
+
+	// Journees reelles couvertes par la competition MPG, playoffs inclus.
+	int firstGameweek = 1;
+	int lastGameweek = 1;
+	int playoffGameweeks = 0;
+
+	// Aller simple (gameSettings.isOneWay) : l'attaquant gagne les egalites des deux cotes.
+	bool oneWay = false;
+
+	// Calendrier MPG connu : journee reelle -> on joue a domicile. Vide tant que la division
+	// n'a pas publie ses affiches.
+	std::map<int, bool> homeByGameweek;
+
+	int GameweekCount() const { return lastGameweek >= firstGameweek ? lastGameweek - firstGameweek + 1 : 0; }
+	};
+
+struct WMPGOwnedPlayer
+	{
+	std::string playerId;
+	int pricePaid = 0;
+	};
+
+// Etat courant du mercato pour notre equipe.
+struct WMPGMercatoState
+	{
+	int turn = 1;
+	int remainingBudget = 500;
+
+	std::vector<WMPGOwnedPlayer> ownedPlayers;
+
+	// Joueurs deja achetes par d'autres coachs (indisponibles).
+	std::vector<std::string> unavailablePlayerIds;
+	};
+
+// Tournoi : prix fixes (pas d'encheres), effectif exact et contraintes de l'organisateur.
+struct WMPGTournamentRules
+	{
+	std::map<std::string, int> prices;      // Joueurs eligibles -> prix fixe.
+	int playersByClub = 0;                  // 0 : pas de limite.
+	int users = 0;                          // Coachs inscrits au premier tour.
+	int rounds = 0;                         // Tours a elimination directe (un par journee).
+	int startingGameweek = 0;
+	std::vector<std::string> constraints;   // Contraintes lisibles (affichage).
+	};
+
+// Tout ce dont le pipeline a besoin.
+struct WMPGMercatoDataSet
+	{
+	WMPGLeagueContext league;
+	WMPGMercatoState mercato;
+
+	std::vector<WMPGPlayerProfile> players;
+	std::map<std::string, WMPGClubProfile> clubs;
+	std::vector<WMPGFixture> fixtures;
+
+	std::string sourceDescription;
+	std::vector<std::string> warnings;  // Donnees manquantes ou deduites lors du chargement.
+
+	// Journee en cours (ligue avec token uniquement) : preparation et suivi des matchs.
+	std::optional<WMPGMatchDay> matchDay;
+
+	// Tournoi uniquement.
+	std::optional<WMPGTournamentRules> tournament;
+
+	const WMPGClubProfile* FindClub(const std::string& clubId) const;
+	const WMPGPlayerProfile* FindPlayer(const std::string& playerId) const;
+	std::string GetClubName(const std::string& clubId) const;
+	};

@@ -1,0 +1,56 @@
+#pragma once
+
+// Preparation du prochain match : compo et bonus recommandes par l'optimiseur
+// de compo, comparaison des formations et des bonus, compo enregistree sur MPG.
+// Le calcul tourne en arriere-plan ; il est relance a chaque chargement.
+// Rien n'est envoye a MPG : la compo est a reporter dans l'application MPG.
+
+#include "WMPGLineupOptimizer.h"
+
+#include <WUIPanel.h>
+
+#include <atomic>
+#include <future>
+#include <memory>
+#include <optional>
+
+class WMPGAppState;
+
+class WMPGPreparationPanel : public Water::WUIPanel
+	{
+	public:
+		explicit WMPGPreparationPanel(WMPGAppState& state);
+		~WMPGPreparationPanel() override;
+
+	protected:
+		void DrawContent() override;
+
+	private:
+		bool IsKnockout() const;
+		void StartComputation();
+		void CancelComputation();
+		void PollComputation();
+
+		void DrawHeader(const WMPGMatchDay& day);
+		void DrawRecommendation(const WMPGMatchDay& day);
+		void DrawLineupTable(const char* id, const WMPGLineupIds& lineup, bool bench);
+		void DrawSubs(const WMPGLineupIds& lineup);
+		void DrawBonuses();
+		void DrawCompositions();
+		void DrawCompositionSelector();
+		const WMPGLineupIds& SelectedLineup() const;
+		void DrawForecasts(const char* id, int first, int last, bool withImpact);
+		void DrawImpactCell(const WMPGLineupPlayerImpact* impact);
+		void DrawExplanation(const std::string& playerId);
+
+		std::string PlayerName(const std::string& id) const;
+		std::string LineupText(const WMPGMatchDay& day, const WMPGLineupIds& lineup) const;
+
+		WMPGAppState& m_state;
+
+		int m_generation = -1;
+		std::shared_ptr<std::atomic<bool>> m_cancel;
+		std::future<WMPGLineupPlan> m_future;
+		std::optional<WMPGLineupPlan> m_plan;
+		std::string m_selectedComposition;   // Formation affichee (vide : la recommandee).
+	};

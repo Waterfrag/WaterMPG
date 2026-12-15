@@ -1,0 +1,486 @@
+#include "WMPGEvaluationContext.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace
+	{
+	constexpr double DEFAULT_GOALS_PER_TEAM_MATCH = 1.35;
+
+	constexpr std::array<double, WMPG_POSITION_COUNT> DEFAULT_GOAL_PRIOR = { 0.0, 0.04, 0.12, 0.30 };
+	constexpr double DEFAULT_RATING_PRIOR = 5.0;
+
+	double Ratio(double numerator, double denominator)
+		{
+		return denominator > 0.0 ? numerator / denominator : 0.0;
+		}
+
+	// Lisse une valeur vers une valeur a priori, selon la taille de l'echantillon.
+	double Shrink(double value, double sample, double prior, double shrinkSample)
+		{
+		if (sample + shrinkSample <= 0.0) return prior;
+		return (value * sample + prior * shrinkSample) / (sample + shrinkSample);
+		}
+
+	struct ClubTotals
+		{
+		double matches = 0.0;
+		double goalsFor = 0.0;
+		double goalsAgainst = 0.0;
+		};
+
+	ClubTotals ToTotals(const WMPGClubSeasonStats& stats)
+		{
+		return { static_cast<double>(stats.Matches()), static_cast<double>(stats.GoalsFor()), static_cast<double>(stats.GoalsAgainst()) };
+		}
+	}
+
+void WMPGEvaluationContext::DeclareParameters(WMPGParameterSet& parameters)
+	{
+	parameters.SetCurrentGroup("Donnees et saisons");
+
+	parameters.AddFloat("data.previousSeasonWeight", "Poids saison N-1", 0.35, 0.0, 1.0,
+		"Poids d'un match de la saison precedente par rapport a un match de la saison en cours.");
+	parameters.AddInt("data.recentMatchCount", "Matchs recents", 5, 1, 15,
+		"Nombre de journees prises en compte pour la forme recente (titularisation et note).");
+	parameters.AddFloat("data.recentStartWeight", "Poids titularisation recente", 0.35, 0.0, 1.0,
+		"Part de la titularisation sur les derniers matchs dans le taux de titularisation final.");
+	parameters.AddFloat("data.subAppearanceWeight", "Poids des entrees en jeu", 0.0, 0.0, 1.0,
+		"Une entree en jeu compte pour cette part d'une titularisation dans la probabilite de jouer (un joueur entre en jeu a une note MPG). 0 : titularisations seules.");
+	parameters.AddFloat("data.goalShrinkMatches", "Lissage buts (matchs)", 5.0, 0.0, 30.0,
+		"Nombre de matchs 'fictifs' a la moyenne du poste ajoutes pour lisser le ratio de buts des petits echantillons.");
+	parameters.AddFloat("data.ratingShrinkMatches", "Lissage note (matchs)", 3.0, 0.0, 30.0,
+		"Nombre de matchs 'fictifs' a la moyenne du poste ajoutes pour lisser la note moyenne.");
+	for (const char* key : { "G", "D", "M", "A" })
+		parameters.AddFloat(std::string("data.ratingShrinkFactor.") + key, std::string("Lissage note : facteur ") + key, 1.0, 0.0, 30.0,
+			"Multiplie le lissage de la note pour ce poste. Plus la note du poste est imprevisible d'apres la moyenne du joueur, plus il faut "
+			"la tirer vers la moyenne du poste (gardien surtout : sa note depend de sa defense).");
+	parameters.AddFloat("data.penaltyWeight", "Poids des penaltys", 1.0, 0.0, 1.0,
+		"Valeur d'un but sur penalty par rapport a un but dans le jeu (0 : ignore les penaltys).");
+	parameters.AddFloat("data.reliableMatchCount", "Matchs pour fiabilite max", 15.0, 1.0, 50.0,
+		"Nombre de matchs joues (N + N-1 pondere) a partir duquel les donnees sont jugees fiables.");
+	parameters.AddFloat("data.injuredStartFactor", "Facteur blesse", 0.4, 0.0, 1.0,
+		"Multiplicateur applique a la titularisation d'un joueur blesse (la duree d'indisponibilite n'est pas connue).");
+	parameters.AddFloat("data.absentStartFactor", "Facteur absent", 0.5, 0.0, 1.0,
+		"Multiplicateur applique a la titularisation d'un joueur absent (selection, raison personnelle...).");
+	parameters.AddFloat("data.uncertainStartFactor", "Facteur incertain", 0.85, 0.0, 1.0,
+		"Multiplicateur applique a la titularisation d'un joueur incertain.");
+
+	parameters.SetCurrentGroup("Clubs et calendrier");
+
+	parameters.AddFloat("club.shrinkMatches", "Lissage force des clubs (matchs)", 6.0, 0.0, 80.0,
+		"Nombre de matchs 'fictifs' a la moyenne du championnat ajoutes pour lisser la force des clubs.");
+	parameters.AddFloat("club.previousSeasonWeight", "Poids saison N-1 des clubs", 0.35, 0.0, 1.0,
+		"Poids d'un match de la saison precedente dans la force des clubs. Le bilan N-1 est reconstruit depuis le pool de joueurs (buts des joueurs encore presents) : peu fiable.");
+	parameters.AddFloat("club.homeAdvantage", "Avantage domicile", 1.15, 1.0, 1.6,
+		"Rapport buts a domicile / buts a l'exterieur.");
+	parameters.AddFloat("club.defenderCalendarAttackShare", "Part offensive calendrier defenseurs", 0.5, 0.0, 1.0,
+		"Pour un defenseur : part du calendrier offensif (adversaires passoires) vs defensif (adversaires steriles).");
+
+	parameters.SetCurrentGroup({});
+	}
+
+double WMPGEvaluationContext::Blend(double current, double currentSample, double previous, double previousSample, double previousSeasonWeight)
+	{
+	const double weightedPrevious = previousSample * previousSeasonWeight;
+	const double total = currentSample + weightedPrevious;
+
+	if (total <= 0.0) return 0.0;
+
+	return (current * currentSample + previous * weightedPrevious) / total;
+	}
+
+void WMPGEvaluationContext::Build(const WMPGMercatoDataSet& dataSet, const WMPGParameterSet& parameters)
+	{
+	m_dataSet = &dataSet;
+
+	m_previousSeasonWeight = parameters.Get("data.previousSeasonWeight");
+	m_recentMatchCount = parameters.GetInt("data.recentMatchCount");
+	m_recentStartWeight = parameters.Get("data.recentStartWeight");
+	m_subAppearanceWeight = parameters.Get("data.subAppearanceWeight");
+	m_goalShrinkMatches = parameters.Get("data.goalShrinkMatches");
+	m_ratingShrinkMatches = parameters.Get("data.ratingShrinkMatches");
+	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+		m_ratingShrinkFactor[position] = parameters.Get(std::string("data.ratingShrinkFactor.") + "GDMA"[position]);
+	m_penaltyWeight = parameters.Get("data.penaltyWeight");
+	m_reliableMatchCount = parameters.Get("data.reliableMatchCount");
+	m_injuredStartFactor = parameters.Get("data.injuredStartFactor");
+	m_absentStartFactor = parameters.Get("data.absentStartFactor");
+	m_uncertainStartFactor = parameters.Get("data.uncertainStartFactor");
+	m_clubShrinkMatches = parameters.Get("club.shrinkMatches");
+	m_clubPreviousSeasonWeight = parameters.Get("club.previousSeasonWeight");
+	m_homeAdvantage = parameters.Get("club.homeAdvantage");
+	m_defenderCalendarAttackShare = parameters.Get("club.defenderCalendarAttackShare");
+
+	m_clubs.clear();
+	m_neutralClub = {};
+	m_neutralClub.windowMatches = dataSet.league.GameweekCount();
+	m_neutralClub.windowKnownMatches = 0;
+
+	BuildClubStrengths();
+	BuildCalendar();
+	BuildPositionPriors();
+	}
+
+void WMPGEvaluationContext::BuildClubStrengths()
+	{
+	const WMPGMercatoDataSet& dataSet = *m_dataSet;
+
+	// Bilan saison en cours : celui fourni par la source, sinon reconstruit a partir des resultats.
+	std::map<std::string, ClubTotals> fromFixtures;
+	std::map<std::string, std::set<int>> playedGameweeks;
+
+	for (const WMPGFixture& fixture : dataSet.fixtures)
+		{
+		if (!fixture.IsPlayed())
+			continue;
+
+		ClubTotals& home = fromFixtures[fixture.homeClubId];
+		home.matches += 1.0;
+		home.goalsFor += *fixture.homeScore;
+		home.goalsAgainst += *fixture.awayScore;
+
+		ClubTotals& away = fromFixtures[fixture.awayClubId];
+		away.matches += 1.0;
+		away.goalsFor += *fixture.awayScore;
+		away.goalsAgainst += *fixture.homeScore;
+
+		playedGameweeks[fixture.homeClubId].insert(fixture.gameweek);
+		playedGameweeks[fixture.awayClubId].insert(fixture.gameweek);
+		}
+
+	std::set<std::string> clubIds;
+	for (const auto& [id, club] : dataSet.clubs) clubIds.insert(id);
+	for (const auto& [id, totals] : fromFixtures) clubIds.insert(id);
+
+	std::map<std::string, ClubTotals> current;
+	std::map<std::string, ClubTotals> previous;
+
+	ClubTotals currentLeague;
+	ClubTotals previousLeague;
+
+	for (const std::string& id : clubIds)
+		{
+		const WMPGClubProfile* club = dataSet.FindClub(id);
+
+		ClubTotals currentTotals;
+
+		if (club != nullptr && club->currentSeason.Matches() > 0)
+			currentTotals = ToTotals(club->currentSeason);
+		else if (fromFixtures.contains(id))
+			currentTotals = fromFixtures[id];
+
+		current[id] = currentTotals;
+		currentLeague.matches += currentTotals.matches;
+		currentLeague.goalsFor += currentTotals.goalsFor;
+
+		if (club != nullptr && club->previousSeason && club->previousSeason->Matches() > 0)
+			{
+			const ClubTotals previousTotals = ToTotals(*club->previousSeason);
+			previous[id] = previousTotals;
+			previousLeague.matches += previousTotals.matches;
+			previousLeague.goalsFor += previousTotals.goalsFor;
+			}
+		}
+
+	const double currentAverage = currentLeague.matches > 0.0 ? currentLeague.goalsFor / currentLeague.matches : DEFAULT_GOALS_PER_TEAM_MATCH;
+	const double previousAverage = previousLeague.matches > 0.0 ? previousLeague.goalsFor / previousLeague.matches : currentAverage;
+
+	for (const std::string& id : clubIds)
+		{
+		const ClubTotals& cur = current[id];
+		const ClubTotals prev = previous.contains(id) ? previous[id] : ClubTotals{};
+
+		const double currentAttack = Ratio(Ratio(cur.goalsFor, cur.matches), currentAverage);
+		const double currentDefense = Ratio(Ratio(cur.goalsAgainst, cur.matches), currentAverage);
+		const double previousAttack = Ratio(Ratio(prev.goalsFor, prev.matches), previousAverage);
+		const double previousDefense = Ratio(Ratio(prev.goalsAgainst, prev.matches), previousAverage);
+
+		const double sample = cur.matches + prev.matches * m_clubPreviousSeasonWeight;
+
+		WMPGClubStrength strength;
+		strength.attack = Shrink(Blend(currentAttack, cur.matches, previousAttack, prev.matches, m_clubPreviousSeasonWeight), sample, 1.0, m_clubShrinkMatches);
+		strength.defenseWeakness = Shrink(Blend(currentDefense, cur.matches, previousDefense, prev.matches, m_clubPreviousSeasonWeight), sample, 1.0, m_clubShrinkMatches);
+
+		if (playedGameweeks.contains(id))
+			strength.playedGameweeks.assign(playedGameweeks[id].begin(), playedGameweeks[id].end());
+
+		m_clubs[id] = std::move(strength);
+		}
+	}
+
+void WMPGEvaluationContext::BuildCalendar()
+	{
+	const WMPGLeagueContext& league = m_dataSet->league;
+	const double homeFactor = std::sqrt(m_homeAdvantage);
+
+	struct Accumulator
+		{
+		int matches = 0;
+		double attack = 0.0;
+		double defense = 0.0;
+		};
+
+	std::map<std::string, Accumulator> accumulators;
+
+	for (const WMPGFixture& fixture : m_dataSet->fixtures)
+		{
+		if (fixture.gameweek < league.firstGameweek || fixture.gameweek > league.lastGameweek)
+			continue;
+
+		const WMPGClubStrength& home = GetClubStrength(fixture.homeClubId);
+		const WMPGClubStrength& away = GetClubStrength(fixture.awayClubId);
+
+		Accumulator& homeAccumulator = accumulators[fixture.homeClubId];
+		homeAccumulator.matches++;
+		homeAccumulator.attack += away.defenseWeakness * homeFactor;
+		homeAccumulator.defense += homeFactor / std::max(0.2, away.attack);
+		m_clubs[fixture.homeClubId].gameweekCalendar[fixture.gameweek] = { away.defenseWeakness * homeFactor, homeFactor / std::max(0.2, away.attack) };
+
+		Accumulator& awayAccumulator = accumulators[fixture.awayClubId];
+		awayAccumulator.matches++;
+		awayAccumulator.attack += home.defenseWeakness / homeFactor;
+		awayAccumulator.defense += 1.0 / (homeFactor * std::max(0.2, home.attack));
+		m_clubs[fixture.awayClubId].gameweekCalendar[fixture.gameweek] = { home.defenseWeakness / homeFactor, 1.0 / (homeFactor * std::max(0.2, home.attack)) };
+		}
+
+	// Les journees de la periode dont le match n'est pas connu comptent comme neutres (facteur 1).
+	for (auto& [id, strength] : m_clubs)
+		{
+		const auto iterator = accumulators.find(id);
+		const Accumulator accumulator = iterator != accumulators.end() ? iterator->second : Accumulator{};
+
+		const int total = std::max(accumulator.matches, league.GameweekCount());
+
+		strength.windowMatches = total;
+		strength.windowKnownMatches = accumulator.matches;
+		strength.calendarAttack = total > 0 ? (accumulator.attack + (total - accumulator.matches)) / total : 1.0;
+		strength.calendarDefense = total > 0 ? (accumulator.defense + (total - accumulator.matches)) / total : 1.0;
+		}
+	}
+
+void WMPGEvaluationContext::BuildPositionPriors()
+	{
+	std::array<double, WMPG_POSITION_COUNT> goals = {};
+	std::array<double, WMPG_POSITION_COUNT> matches = {};
+	std::array<double, WMPG_POSITION_COUNT> ratingSum = {};
+	std::array<double, WMPG_POSITION_COUNT> ratingMatches = {};
+
+	for (const WMPGPlayerProfile& player : m_dataSet->players)
+		{
+		const std::size_t position = WMPGPositionIndex(player.position);
+
+		auto accumulate = [&](const WMPGPlayerSeasonStats& season, double weight)
+			{
+			if (season.matchesPlayed <= 0) return;
+
+			goals[position] += season.goals * weight;
+			matches[position] += season.matchesPlayed * weight;
+
+			if (season.averageRating)
+				{
+				ratingSum[position] += *season.averageRating * season.matchesPlayed * weight;
+				ratingMatches[position] += season.matchesPlayed * weight;
+				}
+			};
+
+		accumulate(player.currentSeason, 1.0);
+		if (player.previousSeason) accumulate(*player.previousSeason, m_previousSeasonWeight);
+		}
+
+	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+		{
+		m_goalPrior[position] = matches[position] > 0.0 ? goals[position] / matches[position] : DEFAULT_GOAL_PRIOR[position];
+		m_ratingPrior[position] = ratingMatches[position] > 0.0 ? ratingSum[position] / ratingMatches[position] : DEFAULT_RATING_PRIOR;
+		}
+	}
+
+const WMPGClubStrength& WMPGEvaluationContext::GetClubStrength(const std::string& clubId) const
+	{
+	const auto iterator = m_clubs.find(clubId);
+	return iterator != m_clubs.end() ? iterator->second : m_neutralClub;
+	}
+
+WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile& player) const
+	{
+	const WMPGMercatoDataSet& dataSet = *m_dataSet;
+	const std::size_t position = WMPGPositionIndex(player.position);
+
+	const WMPGPlayerSeasonStats& current = player.currentSeason;
+	const WMPGPlayerSeasonStats emptySeason;
+	const WMPGPlayerSeasonStats& previous = player.previousSeason ? *player.previousSeason : emptySeason;
+
+	WMPGPlayerMetrics metrics;
+	metrics.club = GetClubStrength(player.clubId);
+
+	// --- Titularisation ---------------------------------------------------
+	const double defaultSeasonLength = dataSet.clubs.size() >= 2 ? 2.0 * (dataSet.clubs.size() - 1) : 38.0;
+
+	// Seuls les matchs ou le joueur etait disponible comptent : un match manque sur blessure
+	// ou suspension ne dit rien de sa place dans l'equipe.
+	std::set<int> unavailableGameweeks;
+	for (const WMPGPlayerMatchStats& match : current.matches)
+		if (match.Unavailable())
+			{
+			unavailableGameweeks.insert(match.gameweek);
+			(match.absenceStatus == 4 ? metrics.injuredMatches : metrics.suspendedMatches)++;
+			}
+
+	double currentClubMatches = current.clubMatches;
+	if (currentClubMatches <= 0.0) currentClubMatches = static_cast<double>(metrics.club.playedGameweeks.size());
+	currentClubMatches = std::max(currentClubMatches, static_cast<double>(current.matchesPlayed));
+
+	// Entrees en jeu : comptees pour subAppearanceWeight (un joueur entre en jeu a une note MPG).
+	double currentStarts = current.matchesStarted + m_subAppearanceWeight * std::max(0, current.matchesPlayed - current.matchesStarted);
+	if (current.matchesComplete)
+		{
+		// Detail complet : titularisations sur les matchs ou il etait disponible.
+		currentClubMatches = 0.0;
+		currentStarts = 0.0;
+		for (const WMPGPlayerMatchStats& match : current.matches)
+			if (!match.Unavailable())
+				{
+				currentClubMatches += 1.0;
+				if (match.started) currentStarts += 1.0;
+				else if (match.rating) currentStarts += m_subAppearanceWeight;
+				}
+		}
+	else
+		currentClubMatches = std::max(static_cast<double>(current.matchesPlayed), currentClubMatches - static_cast<double>(unavailableGameweeks.size()));
+
+	double previousClubMatches = previous.clubMatches;
+	if (previousClubMatches <= 0.0 && previous.HasData()) previousClubMatches = defaultSeasonLength;
+	previousClubMatches = std::max(previousClubMatches, static_cast<double>(previous.matchesPlayed));
+
+	metrics.seasonStartRate = Blend(
+		Ratio(currentStarts, currentClubMatches), currentClubMatches,
+		Ratio(previous.matchesStarted + m_subAppearanceWeight * std::max(0, previous.matchesPlayed - previous.matchesStarted), previousClubMatches), previousClubMatches,
+		m_previousSeasonWeight);
+
+	if (!current.matches.empty())
+		{
+		// Journees recentes du club, limitees a la periode couverte par le detail
+		// du joueur (la source peut ne fournir que les derniers matchs).
+		int firstCoveredGameweek = current.matches.front().gameweek;
+		for (const WMPGPlayerMatchStats& match : current.matches)
+			firstCoveredGameweek = std::min(firstCoveredGameweek, match.gameweek);
+
+		std::vector<int> gameweeks;
+		for (const int gameweek : metrics.club.playedGameweeks)
+			if (gameweek >= firstCoveredGameweek && !unavailableGameweeks.contains(gameweek))
+				gameweeks.push_back(gameweek);
+
+		// Sans calendrier du club, on se contente des journees du detail joueur.
+		if (gameweeks.empty())
+			for (const WMPGPlayerMatchStats& match : current.matches)
+				if (!match.Unavailable())
+					gameweeks.push_back(match.gameweek);
+
+		std::sort(gameweeks.begin(), gameweeks.end());
+		gameweeks.erase(std::unique(gameweeks.begin(), gameweeks.end()), gameweeks.end());
+
+		const std::size_t count = std::min<std::size_t>(gameweeks.size(), static_cast<std::size_t>(std::max(1, m_recentMatchCount)));
+		const std::set<int> recentGameweeks(gameweeks.end() - count, gameweeks.end());
+
+		double starts = 0.0;
+		for (const WMPGPlayerMatchStats& match : current.matches)
+			if (recentGameweeks.contains(match.gameweek))
+				starts += match.started ? 1.0 : (match.rating ? m_subAppearanceWeight : 0.0);
+
+		if (count > 0)
+			metrics.recentStartRate = Ratio(starts, static_cast<double>(count));
+		}
+
+	metrics.startRate = metrics.recentStartRate
+		? (1.0 - m_recentStartWeight) * metrics.seasonStartRate + m_recentStartWeight * *metrics.recentStartRate
+		: metrics.seasonStartRate;
+
+	// --- Buts et passes ---------------------------------------------------
+	auto effectiveGoals = [this](const WMPGPlayerSeasonStats& season)
+		{
+		return season.goals - season.penaltyGoals * (1.0 - m_penaltyWeight);
+		};
+
+	const double currentPlayed = current.matchesPlayed;
+	const double previousPlayed = previous.matchesPlayed;
+
+	metrics.effectiveMatches = currentPlayed + previousPlayed * m_previousSeasonWeight;
+	metrics.reliability = std::min(1.0, metrics.effectiveMatches / std::max(1.0, m_reliableMatchCount));
+
+	const double goalRate = Blend(
+		Ratio(effectiveGoals(current), currentPlayed), currentPlayed,
+		Ratio(effectiveGoals(previous), previousPlayed), previousPlayed,
+		m_previousSeasonWeight);
+
+	metrics.goalsPerMatch = Shrink(goalRate, metrics.effectiveMatches, m_goalPrior[position], m_goalShrinkMatches);
+
+	metrics.assistsPerMatch = Blend(
+		Ratio(current.assists, currentPlayed), currentPlayed,
+		Ratio(previous.assists, previousPlayed), previousPlayed,
+		m_previousSeasonWeight);
+
+	// --- Note --------------------------------------------------------------
+	const bool hasCurrentRating = current.averageRating.has_value() && currentPlayed > 0.0;
+	const bool hasPreviousRating = previous.averageRating.has_value() && previousPlayed > 0.0;
+
+	if (hasCurrentRating || hasPreviousRating)
+		{
+		const double ratingSample = (hasCurrentRating ? currentPlayed : 0.0) + (hasPreviousRating ? previousPlayed * m_previousSeasonWeight : 0.0);
+
+		const double rating = Blend(
+			hasCurrentRating ? *current.averageRating : 0.0, hasCurrentRating ? currentPlayed : 0.0,
+			hasPreviousRating ? *previous.averageRating : 0.0, hasPreviousRating ? previousPlayed : 0.0,
+			m_previousSeasonWeight);
+
+		metrics.rating = Shrink(rating, ratingSample, m_ratingPrior[position], m_ratingShrinkMatches * m_ratingShrinkFactor[position]);
+		}
+
+	if (!current.matches.empty())
+		{
+		double sum = 0.0;
+		int count = 0;
+
+		for (auto iterator = current.matches.rbegin(); iterator != current.matches.rend() && count < m_recentMatchCount; ++iterator)
+			{
+			if (!iterator->played || !iterator->rating) continue;
+
+			sum += *iterator->rating;
+			count++;
+			}
+
+		if (count > 0) metrics.recentRating = sum / count;
+		}
+
+	// --- Disponibilite -----------------------------------------------------
+	const int windowMatches = metrics.club.windowMatches > 0 ? metrics.club.windowMatches : dataSet.league.GameweekCount();
+
+	if (player.availability == WMPGPlayerAvailability::Injured)
+		metrics.startRate *= m_injuredStartFactor;
+	else if (player.availability == WMPGPlayerAvailability::Absent)
+		metrics.startRate *= m_absentStartFactor;
+	else if (player.availability == WMPGPlayerAvailability::Uncertain)
+		metrics.startRate *= m_uncertainStartFactor;
+	else if (player.availability == WMPGPlayerAvailability::Suspended && windowMatches > 0)
+		metrics.startRate *= std::max(0.0, (windowMatches - 1.0) / windowMatches);
+
+	// --- Calendrier et projection -----------------------------------------
+	switch (player.position)
+		{
+		case WMPGPlayerPosition::Goalkeeper:
+			metrics.calendarFactor = metrics.club.calendarDefense;
+			break;
+
+		case WMPGPlayerPosition::Defender:
+			metrics.calendarFactor = m_defenderCalendarAttackShare * metrics.club.calendarAttack + (1.0 - m_defenderCalendarAttackShare) * metrics.club.calendarDefense;
+			break;
+
+		default:
+			metrics.calendarFactor = metrics.club.calendarAttack;
+			break;
+		}
+
+	metrics.expectedGoals = metrics.startRate * metrics.goalsPerMatch * windowMatches * metrics.club.calendarAttack;
+
+	return metrics;
+	}

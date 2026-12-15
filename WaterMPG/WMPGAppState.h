@@ -1,0 +1,70 @@
+#pragma once
+
+// Etat partage entre les panneaux de l'application.
+
+#include "WMPGClient.h"
+#include "WMPGCompetition.h"
+#include "WMPGLoadTask.h"
+#include "WMPGMercatoEngine.h"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+
+class WMPGAppState
+	{
+	public:
+		WMPGAppState();
+
+		WMPGClient client;
+		WMPGMercatoEngine engine;
+
+		std::optional<WMPGCompetition> competition;
+		std::optional<std::size_t> selectedPlayer;
+
+		bool forceRefresh = false;
+		bool loadPlayerDetails = false;
+		bool autoRecalculate = true;
+
+		std::string loadError;
+
+		// Incremente a chaque nouveau jeu de donnees (les panneaux relancent leurs calculs).
+		int dataGeneration = 0;
+
+		// Etape de la competition chargee (Mercato pour une simulation).
+		WMPGLeaguePhase GetPhase() const;
+
+		// Index d'un joueur dans le jeu de donnees (selection dans les panneaux).
+		std::optional<std::size_t> FindPlayerIndex(const std::string& playerId) const;
+
+		// Charge les donnees d'une competition en arriere-plan.
+		void StartLoad(const WMPGCompetition& selectedCompetition);
+		void CancelLoad() { m_loadTask.Cancel(); }
+		bool IsLoading() const { return m_loadTask.IsRunning(); }
+		void GetLoadProgress(std::string& step, float& progress) const { m_loadTask.GetProgress(step, progress); }
+
+		// A appeler a chaque image : recupere le resultat du chargement.
+		void Update();
+
+		// Recalcule le pipeline (si le recalcul automatique est actif, ou si force).
+		void OnParametersEdited();
+		void Recalculate();
+
+		void SaveSettings();
+		void LoadSettings();
+		void ResetAllSettings();
+
+		const std::filesystem::path& GetDataDirectory() const { return m_dataDirectory; }
+		const std::filesystem::path& GetSettingsPath() const { return m_settingsPath; }
+
+		// Token MPG memorise entre deux lancements (vide si aucun).
+		std::string LoadSavedToken() const;
+		void SaveToken(const std::string& token) const;
+
+	private:
+		WMPGLoadTask m_loadTask;
+
+		std::filesystem::path m_dataDirectory;
+		std::filesystem::path m_settingsPath;
+		std::filesystem::path m_tokenPath;
+	};

@@ -3,6 +3,15 @@
 #include <WUIApplication.h>
 #include <WUIDockLayout.h>
 #include <WUFileDialog.h>
+
+#include "WMPGAppState.h"
+#include "WMPGDashboardWindow.h"
+#include "WMPGLivePanel.h"
+#include "WMPGMercatoPanel.h"
+#include "WMPGPlayerPanel.h"
+#include "WMPGPreparationPanel.h"
+#include "WMPGSettingsPanel.h"
+#include "WMPGSquadPanel.h"
 #include "WMPGTokenWindow.h"
 
 class WMPGApplication : public Water::WUIApplication
@@ -18,10 +27,26 @@ class WMPGApplication : public Water::WUIApplication
 		void Draw();
 		void DrawMenu();
 		void SetupLayout();
+		// Affiche l'onglet correspondant a l'etape de la ligue (mercato, preparation, match).
+		void FocusPhasePanel(WMPGLeaguePhase phase);
+		// Tente la connexion ; renvoie le message d'erreur, vide en cas de succes.
+		std::string Connect(const std::string& token);
 
 		Water::WUIDockLayout m_layout;
 		WMPGTokenWindow m_tokenWindow;
 
+		WMPGAppState m_state;
+
+		WMPGDashboardWindow m_dashboardPanel;
+		WMPGMercatoPanel m_mercatoPanel;
+		WMPGPreparationPanel m_preparationPanel;
+		WMPGLivePanel m_livePanel;
+		WMPGPlayerPanel m_playerPanel;
+		WMPGSquadPanel m_squadPanel;
+		WMPGSettingsPanel m_settingsPanel;
+
 		bool m_showTokenWindow;
-		std::string m_token;
+		bool m_savedTokenTried = false;
+		int m_focusedGeneration = 0;
+		std::string m_pendingFocus;
 	};

@@ -1,15 +1,30 @@
 #include "WMPGApplication.h"
 #include <imgui.h>
+#include "WMPGCache.h"
 
 WMPGApplication::WMPGApplication():
 	m_layout("Main"),
+	m_dashboardPanel(m_state.client),
+	m_mercatoPanel(m_state),
+	m_preparationPanel(m_state),
+	m_livePanel(m_state),
+	m_playerPanel(m_state),
+	m_squadPanel(m_state),
+	m_settingsPanel(m_state),
 	m_showTokenWindow(true)
 	{
-
+	m_dashboardPanel.SetCompetitionSelectedCallback([this](const WMPGCompetition& competition)
+		{
+		m_dashboardPanel.SetSelectedCompetitionId(competition.id);
+		m_state.StartLoad(competition);
+		});
 	}
 
 bool WMPGApplication::Create()
 	{
+	// Fenetre rouverte sur le meme ecran, maximisee si elle l'etait a la fermeture.
+	SetWindowPlacementFile((WMPGGetDataDirectory() / "window.ini").wstring());
+
 	if (!WUIApplication::Create(L"WaterMPG", 1280, 720))
 		return false;
 
@@ -31,26 +46,109 @@ int WMPGApplication::Run()
 
 void WMPGApplication::Recalculate()
 	{
+	m_state.Recalculate();
 	}
 
 void WMPGApplication::SetupLayout()
 	{
 	auto root = m_layout.Root();
+
+	auto [left, rest] = root.SplitLeft(0.24f);
+	auto [leftTop, leftBottom] = left.SplitTop(0.30f);
+	auto [right, center] = rest.SplitRight(0.34f);
+	auto [rightTop, rightBottom] = right.SplitTop(0.50f);
+
+	leftTop.Dock(m_dashboardPanel);
+	leftBottom.Dock(m_settingsPanel);
+	center.Dock(m_mercatoPanel);
+	center.Dock(m_preparationPanel);
+	center.Dock(m_livePanel);
+	rightTop.Dock(m_playerPanel);
+	rightBottom.Dock(m_squadPanel);
+	}
+
+std::string WMPGApplication::Connect(const std::string& token)
+	{
+	m_state.client.SetToken(token);
+
+	if (!m_state.client.IsAuthenticated())
+		return "Token vide.";
+
+	if (!m_dashboardPanel.Load())
+		{
+		m_state.client.SetToken("");
+		return m_dashboardPanel.GetError();
+		}
+
+	m_state.SaveToken(m_state.client.GetToken());
+	m_showTokenWindow = false;
+	SetupLayout();
+	return {};
 	}
 
 void WMPGApplication::Draw()
 	{
+	// Au premier affichage : tente la connexion avec le token memorise, et ne
+	// demande un token que s'il n'y en a pas ou si la connexion echoue.
+	if (!m_savedTokenTried)
+		{
+		m_savedTokenTried = true;
+
+		const std::string savedToken = m_state.LoadSavedToken();
+		if (!savedToken.empty())
+			{
+			const std::string error = Connect(savedToken);
+			if (!error.empty())
+				m_tokenWindow.SetError("Le token enregistre n'a pas permis de se connecter : " + error);
+			}
+		}
+
 	if (m_showTokenWindow)
 		{
-		if (m_tokenWindow.Draw(m_showTokenWindow))
+		if (m_tokenWindow.Draw())
 			{
-			m_token = m_tokenWindow.GetToken();
-			SetupLayout();
+			const std::string error = Connect(m_tokenWindow.GetToken());
+			if (!error.empty())
+				m_tokenWindow.SetError("Connexion impossible : " + error);
 			}
 		return;
 		}
 
+	m_state.Update();
+
 	m_layout.Draw();
+
+	m_dashboardPanel.Draw();
+	m_mercatoPanel.Draw();
+	m_preparationPanel.Draw();
+	m_livePanel.Draw();
+	m_playerPanel.Draw();
+	m_squadPanel.Draw();
+	m_settingsPanel.Draw();
+
+	// Nouvelles donnees : onglet de l'etape en cours.
+	if (m_focusedGeneration != m_state.dataGeneration)
+		{
+		m_focusedGeneration = m_state.dataGeneration;
+		FocusPhasePanel(m_state.GetPhase());
+		}
+
+	if (!m_pendingFocus.empty())
+		{
+		ImGui::SetWindowFocus(m_pendingFocus.c_str());
+		m_pendingFocus.clear();
+		}
+	}
+
+void WMPGApplication::FocusPhasePanel(WMPGLeaguePhase phase)
+	{
+	switch (phase)
+		{
+		case WMPGLeaguePhase::Preparation: m_pendingFocus = "###" + m_preparationPanel.GetId(); break;
+		case WMPGLeaguePhase::Live:
+		case WMPGLeaguePhase::Finished: m_pendingFocus = "###" + m_livePanel.GetId(); break;
+		default: m_pendingFocus = "###" + m_mercatoPanel.GetId(); break;
+		}
 	}
 
 void WMPGApplication::DrawMenu()
@@ -74,12 +172,28 @@ void WMPGApplication::DrawMenu()
 
 	if (ImGui::BeginMenu("Paramètres"))
 		{
+		ImGui::MenuItem("Recalcul automatique", nullptr, &m_state.autoRecalculate);
+
+		if (ImGui::MenuItem("Recalculer", nullptr, false, m_state.engine.HasData()))
+			m_state.Recalculate();
+
+		if (ImGui::MenuItem("Recharger les paramètres"))
+			{
+			m_state.LoadSettings();
+			m_state.Recalculate();
+			}
 
 		ImGui::EndMenu();
 		}
 
 	if (ImGui::BeginMenu("Affichage"))
 		{
+		if (ImGui::MenuItem("Mercato")) m_pendingFocus = "###" + m_mercatoPanel.GetId();
+		if (ImGui::MenuItem("Preparation du match")) m_pendingFocus = "###" + m_preparationPanel.GetId();
+		if (ImGui::MenuItem("Match en direct")) m_pendingFocus = "###" + m_livePanel.GetId();
+		if (ImGui::MenuItem("Etape en cours de la ligue", nullptr, false, m_state.engine.HasData())) FocusPhasePanel(m_state.GetPhase());
+		ImGui::Separator();
+
 		if (ImGui::MenuItem("Réinitialiser la disposition"))
 			m_layout.Reset();
 

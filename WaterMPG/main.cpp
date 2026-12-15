@@ -1,11 +1,43 @@
 ﻿#include "WMPGApplication.h"
+#include "WMPGMatchTest.h"
+#include "WMPGSelfTest.h"
+#include "WMPGMonteCarloLineupOptimizer.h"
+
+#include <fstream>
+#include <Windows.h>
+#include <shellapi.h>
+
+#include <string>
 #ifdef _DEBUG
 #include <Windows.h>
 #include <cstdio>
 #endif
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
 	{
+	// --mercatotest : memes arguments que --selftest, puis comparaison du terrain simule (sims=N journees=N).
+	if (commandLine != nullptr && (std::wstring(commandLine).find(L"--selftest") != std::wstring::npos
+		|| std::wstring(commandLine).find(L"--mercatotest") != std::wstring::npos))
+		return WMPGRunSelfTest(GetCommandLineW());
+
+	if (commandLine != nullptr && std::wstring(commandLine).find(L"--modeltest") != std::wstring::npos)
+		return WMPGRunModelTest(GetCommandLineW());
+
+	if (commandLine != nullptr && std::wstring(commandLine).find(L"--matchtest") != std::wstring::npos)
+		return WMPGRunMatchTest(GetCommandLineW());
+
+	// --clubtest <fichier> : cout d'une paire de titulaires du meme club.
+	if (commandLine != nullptr && std::wstring(commandLine).find(L"--clubtest") != std::wstring::npos)
+		{
+		int count = 0;
+		LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+		const std::wstring output = count > 2 ? arguments[2] : L"WaterMPG_clubtest.txt";
+		const int scenarios = count > 3 ? _wtoi(arguments[3]) : 100000;
+		LocalFree(arguments);
+		std::ofstream(output) << WMPGMeasureSameClubPairs(scenarios);
+		return 0;
+		}
+
 #ifdef _DEBUG
 	AllocConsole();
 

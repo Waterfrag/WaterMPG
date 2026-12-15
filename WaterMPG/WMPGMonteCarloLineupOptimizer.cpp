@@ -1,0 +1,2059 @@
+#include "WMPGMonteCarloLineupOptimizer.h"
+
+#include "WMPGMatchEngine.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <random>
+#include <set>
+#include <cstdio>
+#include <sstream>
+#include <string>
+
+const WMPGLineupForecast* WMPGLineupPlan::FindForecast(const std::string& id) const
+	{
+	for (const WMPGLineupForecast& forecast : forecasts)
+		if (forecast.id == id)
+			return &forecast;
+	return nullptr;
+	}
+
+namespace
+	{
+	constexpr int LINE_COUNT = 4;
+
+	int Line(WMPGPlayerPosition position) { return static_cast<int>(position); }
+
+	double FloorHalf(double value) { return std::floor(value * 2.0) / 2.0; }
+	double RoundHalf(double value) { return std::round(value * 2.0) / 2.0; }
+
+	struct Settings
+		{
+		int simulations = 2000;
+		int seed = 1;
+
+		int recentMatches = 3;
+		double previousSeasonMatches = 6.0;
+		double ratingShrinkMatches = 6.0;
+		double goalShrinkMatches = 8.0;
+		std::array<double, 4> goalPrior = { 0.0, 0.035, 0.10, 0.18 };
+		double recentPlayWeight = 0.4;
+		double uncertainFactor = 0.6;
+		double unknownPlayProbability = 0.3;
+
+		double defaultRating = 5.0;
+		double recentRatingWeight = 0.15;
+		double defaultDeviation = 1.0;
+		double deviationPriorMatches = 10.0;
+		double lowStartFactor = 1.0;
+		double fullStartMatches = 5.0;
+		double clubShrinkMatches = 30.0;
+		std::array<double, 4> concededSensitivity = { 0.75, 0.52, 0.26, 0.16 };
+		std::array<double, 4> scoredSensitivity = { 0.15, 0.25, 0.25, 0.22 };
+		double residualFactor = 0.8;
+		double opponentKeeperMargin = 0.5;
+		double ratingPerGoal = 1.25;
+		double homeGoalFactor = 1.05;
+		double awayGoalFactor = 0.95;
+
+		double replacementRating = 4.5;
+		double subMargin = 0.0;
+		int maxTacticalSubs = 5;
+		double minSubPlayProbability = 0.5;
+		int searchPasses = 3;
+		int alternativesPerSlot = 0;
+		double searchMinGain = 0.01;
+		double demotionMinGain = 0.03;
+
+		double bonusMinGain = 0.1;
+		int bonusFutureSimulations = 500;
+		double bonusFutureFactor = 0.85;
+		};
+
+	const char* const LINE_KEYS[] = { "G", "D", "M", "A" };
+
+	Settings ReadSettings(const WMPGParameterSet& p)
+		{
+		Settings s;
+		s.simulations = p.GetInt("simulations");
+		s.seed = p.GetInt("seed");
+		s.recentMatches = p.GetInt("recentMatches");
+		s.previousSeasonMatches = p.Get("previousSeasonMatches");
+		s.ratingShrinkMatches = p.Get("ratingShrinkMatches");
+		s.goalShrinkMatches = p.Get("goalShrinkMatches");
+		for (int line = 1; line < 4; ++line) s.goalPrior[line] = p.Get(std::string("goalPrior") + LINE_KEYS[line]);
+		s.recentPlayWeight = p.Get("recentPlayWeight");
+		s.uncertainFactor = p.Get("uncertainFactor");
+		s.unknownPlayProbability = p.Get("unknownPlayProbability");
+		s.defaultRating = p.Get("defaultRating");
+		s.recentRatingWeight = p.Get("recentRatingWeight");
+		s.defaultDeviation = p.Get("defaultDeviation");
+		s.deviationPriorMatches = p.Get("deviationPriorMatches");
+		s.lowStartFactor = p.Get("lowStartFactor");
+		s.fullStartMatches = p.Get("fullStartMatches");
+		s.clubShrinkMatches = p.Get("clubShrinkMatches");
+		s.residualFactor = p.Get("residualFactor");
+		s.opponentKeeperMargin = p.Get("opponentKeeperMargin");
+		for (int line = 0; line < 4; ++line)
+			{
+			s.concededSensitivity[line] = p.Get(std::string("conceded") + LINE_KEYS[line]);
+			s.scoredSensitivity[line] = p.Get(std::string("scored") + LINE_KEYS[line]);
+			}
+		s.ratingPerGoal = p.Get("ratingPerGoal");
+		s.homeGoalFactor = p.Get("homeGoalFactor");
+		s.awayGoalFactor = p.Get("awayGoalFactor");
+		s.replacementRating = p.Get("replacementRating");
+		s.subMargin = p.Get("subMargin");
+		s.maxTacticalSubs = static_cast<int>(p.Get("maxTacticalSubs"));
+		s.minSubPlayProbability = p.Get("minSubPlayProbability");
+		s.searchPasses = p.GetInt("searchPasses");
+		s.alternativesPerSlot = p.GetInt("alternativesPerSlot");
+		s.searchMinGain = p.Get("searchMinGain");
+		s.demotionMinGain = p.Get("demotionMinGain");
+		s.bonusMinGain = p.Get("bonusMinGain");
+		s.bonusFutureSimulations = p.GetInt("bonusFutureSimulations");
+		s.bonusFutureFactor = p.Get("bonusFutureFactor");
+		return s;
+		}
+
+	// --- Previsions ------------------------------------------------------------------
+
+	struct ClubForm
+		{
+		double goalsFor = 1.3;
+		double goalsAgainst = 1.3;
+		};
+
+	// Score attendu d'un match reel (buts par equipe).
+	struct FixtureForecast
+		{
+		std::string homeClubId;
+		std::string awayClubId;
+		double homeGoals = 1.3;
+		double awayGoals = 1.3;
+		};
+
+	struct ClubOpponent
+		{
+		std::string clubId;
+		bool home = false;
+		int fixture = -1;
+		};
+
+	class Forecaster
+		{
+		public:
+			Forecaster(const WMPGMercatoDataSet& dataSet, const WMPGMatchDay& day, const Settings& settings)
+				: m_dataSet(dataSet), m_settings(settings)
+				{
+				// Buts marques / encaisses par match de chaque club, d'apres les resultats des matchs
+				// reels de la saison (lisses vers la moyenne).
+				struct Raw { double goalsFor = 0.0, goalsAgainst = 0.0, matches = 0.0; };
+				std::map<std::string, Raw> raws;
+				double totalGoals = 0.0, totalMatches = 0.0;
+
+				for (const WMPGFixture& fixture : dataSet.fixtures)
+					{
+					if (!fixture.IsPlayed()) continue;
+
+					Raw& home = raws[fixture.homeClubId];
+					Raw& away = raws[fixture.awayClubId];
+					home.goalsFor += *fixture.homeScore; home.goalsAgainst += *fixture.awayScore; home.matches += 1.0;
+					away.goalsFor += *fixture.awayScore; away.goalsAgainst += *fixture.homeScore; away.matches += 1.0;
+					totalGoals += *fixture.homeScore + *fixture.awayScore;
+					totalMatches += 2.0;
+					}
+
+				m_averageGoals = totalMatches > 0.0 ? totalGoals / totalMatches : 1.3;
+
+				for (const auto& [id, raw] : raws)
+					{
+					const double k = settings.clubShrinkMatches;
+					m_forms[id] = { (raw.goalsFor + k * m_averageGoals) / (raw.matches + k), (raw.goalsAgainst + k * m_averageGoals) / (raw.matches + k) };
+					}
+
+				for (const WMPGFixture& fixture : dataSet.fixtures)
+					if (!fixture.IsPlayed())
+						{
+						m_unplayed.insert({ fixture.homeClubId, fixture.gameweek });
+						m_unplayed.insert({ fixture.awayClubId, fixture.gameweek });
+						}
+
+				// Score attendu de chaque match reel de la journee : attaque de l'un x defense de l'autre.
+				for (const WMPGFixture& fixture : dataSet.fixtures)
+					if (fixture.gameweek == day.realGameweek)
+						{
+						const ClubForm home = Form(fixture.homeClubId);
+						const ClubForm away = Form(fixture.awayClubId);
+
+						FixtureForecast forecast;
+						forecast.homeClubId = fixture.homeClubId;
+						forecast.awayClubId = fixture.awayClubId;
+						forecast.homeGoals = home.goalsFor * away.goalsAgainst / m_averageGoals * settings.homeGoalFactor;
+						forecast.awayGoals = away.goalsFor * home.goalsAgainst / m_averageGoals * settings.awayGoalFactor;
+
+						const int index = static_cast<int>(m_fixtures.size());
+						m_fixtures.push_back(forecast);
+						m_opponents[fixture.homeClubId] = { fixture.awayClubId, true, index };
+						m_opponents[fixture.awayClubId] = { fixture.homeClubId, false, index };
+						}
+				}
+
+			bool HasFixtures() const { return !m_opponents.empty(); }
+			const std::vector<FixtureForecast>& GetFixtures() const { return m_fixtures; }
+
+			WMPGLineupForecast Forecast(const WMPGPlayerProfile& player) const
+				{
+				WMPGLineupForecast forecast;
+				forecast.id = player.id;
+				forecast.name = player.GetDisplayName();
+				forecast.clubId = player.clubId;
+				forecast.position = player.position;
+				forecast.availability = player.availability;
+
+				const auto opponent = m_opponents.find(player.clubId);
+				const bool plays = opponent != m_opponents.end() || m_opponents.empty();
+				if (opponent != m_opponents.end())
+					{
+					forecast.opponentClubId = opponent->second.clubId;
+					forecast.home = opponent->second.home;
+					forecast.fixture = opponent->second.fixture;
+					}
+
+				WMPGLineupForecast::Breakdown& detail = forecast.breakdown;
+				detail.clubPlays = plays;
+
+				// Temps de jeu : saison en cours lissee par la saison precedente, qui compte pour
+				// previousSeasonMatches matchs (evite qu'un carton rouge sur 6 matchs fasse tout basculer).
+				const WMPGPlayerSeasonStats& current = player.currentSeason;
+
+				// Matchs termines (la journee en cours peut figurer sans note).
+				std::vector<WMPGPlayerMatchStats> allMatches;
+				for (const WMPGPlayerMatchStats& entry : current.matches)
+					if (!m_unplayed.count({ player.clubId, entry.gameweek }))
+						allMatches.push_back(entry);
+
+				// Matchs ou il etait disponible : les matchs manques sur blessure ou suspension ne comptent pas.
+				std::vector<WMPGPlayerMatchStats> matches;
+				for (const WMPGPlayerMatchStats& entry : allMatches)
+					{
+					if (entry.Unavailable())
+						{
+						(entry.absenceStatus == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
+						continue;
+						}
+					matches.push_back(entry);
+					}
+
+				for (auto it = allMatches.rbegin(); it != allMatches.rend() && it->Unavailable(); ++it)
+					{
+					detail.trailingAbsences++;
+					detail.trailingAbsenceStatus = it->absenceStatus;
+					}
+
+				int seasonPlayed = current.matchesPlayed;
+				int seasonMatches = current.clubMatches;
+
+				if (current.matchesComplete)
+					{
+					// Detail complet : matchs avec une note MPG sur les matchs ou il etait disponible.
+					detail.detailed = true;
+					seasonMatches = static_cast<int>(matches.size());
+					seasonPlayed = static_cast<int>(std::count_if(matches.begin(), matches.end(), [](const WMPGPlayerMatchStats& entry) { return entry.rating.has_value(); }));
+					}
+				else
+					seasonMatches = std::max(seasonPlayed, seasonMatches - detail.injuredMatches - detail.suspendedMatches);
+
+				detail.seasonPlayed = seasonPlayed;
+				detail.seasonClubMatches = seasonMatches;
+
+				double previousRate = -1.0;
+				if (player.previousSeason && player.previousSeason->clubMatches > 0)
+					{
+					detail.previousPlayed = player.previousSeason->matchesPlayed;
+					detail.previousClubMatches = player.previousSeason->clubMatches;
+					previousRate = std::clamp(static_cast<double>(detail.previousPlayed) / detail.previousClubMatches, 0.0, 1.0);
+					}
+
+				double play = m_settings.unknownPlayProbability;
+				if (seasonMatches > 0 && previousRate >= 0.0)
+					play = (seasonPlayed + m_settings.previousSeasonMatches * previousRate) / (seasonMatches + m_settings.previousSeasonMatches);
+				else if (seasonMatches > 0)
+					play = static_cast<double>(seasonPlayed) / seasonMatches;
+				else if (previousRate >= 0.0)
+					play = previousRate;
+				play = std::clamp(play, 0.0, 1.0);
+				detail.seasonPlayRate = play;
+
+				std::vector<double> recentRatings;
+				const int recentCount = std::min<int>(m_settings.recentMatches, static_cast<int>(matches.size()));
+				int recentPlayed = 0;
+
+				for (int i = static_cast<int>(matches.size()) - recentCount; i < static_cast<int>(matches.size()); ++i)
+					if (matches[i].rating)
+						{
+						recentPlayed++;
+						recentRatings.push_back(*matches[i].rating);
+						}
+
+				detail.recentPlayed = recentPlayed;
+				detail.recentCount = recentCount;
+
+				if (recentCount > 0)
+					play = (1.0 - m_settings.recentPlayWeight) * play + m_settings.recentPlayWeight * recentPlayed / recentCount;
+
+				switch (player.availability)
+					{
+					case WMPGPlayerAvailability::Injured:
+					case WMPGPlayerAvailability::Suspended:
+					case WMPGPlayerAvailability::Absent:
+						detail.statusFactor = 0.0;
+						break;
+					case WMPGPlayerAvailability::Uncertain:
+						detail.statusFactor = m_settings.uncertainFactor;
+						break;
+					default:
+						break;
+					}
+
+				forecast.playProbability = plays ? play * detail.statusFactor : 0.0;
+
+				// Note et buts : saison en cours + saison precedente (comptee pour previousSeasonMatches
+				// matchs au plus), lisses vers une valeur typique du poste tant que l'echantillon est petit
+				// (2 buts en 3 entrees en jeu ne font pas un buteur a 0,7 but par match).
+				const WMPGPlayerSeasonStats* previous = player.previousSeason ? &*player.previousSeason : nullptr;
+				const double currentSample = current.matchesPlayed;
+				const double previousSample = previous ? previous->matchesPlayed : 0.0;
+				const double previousWeight = previousSample > 0.0 ? std::min(previousSample, m_settings.previousSeasonMatches) / previousSample : 0.0;
+
+				double ratingSum = 0.0, ratingSample = 0.0;
+				if (current.averageRating && currentSample > 0.0) { ratingSum += *current.averageRating * currentSample; ratingSample += currentSample; }
+				if (previous && previous->averageRating && previousSample > 0.0) { ratingSum += *previous->averageRating * previousSample * previousWeight; ratingSample += previousSample * previousWeight; }
+				double mean = (ratingSum + m_settings.ratingShrinkMatches * m_settings.defaultRating) / (ratingSample + m_settings.ratingShrinkMatches);
+
+				const double goalSum = current.goals + (previous ? previous->goals * previousWeight : 0.0);
+				const double goalSample = currentSample + previousSample * previousWeight;
+				double goalRate = (goalSum + m_settings.goalShrinkMatches * m_settings.goalPrior[Line(player.position)]) / (goalSample + m_settings.goalShrinkMatches);
+
+				// Peu de titularisations : note revue a la baisse (une note d'entree en jeu ou un petit echantillon
+				// est moins fiable), sans toucher a la dispersion.
+				const double starts = current.matchesStarted + (previous ? previous->matchesStarted * previousWeight : 0.0);
+				const double startConfidence = m_settings.fullStartMatches > 0.0 ? std::clamp(starts / m_settings.fullStartMatches, 0.0, 1.0) : 1.0;
+				mean *= m_settings.lowStartFactor + (1.0 - m_settings.lowStartFactor) * startConfidence;
+
+				detail.seasonRating = mean;
+				detail.ratingSample = ratingSample;
+				detail.goalsObserved = goalSum;
+				detail.goalSample = goalSample;
+
+				// Dispersion : notes de toute la saison, tirees vers la dispersion par defaut (variance lissee).
+				double deviation = m_settings.defaultDeviation;
+				{
+				std::vector<double> seasonRatings;
+				for (const WMPGPlayerMatchStats& entry : matches) if (entry.rating) seasonRatings.push_back(*entry.rating);
+				if (seasonRatings.size() >= 2)
+					{
+					double seasonMean = 0.0;
+					for (double rating : seasonRatings) seasonMean += rating;
+					seasonMean /= seasonRatings.size();
+					double squares = 0.0;
+					for (double rating : seasonRatings) squares += (rating - seasonMean) * (rating - seasonMean);
+					const double freedom = static_cast<double>(seasonRatings.size() - 1);
+					const double prior = m_settings.deviationPriorMatches;
+					deviation = std::sqrt((prior * deviation * deviation + squares) / (prior + freedom));
+					}
+				}
+
+				if (!recentRatings.empty())
+					{
+					double sum = 0.0;
+					for (double rating : recentRatings) sum += rating;
+					const double recentMean = sum / recentRatings.size();
+					detail.recentRating = recentMean;
+					mean = (1.0 - m_settings.recentRatingWeight) * mean + m_settings.recentRatingWeight * recentMean;
+
+					}
+
+				if (player.position == WMPGPlayerPosition::Goalkeeper) goalRate = 0.0;
+
+				// Score attendu du match : la note moyenne du joueur correspond aux buts que son club
+				// marque et encaisse d'habitude ; on la decale selon l'ecart avec ce match.
+				const int line = Line(player.position);
+				forecast.baseRating = mean;
+				forecast.concededSensitivity = m_settings.concededSensitivity[line];
+				forecast.scoredSensitivity = m_settings.scoredSensitivity[line];
+
+				if (forecast.fixture >= 0)
+					{
+					const FixtureForecast& fixture = m_fixtures[forecast.fixture];
+					const ClubForm club = Form(player.clubId);
+
+					forecast.clubGoalsFor = club.goalsFor;
+					forecast.clubGoalsAgainst = club.goalsAgainst;
+					forecast.expectedGoalsFor = forecast.home ? fixture.homeGoals : fixture.awayGoals;
+					forecast.expectedGoalsAgainst = forecast.home ? fixture.awayGoals : fixture.homeGoals;
+
+					detail.opponentAdjustment = forecast.concededSensitivity * (club.goalsAgainst - forecast.expectedGoalsAgainst)
+						+ forecast.scoredSensitivity * (forecast.expectedGoalsFor - club.goalsFor);
+					mean += detail.opponentAdjustment;
+
+					if (club.goalsFor > 0.0)
+						goalRate *= std::clamp(forecast.expectedGoalsFor / club.goalsFor, 0.4, 2.5);
+					}
+
+				forecast.meanRating = std::clamp(mean, 2.0, 9.0);
+				forecast.ratingDeviation = deviation;
+				forecast.residualDeviation = deviation * m_settings.residualFactor;
+				forecast.goalRate = goalRate;
+				forecast.replacementRating = forecast.playProbability > 0.0 ? m_settings.replacementRating : 0.0;
+				return forecast;
+				}
+
+		private:
+			ClubForm Form(const std::string& clubId) const
+				{
+				const auto iterator = m_forms.find(clubId);
+				if (iterator != m_forms.end()) return iterator->second;
+				return { m_averageGoals, m_averageGoals };
+				}
+
+			const WMPGMercatoDataSet& m_dataSet;
+			const Settings& m_settings;
+			std::map<std::string, ClubForm> m_forms;
+			std::map<std::string, ClubOpponent> m_opponents;
+			std::vector<FixtureForecast> m_fixtures;
+			std::set<std::pair<std::string, int>> m_unplayed;
+			double m_averageGoals = 1.3;
+		};
+
+	// --- Construction de compos -------------------------------------------------------
+
+	// Joueurs d'une equipe dans le WMPGMatch de simulation.
+	struct Squad
+		{
+		std::vector<int> players;       // Index dans match.players.
+		};
+
+	class LineupBuilder
+		{
+		public:
+			LineupBuilder(const WMPGMatch& match, const std::vector<WMPGLineupForecast>& forecasts, const Settings& settings, bool captainAvailable)
+				: m_match(match), m_forecasts(forecasts), m_settings(settings), m_captainAvailable(captainAvailable)
+				{
+				}
+
+			const WMPGLineupForecast& F(int player) const { return m_forecasts[player]; }
+
+			// Gain attendu d'un remplacement tactique : le remplacant entre si le titulaire joue et a une note sous le seuil.
+			static double TacticalGain(const WMPGLineupForecast& starter, const WMPGLineupForecast& sub, double threshold, double lostBonus = 0.0)
+				{
+				const double deviation = std::max(0.3, starter.ratingDeviation);
+				const double z = (threshold - starter.meanRating) / deviation;
+				const double below = 0.5 * std::erfc(-z / std::sqrt(2.0));
+				if (below < 1e-6) return 0.0;
+				const double density = std::exp(-0.5 * z * z) / std::sqrt(2.0 * 3.14159265358979);
+				const double meanBelow = starter.meanRating - deviation * density / below;
+				return starter.playProbability * sub.playProbability * below * std::max(0.0, sub.meanRating - meanBelow - lostBonus);
+				}
+
+			// Meilleurs joueurs de chaque ligne pour une formation.
+			std::array<std::vector<int>, LINE_COUNT> PickStarters(const Squad& squad, const WMPGComposition& counts) const
+				{
+				std::array<std::vector<int>, LINE_COUNT> byLine;
+				for (int player : squad.players)
+					byLine[Line(F(player).position)].push_back(player);
+
+				for (auto& line : byLine)
+					std::sort(line.begin(), line.end(), [&](int a, int b) { return F(a).Score() > F(b).Score(); });
+
+				std::array<std::vector<int>, LINE_COUNT> starters;
+				for (int line = 0; line < LINE_COUNT; ++line)
+					for (int i = 0; i < counts[line] && i < static_cast<int>(byLine[line].size()); ++i)
+						starters[line].push_back(byLine[line][i]);
+
+				return starters;
+				}
+
+			// Valeur heuristique d'une formation (somme des scores des titulaires).
+			double HeuristicValue(const Squad& squad, const WMPGComposition& counts) const
+				{
+				double value = 0.0;
+				const auto starters = PickStarters(squad, counts);
+				for (int line = 0; line < LINE_COUNT; ++line)
+					{
+					for (int player : starters[line]) value += F(player).Score();
+					value -= (counts[line] - static_cast<int>(starters[line].size())) * 2.5;
+					}
+				return value;
+				}
+
+			// Feuille complete : titulaires imposes, banc, capitaine, remplacements tactiques.
+			WMPGTeamSheet Build(const Squad& squad, const std::string& composition, const std::array<std::vector<int>, LINE_COUNT>& starters) const
+				{
+				WMPGTeamSheet sheet;
+				sheet.composition = composition;
+				sheet.starters.assign(11, -1);
+
+				WMPGComposition counts;
+				WMPGParseComposition(composition, counts);
+
+				std::set<int> used;
+				int slot = 0;
+				for (int line = 0; line < LINE_COUNT; ++line)
+					for (int i = 0; i < counts[line]; ++i, ++slot)
+						if (i < static_cast<int>(starters[line].size()))
+							{
+							sheet.starters[slot] = starters[line][i];
+							used.insert(starters[line][i]);
+							}
+
+				// Banc : 1 gardien, puis au moins un joueur par ligne, puis les meilleurs restants.
+				std::array<std::vector<int>, LINE_COUNT> rest;
+				for (int player : squad.players)
+					if (!used.count(player))
+						rest[Line(F(player).position)].push_back(player);
+
+				for (auto& line : rest)
+					std::sort(line.begin(), line.end(), [&](int a, int b) { return F(a).Score() > F(b).Score(); });
+
+				std::vector<int> bench;
+				if (!rest[0].empty()) bench.push_back(rest[0][0]);
+
+				std::array<std::size_t, LINE_COUNT> taken = { 1, 0, 0, 0 };
+				for (int line = 1; line < LINE_COUNT; ++line)
+					if (!rest[line].empty())
+						{
+						bench.push_back(rest[line][0]);
+						taken[line] = 1;
+						}
+
+				while (bench.size() < 7)
+					{
+					int bestLine = -1;
+					for (int line = 1; line < LINE_COUNT; ++line)
+						if (taken[line] < rest[line].size() && (bestLine < 0 || F(rest[line][taken[line]]).Score() > F(rest[bestLine][taken[bestLine]]).Score()))
+							bestLine = line;
+					if (bestLine < 0) break;
+					bench.push_back(rest[bestLine][taken[bestLine]++]);
+					}
+
+				std::sort(bench.begin(), bench.end(), [&](int a, int b)
+					{
+					return Line(F(a).position) != Line(F(b).position) ? Line(F(a).position) < Line(F(b).position) : F(a).Score() > F(b).Score();
+					});
+				sheet.bench = bench;
+
+				// Capitaine : meilleur joueur de champ titulaire.
+				if (m_captainAvailable)
+					for (int s = 1; s < 11; ++s)
+						if (sheet.starters[s] >= 0 && (sheet.captain < 0 || F(sheet.starters[s]).Score() > F(sheet.captain).Score()))
+							sheet.captain = sheet.starters[s];
+
+				AssignTacticalSubs(sheet);
+				return sheet;
+				}
+
+			// Bonus perdus si le titulaire sort : capitaine et bonus de defense ne passent pas au remplacant.
+			double LostBonus(const WMPGTeamSheet& sheet, int starter) const
+				{
+				double lost = starter == sheet.captain ? m_rules.captainBonus : 0.0;
+				if (Line(F(starter).position) == 1)
+					{
+					WMPGComposition counts;
+					if (WMPGParseComposition(sheet.composition, counts))
+						lost += counts[1] >= 5 ? m_rules.defenseBonus5 : counts[1] == 4 ? m_rules.defenseBonus4 : 0.0;
+					}
+				return lost;
+				}
+
+			// Remplacements tactiques : par ligne, meilleurs remplacants sur les titulaires les plus faibles.
+			// MPG en limite le nombre : on garde les plus rentables. A refaire si le capitaine change.
+			void AssignTacticalSubs(WMPGTeamSheet& sheet) const
+				{
+				sheet.tacticalSubs.clear();
+				const std::vector<int>& bench = sheet.bench;
+
+				struct Candidate { WMPGTacticalSub sub; double gain = 0.0; };
+				std::vector<Candidate> candidates;
+
+				for (int line = 1; line < LINE_COUNT; ++line)
+					{
+					std::vector<int> subs;
+					for (int player : bench)
+						if (Line(F(player).position) == line && F(player).playProbability >= m_settings.minSubPlayProbability)
+							subs.push_back(player);
+					std::sort(subs.begin(), subs.end(), [&](int a, int b) { return F(a).meanRating > F(b).meanRating; });
+
+					std::vector<int> lineStarters;
+					for (int s = 1; s < 11; ++s)
+						if (sheet.starters[s] >= 0 && Line(F(sheet.starters[s]).position) == line)
+							lineStarters.push_back(sheet.starters[s]);
+					std::sort(lineStarters.begin(), lineStarters.end(), [&](int a, int b) { return F(a).meanRating < F(b).meanRating; });
+
+					for (std::size_t i = 0; i < subs.size() && i < lineStarters.size(); ++i)
+						{
+						// Le titulaire garde ses bonus : le remplacant doit faire mieux que sa note + bonus perdus.
+						const double lost = LostBonus(sheet, lineStarters[i]);
+						const double threshold = std::clamp(FloorHalf(F(subs[i]).meanRating - m_settings.subMargin - lost), 3.0, 7.0);
+						if (threshold < 4.0) continue;
+						candidates.push_back({ { lineStarters[i], subs[i], threshold }, TacticalGain(F(lineStarters[i]), F(subs[i]), threshold, lost) });
+						}
+					}
+
+				std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.gain > b.gain; });
+				for (const Candidate& candidate : candidates)
+					if (static_cast<int>(sheet.tacticalSubs.size()) < m_settings.maxTacticalSubs)
+						sheet.tacticalSubs.push_back(candidate.sub);
+				}
+
+			WMPGTeamSheet BuildBest(const Squad& squad, const std::string& composition) const
+				{
+				WMPGComposition counts;
+				WMPGParseComposition(composition, counts);
+				return Build(squad, composition, PickStarters(squad, counts));
+				}
+
+		private:
+			const WMPGMatch& m_match;
+			const std::vector<WMPGLineupForecast>& m_forecasts;
+			const Settings& m_settings;
+			bool m_captainAvailable = true;
+			WMPGMatchRules m_rules;
+		};
+
+	std::array<std::vector<int>, LINE_COUNT> StartersByLine(const WMPGTeamSheet& sheet, const std::vector<WMPGLineupForecast>& forecasts)
+		{
+		std::array<std::vector<int>, LINE_COUNT> starters;
+		for (int player : sheet.starters)
+			if (player >= 0)
+				starters[Line(forecasts[player].position)].push_back(player);
+		return starters;
+		}
+
+	// --- Simulation -------------------------------------------------------------------
+
+	struct Scenario
+		{
+		std::vector<float> ratings;     // < 0 : ne joue pas.
+		std::vector<unsigned char> goals;
+		};
+
+	class Simulator
+		{
+		public:
+			Simulator(WMPGMatch match, bool myHome, int scenarios, const std::vector<WMPGLineupForecast>& forecasts, const std::vector<FixtureForecast>& fixtures,
+				const Settings& settings, const std::atomic<bool>* cancel)
+				: m_match(std::move(match)), m_myHome(myHome), m_cancel(cancel)
+				{
+				std::mt19937 random(static_cast<unsigned>(settings.seed));
+				std::uniform_real_distribution<double> uniform(0.0, 1.0);
+				std::normal_distribution<double> normal(0.0, 1.0);
+
+				std::vector<int> homeGoals(fixtures.size());
+				std::vector<int> awayGoals(fixtures.size());
+
+				m_scenarios.resize(scenarios);
+				for (Scenario& scenario : m_scenarios)
+					{
+					// Score de chaque match reel : commun a tous les joueurs des deux clubs.
+					for (std::size_t f = 0; f < fixtures.size(); ++f)
+						{
+						homeGoals[f] = std::poisson_distribution<int>(std::max(1e-6, fixtures[f].homeGoals))(random);
+						awayGoals[f] = std::poisson_distribution<int>(std::max(1e-6, fixtures[f].awayGoals))(random);
+						}
+
+					scenario.ratings.resize(forecasts.size());
+					scenario.goals.resize(forecasts.size());
+
+					for (std::size_t i = 0; i < forecasts.size(); ++i)
+						{
+						const WMPGLineupForecast& forecast = forecasts[i];
+
+						// Contexte du match : buts marques / encaisses par le club dans ce scenario.
+						double teamAdjustment = 0.0;
+						double goalMean = forecast.goalRate;
+						if (forecast.fixture >= 0)
+							{
+							const int scoredByClub = forecast.home ? homeGoals[forecast.fixture] : awayGoals[forecast.fixture];
+							const int concededByClub = forecast.home ? awayGoals[forecast.fixture] : homeGoals[forecast.fixture];
+
+							teamAdjustment = forecast.concededSensitivity * (forecast.clubGoalsAgainst - concededByClub)
+								+ forecast.scoredSensitivity * (scoredByClub - forecast.clubGoalsFor);
+
+							// Les buts du joueur suivent ceux de son equipe.
+							if (forecast.expectedGoalsFor > 0.0)
+								goalMean = forecast.goalRate * scoredByClub / forecast.expectedGoalsFor;
+							}
+
+						// Tirages toujours effectues : la suite aleatoire ne depend pas des probabilites.
+						const double u = uniform(random);
+						const double z = normal(random);
+						std::poisson_distribution<int> poisson(std::max(1e-6, goalMean));
+						const int goals = std::min(3, poisson(random));
+
+						if (u >= forecast.playProbability)
+							{
+							scenario.ratings[i] = -1.0f;
+							scenario.goals[i] = 0;
+							continue;
+							}
+
+						const int scored = forecast.position == WMPGPlayerPosition::Goalkeeper ? 0 : goals;
+						const double base = forecast.baseRating + teamAdjustment - forecast.goalRate * settings.ratingPerGoal;
+						const double rating = std::clamp(RoundHalf(base + z * forecast.residualDeviation + scored * settings.ratingPerGoal), 1.0, 10.0);
+
+						scenario.ratings[i] = static_cast<float>(rating);
+						scenario.goals[i] = static_cast<unsigned char>(scored);
+						}
+					}
+				}
+
+			bool Cancelled() const { return m_cancel != nullptr && m_cancel->load(); }
+			// Valeur d'un nul (1 en ligue ; 1,5 en elimination directe = une chance sur deux de se qualifier, sur 3).
+			void SetDrawPoints(double points) { m_drawPoints = points; }
+			void SetRules(const WMPGMatchRules& rules) { m_engine.SetRules(rules); }
+			const WMPGMatchRules& GetRules() const { return m_engine.GetRules(); }
+
+			WMPGLineupEvaluation Evaluate(const WMPGTeamSheet& mine, const WMPGTeamSheet& opponent)
+				{
+				WMPGTeamSheet& home = m_myHome ? m_match.home : m_match.away;
+				WMPGTeamSheet& away = m_myHome ? m_match.away : m_match.home;
+				const std::string homeId = home.teamId;
+				const std::string awayId = away.teamId;
+
+				home = mine;
+				away = opponent;
+				home.teamId = homeId;
+				away.teamId = awayId;
+
+				WMPGLineupEvaluation evaluation;
+				if (m_scenarios.empty()) return evaluation;
+
+				for (const Scenario& scenario : m_scenarios)
+					{
+					for (std::size_t i = 0; i < m_match.players.size(); ++i)
+						{
+						WMPGMatchPlayer& player = m_match.players[i];
+						if (scenario.ratings[i] < 0.0f)
+							{
+							player.state = WMPGPerformanceState::DidNotPlay;
+							player.rating = 0.0;
+							player.goals = 0;
+							}
+						else
+							{
+							player.state = WMPGPerformanceState::Played;
+							player.rating = scenario.ratings[i];
+							player.goals = scenario.goals[i];
+							}
+						}
+
+					const WMPGMatchResult result = m_engine.Play(m_match, false);
+					const int rawPoints = result.Points(m_myHome);
+					const double points = rawPoints == 1 ? m_drawPoints : rawPoints;
+					const WMPGTeamResult& my = m_myHome ? result.home : result.away;
+					const WMPGTeamResult& their = m_myHome ? result.away : result.home;
+
+					evaluation.expectedPoints += points;
+					evaluation.win += rawPoints == 3 ? 1.0 : 0.0;
+					evaluation.draw += rawPoints == 1 ? 1.0 : 0.0;
+					evaluation.loss += rawPoints == 0 ? 1.0 : 0.0;
+					evaluation.goalsFor += my.score;
+					evaluation.goalsAgainst += their.score;
+					evaluation.realGoalsFor += my.realGoals;
+					evaluation.mpgGoalsFor += my.mpgGoals;
+					evaluation.realGoalsAgainst += their.realGoals;
+					evaluation.mpgGoalsAgainst += their.mpgGoals;
+					}
+
+				const double n = static_cast<double>(m_scenarios.size());
+				evaluation.expectedPoints /= n;
+				evaluation.win /= n;
+				evaluation.draw /= n;
+				evaluation.loss /= n;
+				evaluation.goalsFor /= n;
+				evaluation.goalsAgainst /= n;
+				evaluation.realGoalsFor /= n;
+				evaluation.mpgGoalsFor /= n;
+				evaluation.realGoalsAgainst /= n;
+				evaluation.mpgGoalsAgainst /= n;
+				return evaluation;
+				}
+
+		private:
+			WMPGMatch m_match;
+			bool m_myHome = true;
+			double m_drawPoints = 1.0;
+			const std::atomic<bool>* m_cancel = nullptr;
+			std::vector<Scenario> m_scenarios;
+			WMPGMatchEngine m_engine;
+		};
+	}
+
+WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
+	{
+	WMPGParameterSet& p = m_parameters;
+
+	p.SetCurrentGroup("Simulation");
+	p.AddInt("simulations", "Simulations", 2000, 200, 20000, "Nombre de scenarios joues pour chaque compo. Plus il y en a, plus les ecarts sont fiables (et plus le calcul est long).");
+	p.AddInt("seed", "Graine aleatoire", 1, 1, 100000, "Change les scenarios tires (resultats reproductibles a graine egale).");
+
+	p.SetCurrentGroup("Temps de jeu");
+	p.AddInt("recentMatches", "Derniers matchs", 3, 0, 10, "Nombre de derniers matchs du joueur pris en compte pour sa forme et son temps de jeu recent.");
+	p.AddFloat("previousSeasonMatches", "Poids de la saison precedente", 6.0, 0.0, 30.0, "Le taux de matchs joues de la saison precedente compte comme ce nombre de matchs dans celui de la saison en cours. Evite qu'une absence ponctuelle (carton rouge...) pese trop quand la saison compte peu de matchs.");
+	p.AddFloat("recentPlayWeight", "Poids du temps de jeu recent", 0.4, 0.0, 1.0, "Part des derniers matchs dans la probabilite d'avoir une note (le reste : toute la saison).");
+	p.AddFloat("uncertainFactor", "Facteur joueur incertain", 0.6, 0.0, 1.0, "Probabilite de jouer multipliee par ce facteur pour un joueur au statut incertain.");
+	p.AddFloat("unknownPlayProbability", "Probabilite sans historique", 0.3, 0.0, 1.0, "Probabilite d'avoir une note pour un joueur sans aucune donnee de temps de jeu.");
+
+	p.SetCurrentGroup("Notes");
+	p.AddFloat("defaultRating", "Note par defaut", 5.0, 2.0, 8.0, "Note attendue d'un joueur sans historique.");
+	p.AddFloat("ratingShrinkMatches", "Lissage de la note (matchs)", 6.0, 0.0, 20.0, "La note moyenne est tiree vers la note par defaut comme si le joueur avait joue ce nombre de matchs a cette note : evite de surestimer un joueur sur 1 ou 2 bons matchs.");
+	p.AddFloat("goalShrinkMatches", "Lissage des buts (matchs)", 8.0, 0.0, 30.0, "Les buts par match sont tires vers la valeur typique du poste (parametres ci-dessous) comme si le joueur avait joue ce nombre de matchs a ce rythme : 2 buts en 3 entrees en jeu ne font pas un buteur.");
+	p.AddFloat("goalPriorD", "Buts par match typiques : defenseur", 0.035, 0.0, 0.5, "Rythme vers lequel les buts d'un defenseur sont lisses (buts par match joue, entrees en jeu comprises).");
+	p.AddFloat("goalPriorM", "Buts par match typiques : milieu", 0.10, 0.0, 0.5, "Rythme vers lequel les buts d'un milieu sont lisses (buts par match joue, entrees en jeu comprises).");
+	p.AddFloat("goalPriorA", "Buts par match typiques : attaquant", 0.18, 0.0, 0.8, "Rythme vers lequel les buts d'un attaquant sont lisses (buts par match joue, entrees en jeu comprises).");
+	p.AddFloat("recentRatingWeight", "Poids de la forme", 0.15, 0.0, 1.0, "Part de la moyenne des derniers matchs dans la note attendue.");
+	p.AddFloat("defaultDeviation", "Ecart-type des notes", 1.0, 0.3, 2.5, "Dispersion des notes d'un match a l'autre.");
+	p.AddFloat("deviationPriorMatches", "Lissage de l'ecart-type (matchs)", 10.0, 0.0, 40.0, "L'ecart-type des notes de la saison est tire vers l'ecart-type par defaut comme si le joueur avait joue ce nombre de matchs a cette dispersion : 3 notes ne suffisent pas a faire un joueur irregulier.");
+	p.AddFloat("lowStartFactor", "Note des joueurs peu titularises", 1.0, 0.5, 1.0, "Un joueur sans titularisation est compte a cette part de sa note. Backtest (championnat 4, 2026) : 1 (aucun malus) est le mieux calibre ; 0,8 sous-estimait ces joueurs de 0,7 point.");
+	p.AddFloat("fullStartMatches", "Titularisations pour une note pleine", 5.0, 1.0, 20.0, "A partir de ce nombre de titularisations (saison + saison precedente ponderee), la note est comptee en entier ; entre les deux, le malus decroit lineairement.");
+	p.AddFloat("opponentKeeperMargin", "Marge sur le gardien adverse", 0.5, -1.0, 2.0,
+		"Ajoute ce nombre de points a la note attendue du gardien adverse (dispersion inchangee) : test de robustesse, les buts MPG deviennent plus difficiles a marquer.");
+	p.AddFloat("residualFactor", "Part individuelle de l'ecart-type", 0.8, 0.3, 1.0, "Part de la dispersion des notes propre au joueur ; le reste vient du score du match (buts encaisses et marques par son club), tire une fois pour tout le club.");
+	p.AddFloat("ratingPerGoal", "Note par but", 1.25, 0.0, 2.0, "Hausse de note quand le joueur marque (mesure : 1,2 a 1,4 selon le poste).");
+	p.AddFloat("homeGoalFactor", "Facteur buts domicile", 1.05, 0.5, 1.5, "Multiplie les buts attendus a domicile.");
+	p.AddFloat("awayGoalFactor", "Facteur buts exterieur", 0.95, 0.5, 1.5, "Multiplie les buts attendus a l'exterieur.");
+
+	p.SetCurrentGroup("Effet du score du match");
+	p.AddFloat("clubShrinkMatches", "Lissage des clubs (matchs)", 30.0, 0.0, 60.0, "Buts marques et encaisses par match de chaque club, tires vers la moyenne comme si le club avait joue ce nombre de matchs moyens. Backtest : la forme d.un club sur quelques journees ne predit presque rien, un lissage fort est le mieux calibre.");
+	for (int line = 0; line < 4; ++line)
+		{
+		const double conceded[] = { 0.75, 0.52, 0.26, 0.16 };
+		const double scored[] = { 0.15, 0.25, 0.25, 0.22 };
+		const std::string position = WMPGPositionName(static_cast<WMPGPlayerPosition>(line));
+		WMPGParameter& c = p.AddFloat(std::string("conceded") + LINE_KEYS[line], position + " : par but encaisse", conceded[line], 0.0, 1.5, "Note perdue par un titulaire de ce poste pour chaque but encaisse par son club (backtest --modeltest, championnat 4, 2026 : G 0,75, D 0,52, M 0,26, A 0,16).");
+		c.rowLabel = position;
+		c.columnLabel = "Par but encaisse";
+		WMPGParameter& s = p.AddFloat(std::string("scored") + LINE_KEYS[line], position + " : par but marque", scored[line], 0.0, 1.5, "Note gagnee par un titulaire de ce poste pour chaque but marque par son club, hors ses propres buts (backtest : G 0,15, D 0,25, M 0,25, A 0,22).");
+		s.rowLabel = position;
+		s.columnLabel = "Par but marque";
+		}
+
+	p.SetCurrentGroup("Composition");
+	p.AddFloat("replacementRating", "Note d'un remplacant", 4.5, 0.0, 6.0, "Pour le choix initial des titulaires : note retenue quand un joueur ne joue pas (il est remplace par le banc). Plus elle est haute, plus on ose aligner des joueurs forts mais incertains. La simulation tranche ensuite.");
+	p.AddFloat("subMargin", "Marge remplacement tactique", 0.0, -1.0, 2.0, "Seuil du remplacement tactique = note attendue du remplacant moins cette marge (arrondi au 0,5 inferieur).");
+	p.AddInt("maxTacticalSubs", "Remplacements tactiques max", 5, 0, 6, "Nombre maximum de remplacements tactiques acceptes par MPG (5 dans toutes les ligues observees). On garde les plus rentables.");
+	p.AddFloat("minSubPlayProbability", "Remplacant tactique : temps de jeu min", 0.5, 0.0, 1.0, "Un remplacant n'est designe pour un remplacement tactique que s'il a au moins cette probabilite de jouer.");
+	p.AddInt("searchPasses", "Passes de recherche", 3, 0, 6, "Nombre de passes d'echanges titulaire / remplacant testes par simulation apres le choix de la formation.");
+	p.AddInt("alternativesPerSlot", "Alternatives par poste", 0, 0, 10, "Joueurs testes a chaque poste lors de la recherche (meilleurs scores et meilleures notes). 0 : tous les joueurs du poste.");
+	p.AddFloat("searchMinGain", "Gain minimum d'un echange", 0.01, 0.0, 0.2, "Un echange de joueurs n'est retenu que s'il rapporte au moins ce nombre de points attendus (en dessous, c'est du bruit de simulation).");
+	p.AddFloat("demotionMinGain", "Gain minimum pour mettre un meilleur joueur sur le banc", 0.03, 0.0, 0.3,
+		"Supplement de gain exige quand l'echange met sur le banc un joueur au meilleur score : titulaire et remplacant inverses valent souvent autant "
+		"(le remplacement tactique fait jouer le meilleur des deux), on garde alors l'ordre naturel, plus robuste.");
+
+	p.SetCurrentGroup("Bonus");
+	p.AddFloat("bonusMinGain", "Gain minimum d'un bonus", 0.1, 0.0, 1.0, "Points de match attendus en dessous desquels un bonus n'est jamais joue : mieux vaut finir la ligue avec un bonus inutilise. Au-dessus, un bonus n'est joue que s'il rapporte plus maintenant qu'aux matchs suivants.");
+	p.AddInt("bonusFutureSimulations", "Simulations par match futur", 500, 100, 5000, "Scenarios joues pour estimer le gain de chaque bonus a chacun des matchs restants de la ligue.");
+	p.AddFloat("bonusFutureFactor", "Decote des gains futurs", 0.85, 0.3, 1.0, "Les gains estimes aux matchs suivants sont multiplies par ce facteur : compos, blessures et formes futures sont incertaines.");
+	}
+
+std::string WMPGMonteCarloLineupOptimizer::GetDescription() const
+	{
+	return "Simule le match contre la compo probable de l'adversaire sur des milliers de scenarios (notes et buts tires selon la forme, "
+		"le temps de jeu, les statuts et les affiches), avec les regles MPG completes (buts MPG, bonus de defense, remplacements). "
+		"Teste chaque formation, des echanges de joueurs et chaque bonus disponible.";
+	}
+
+WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& input) const
+	{
+	const auto start = std::chrono::steady_clock::now();
+	Settings settings = ReadSettings(m_parameters);
+	if (input.simulations > 0) settings.simulations = input.simulations;
+	const WMPGMatchDay& day = input.day;
+
+	WMPGLineupPlan plan;
+
+	const WMPGCoachTeam* myTeam = day.FindTeam(day.myTeamId);
+	const WMPGCoachTeam* opponentTeam = day.FindTeam(day.opponentTeamId);
+
+	if (!myTeam || myTeam->squad.empty())
+		{
+		plan.messages.push_back("Effectif de l'equipe inconnu.");
+		return plan;
+		}
+
+	// --- Previsions et joueurs de la simulation ---
+	Forecaster forecaster(input.dataSet, day, settings);
+	if (!forecaster.HasFixtures())
+		plan.messages.push_back("Affiches de la journee " + std::to_string(day.realGameweek) + " inconnues : adversaires et terrain ignores.");
+
+	WMPGMatch match;
+	match.tieBreak = day.tieBreak;
+	(day.home ? match.home : match.away).teamId = day.myTeamId;
+	(day.home ? match.away : match.home).teamId = day.opponentTeamId;
+
+	Squad mySquad;
+	Squad opponentSquad;
+
+	auto addSquad = [&](const WMPGCoachTeam& team, Squad& squad)
+		{
+		for (const std::string& id : team.squad)
+			{
+			const WMPGPlayerProfile* profile = input.dataSet.FindPlayer(id);
+			if (!profile) continue;
+
+			WMPGMatchPlayer player;
+			player.id = id;
+			player.name = profile->GetDisplayName();
+			player.clubId = profile->clubId;
+			player.position = profile->position;
+
+			const int index = match.AddPlayer(player);
+			if (index == static_cast<int>(plan.forecasts.size()))
+				plan.forecasts.push_back(forecaster.Forecast(*profile));
+			squad.players.push_back(index);
+			}
+		};
+
+	addSquad(*myTeam, mySquad);
+	plan.myForecastCount = static_cast<int>(plan.forecasts.size());
+	if (opponentTeam) addSquad(*opponentTeam, opponentSquad);
+	else plan.messages.push_back("Effectif de l'adversaire inconnu : il est simule avec des Rotaldos.");
+
+	// Marge de securite : gardien adverse suppose meilleur que prevu.
+	if (settings.opponentKeeperMargin != 0.0)
+		for (std::size_t i = plan.myForecastCount; i < plan.forecasts.size(); ++i)
+			if (plan.forecasts[i].position == WMPGPlayerPosition::Goalkeeper)
+				{
+				// La simulation part de baseRating (note de reference, decalee selon le score simule).
+				plan.forecasts[i].baseRating += settings.opponentKeeperMargin;
+				plan.forecasts[i].meanRating = std::clamp(plan.forecasts[i].meanRating + settings.opponentKeeperMargin, 2.0, 9.0);
+				}
+
+	LineupBuilder builder(match, plan.forecasts, settings, day.captainAvailable);
+
+	// --- Compo probable de l'adversaire ---
+	std::string opponentComposition;
+	if (day.opponentPreviousLineup) opponentComposition = day.opponentPreviousLineup->composition;
+
+	WMPGComposition counts;
+	if (!WMPGParseComposition(opponentComposition, counts) || opponentComposition == WMPG_FOUR_STRIKERS_COMPOSITION)
+		{
+		double best = -1e9;
+		for (const std::string& composition : WMPGStandardCompositions())
+			{
+			WMPGParseComposition(composition, counts);
+			const double value = builder.HeuristicValue(opponentSquad, counts);
+			if (value > best) { best = value; opponentComposition = composition; }
+			}
+		}
+
+	const WMPGTeamSheet opponentSheet = builder.BuildBest(opponentSquad, opponentComposition);
+	plan.opponentLineup = WMPGToLineupIds(match, opponentSheet);
+
+	// --- Simulation ---
+	plan.simulations = settings.simulations;
+	Simulator simulator(match, day.home, settings.simulations, plan.forecasts, forecaster.GetFixtures(), settings, input.cancelRequested);
+	if (day.tournament) simulator.SetDrawPoints(1.5);
+
+	// Formations.
+	std::map<std::string, WMPGTeamSheet> sheets;
+	WMPGTeamSheet best;
+	WMPGLineupEvaluation bestEvaluation;
+	bestEvaluation.expectedPoints = -1.0;
+
+	for (const std::string& composition : WMPGStandardCompositions())
+		{
+		if (simulator.Cancelled()) return plan;
+
+		const WMPGTeamSheet sheet = builder.BuildBest(mySquad, composition);
+		const WMPGLineupEvaluation evaluation = simulator.Evaluate(sheet, opponentSheet);
+		plan.compositions.push_back({ composition, evaluation });
+		sheets[composition] = sheet;
+
+		if (evaluation.expectedPoints > bestEvaluation.expectedPoints)
+			{
+			best = sheet;
+			bestEvaluation = evaluation;
+			}
+		}
+
+	std::sort(plan.compositions.begin(), plan.compositions.end(), [](const auto& a, const auto& b) { return a.evaluation.expectedPoints > b.evaluation.expectedPoints; });
+
+	// Echanges titulaire / remplacant, sur les meilleures formations : l'affinage (echanges, remplacements
+	// tactiques) peut inverser un classement serre, chaque formation doit donc en profiter.
+	auto refine = [&](WMPGTeamSheet& best, WMPGLineupEvaluation& bestEvaluation) -> bool
+		{
+		for (int pass = 0; pass < settings.searchPasses; ++pass)
+			{
+			bool improved = false;
+			const auto starters = StartersByLine(best, plan.forecasts);
+	
+			for (int line = 0; line < LINE_COUNT; ++line)
+				{
+				std::vector<int> others;
+				for (int player : mySquad.players)
+					if (Line(plan.forecasts[player].position) == line && std::find(starters[line].begin(), starters[line].end(), player) == starters[line].end())
+						others.push_back(player);
+				// Alternatives : les meilleurs scores (note x temps de jeu) et les meilleures notes : un
+				// joueur fort mais incertain peut valoir mieux qu'un titulaire sur (le banc compense son absence).
+				std::vector<int> byScore = others;
+				std::sort(byScore.begin(), byScore.end(), [&](int a, int b) { return plan.forecasts[a].Score() > plan.forecasts[b].Score(); });
+				std::vector<int> byRating;
+				for (int player : others)
+					if (plan.forecasts[player].playProbability >= 0.3) byRating.push_back(player);
+				std::sort(byRating.begin(), byRating.end(), [&](int a, int b) { return plan.forecasts[a].meanRating > plan.forecasts[b].meanRating; });
+	
+				const int limit = settings.alternativesPerSlot > 0 ? settings.alternativesPerSlot : static_cast<int>(others.size());
+				others.clear();
+				for (const std::vector<int>* list : { &byScore, &byRating })
+					for (int i = 0; i < limit && i < static_cast<int>(list->size()); ++i)
+						if (std::find(others.begin(), others.end(), (*list)[i]) == others.end())
+							others.push_back((*list)[i]);
+	
+				for (std::size_t i = 0; i < starters[line].size(); ++i)
+					for (int other : others)
+						{
+						if (simulator.Cancelled()) return false;
+	
+						auto candidate = StartersByLine(best, plan.forecasts);
+						if (i >= candidate[line].size()) continue;
+						if (std::find(candidate[line].begin(), candidate[line].end(), other) != candidate[line].end()) continue;
+						candidate[line][i] = other;
+	
+						const WMPGTeamSheet sheet = builder.Build(mySquad, best.composition, candidate);
+						const WMPGLineupEvaluation evaluation = simulator.Evaluate(sheet, opponentSheet);
+	
+						// Mettre un meilleur joueur sur le banc doit rapporter nettement plus (sinon egalite, bruit).
+						const int outgoing = StartersByLine(best, plan.forecasts)[line][i];
+						const bool demotes = plan.forecasts[other].Score() < plan.forecasts[outgoing].Score();
+						const double required = settings.searchMinGain + (demotes ? settings.demotionMinGain : 0.0);
+
+						if (evaluation.expectedPoints > bestEvaluation.expectedPoints + required)
+							{
+							best = sheet;
+							bestEvaluation = evaluation;
+							improved = true;
+							}
+						}
+				}
+	
+			if (!improved) break;
+			}
+
+		// Capitaine : chaque titulaire de champ teste en simulation. Le +0,5 ne sert qu'aux buts MPG (perdu si
+		// le joueur marque en reel) ou a la moyenne de sa ligne (defenseurs) : le plus fort n'est pas forcement le meilleur choix.
+		if (day.captainAvailable)
+			{
+			const WMPGTeamSheet base = best;
+			for (int s = 1; s < 11; ++s)
+				{
+				if (base.starters[s] < 0 || base.starters[s] == base.captain) continue;
+				if (simulator.Cancelled()) return false;
+
+				// Remplacements tels quels, puis refaits pour ce capitaine (seuil abaisse du bonus perdu).
+				WMPGTeamSheet candidate = base;
+				candidate.captain = base.starters[s];
+				WMPGTeamSheet reassigned = candidate;
+				builder.AssignTacticalSubs(reassigned);
+
+				for (const WMPGTeamSheet* sheet : { &candidate, &reassigned })
+					{
+					if (sheet == &reassigned && reassigned.tacticalSubs == candidate.tacticalSubs) continue;
+					const WMPGLineupEvaluation evaluation = simulator.Evaluate(*sheet, opponentSheet);
+					if (evaluation.expectedPoints > bestEvaluation.expectedPoints + 1e-9)
+						{
+						best = *sheet;
+						bestEvaluation = evaluation;
+						}
+					}
+				}
+			}
+		return true;
+		};
+
+	const std::size_t refined = (std::min)(plan.compositions.size(), static_cast<std::size_t>(input.bonusGainsOnly || input.quick ? 1 : 3));
+	bestEvaluation.expectedPoints = -1.0;
+	std::vector<WMPGTeamSheet> refinedSheets;     // Formations affinees : le bonus peut changer le classement.
+	for (std::size_t i = 0; i < refined; ++i)
+		{
+		WMPGTeamSheet sheet = sheets[plan.compositions[i].composition];
+		WMPGLineupEvaluation evaluation = plan.compositions[i].evaluation;
+		if (!input.bonusGainsOnly && !refine(sheet, evaluation)) return plan;
+
+		plan.compositions[i].evaluation = evaluation;
+		plan.compositions[i].lineup = WMPGToLineupIds(match, sheet);
+		refinedSheets.push_back(sheet);
+		if (evaluation.expectedPoints > bestEvaluation.expectedPoints)
+			{
+			best = sheet;
+			bestEvaluation = evaluation;
+			}
+		}
+	// Compo enregistree comme point de depart supplementaire : la recherche locale (echanges un par un)
+	// peut ne pas la retrouver depuis les compos construites par note.
+	if (!input.bonusGainsOnly && !input.quick && day.savedLineup && day.savedLineup->IsComplete())
+		{
+		WMPGTeamSheet sheet = WMPGToTeamSheet(*day.savedLineup, match);
+		sheet.bonus = WMPGBonus::None;
+		sheet.bonusTarget = -1;
+		if (!day.captainAvailable) sheet.captain = -1;
+
+		WMPGLineupEvaluation evaluation = simulator.Evaluate(sheet, opponentSheet);
+		if (!refine(sheet, evaluation)) return plan;
+		refinedSheets.push_back(sheet);
+
+		for (auto& composition : plan.compositions)
+			if (composition.composition == sheet.composition && evaluation.expectedPoints > composition.evaluation.expectedPoints)
+				{
+				composition.evaluation = evaluation;
+				composition.lineup = WMPGToLineupIds(match, sheet);
+				}
+
+		if (evaluation.expectedPoints > bestEvaluation.expectedPoints)
+			{
+			best = sheet;
+			bestEvaluation = evaluation;
+			}
+		}
+
+	std::sort(plan.compositions.begin(), plan.compositions.end(), [](const auto& a, const auto& b) { return a.evaluation.expectedPoints > b.evaluation.expectedPoints; });
+
+	plan.evaluationWithoutBonus = bestEvaluation;
+
+	// Diagnostic : ce qui fait la difference entre les formations affinees.
+	if (input.explainFormations)
+		for (const WMPGLineupCompositionOption& option : plan.compositions)
+			{
+			if (!option.lineup) continue;
+			const WMPGTeamSheet sheet = WMPGToTeamSheet(*option.lineup, match);
+			const WMPGMatchRules rules = simulator.GetRules();
+
+			auto describe = [&](const char* label, const WMPGTeamSheet& variant, const WMPGMatchRules& variantRules)
+				{
+				simulator.SetRules(variantRules);
+				const WMPGLineupEvaluation e = simulator.Evaluate(variant, opponentSheet);
+				char buffer[256];
+				std::snprintf(buffer, sizeof(buffer), "%s %-26s %.3f pts (V %2.0f%% N %2.0f%% D %2.0f%%)  pour : reels %.2f + MPG %.2f   contre : reels %.2f + MPG %.2f",
+					option.composition.c_str(), label, e.expectedPoints, e.win * 100, e.draw * 100, e.loss * 100, e.realGoalsFor, e.mpgGoalsFor, e.realGoalsAgainst, e.mpgGoalsAgainst);
+				plan.messages.push_back(buffer);
+				};
+
+			WMPGMatchRules noDefenseBonus = rules;
+			noDefenseBonus.defenseBonus4 = 0.0;
+			noDefenseBonus.defenseBonus5 = 0.0;
+			WMPGTeamSheet noSubs = sheet;
+			noSubs.tacticalSubs.clear();
+
+			describe("normal", sheet, rules);
+			describe("sans bonus de defense", sheet, noDefenseBonus);
+			describe("sans rempl. tactiques", noSubs, rules);
+			simulator.SetRules(rules);
+			}
+
+	// --- Impact de chaque joueur (explications) ---
+	if (!input.bonusGainsOnly && !input.quick)
+	{
+	const auto starters = StartersByLine(best, plan.forecasts);
+
+	for (int player : mySquad.players)
+		{
+		if (simulator.Cancelled()) return plan;
+
+		const int line = Line(plan.forecasts[player].position);
+		const auto& lineStarters = starters[line];
+		const bool isStarter = std::find(lineStarters.begin(), lineStarters.end(), player) != lineStarters.end();
+
+		WMPGLineupPlayerImpact impact;
+		impact.id = match.players[player].id;
+		impact.starter = isStarter;
+		impact.bench = std::find(best.bench.begin(), best.bench.end(), player) != best.bench.end();
+
+		double bestVariant = -1.0;
+		int comparedWith = -1;
+
+		auto tryVariant = [&](std::size_t slot, int replacement)
+			{
+			auto candidate = starters;
+			candidate[line][slot] = replacement;
+			WMPGTeamSheet sheet = builder.Build(mySquad, best.composition, candidate);
+			// Capitaine retenu conserve s'il reste titulaire (sinon le choix par defaut du constructeur).
+			if (best.captain >= 0 && std::find(std::begin(sheet.starters), std::end(sheet.starters), best.captain) != std::end(sheet.starters))
+				sheet.captain = best.captain;
+			const double points = simulator.Evaluate(sheet, opponentSheet).expectedPoints;
+			if (points > bestVariant)
+				{
+				bestVariant = points;
+				comparedWith = isStarter ? replacement : lineStarters[slot];
+				}
+			};
+
+		if (isStarter)
+			{
+			const std::size_t slot = std::find(lineStarters.begin(), lineStarters.end(), player) - lineStarters.begin();
+			for (int other : mySquad.players)
+				if (Line(plan.forecasts[other].position) == line && std::find(lineStarters.begin(), lineStarters.end(), other) == lineStarters.end())
+					tryVariant(slot, other);
+			if (comparedWith < 0)
+				tryVariant(slot, -1);   // Personne d'autre a ce poste : Rotaldo.
+
+			impact.deltaPoints = bestEvaluation.expectedPoints - bestVariant;
+			}
+		else
+			{
+			for (std::size_t slot = 0; slot < lineStarters.size(); ++slot)
+				tryVariant(slot, player);
+
+			impact.deltaPoints = comparedWith >= 0 ? bestVariant - bestEvaluation.expectedPoints : 0.0;
+			}
+
+		if (comparedWith >= 0) impact.comparedWith = match.players[comparedWith].id;
+		plan.impacts.push_back(impact);
+		}
+	}
+
+	// --- Bonus ---
+	auto bestOpponentScorer = [&]() -> int
+		{
+		int target = -1;
+		double bestValue = -1.0;
+		for (int player : opponentSheet.starters)
+			{
+			if (player < 0) continue;
+			const WMPGLineupForecast& f = plan.forecasts[player];
+			const double value = f.playProbability * (f.goalRate + (f.position >= WMPGPlayerPosition::Midfielder ? 0.1 * std::max(0.0, f.meanRating - 5.0) : 0.0));
+			if (value > bestValue) { bestValue = value; target = player; }
+			}
+		return target;
+		};
+
+	// Gain de chaque bonus sur ce match (points de match attendus).
+	struct BonusCandidate { WMPGLineupBonusOption option; WMPGTeamSheet sheet; };
+	std::vector<BonusCandidate> candidates;
+
+	for (const auto& [bonus, stock] : day.availableBonuses)
+		{
+		if (stock <= 0 || bonus == WMPGBonus::None) continue;
+		if (simulator.Cancelled()) return plan;
+
+		// Bonus essaye sur chaque formation affinee : Zahia ou le bonus de defense ne profitent pas autant a
+		// toutes les formations, la meilleure avec bonus n'est pas forcement la meilleure sans.
+		bool first = true;
+		BonusCandidate chosen;
+		for (const WMPGTeamSheet& baseSheet : refinedSheets)
+		{
+		if (!first && bonus == WMPGBonus::FourStrikers) break;
+
+		WMPGTeamSheet sheet = baseSheet;
+		WMPGLineupBonusOption option;
+		option.bonus = bonus;
+		option.stock = stock;
+
+		switch (bonus)
+			{
+			case WMPGBonus::FourStrikers:
+				sheet = builder.BuildBest(mySquad, WMPG_FOUR_STRIKERS_COMPOSITION);
+				break;
+
+			case WMPGBonus::BoostOnePlayer:
+				{
+				// McDo+ sur le meilleur joueur de champ qui n'est pas capitaine.
+				for (int s = 1; s < 11; ++s)
+					{
+					const int player = sheet.starters[s];
+					if (player >= 0 && player != sheet.captain && (sheet.bonusTarget < 0 || plan.forecasts[player].Score() > plan.forecasts[sheet.bonusTarget].Score()))
+						sheet.bonusTarget = player;
+					}
+				if (sheet.bonusTarget >= 0) option.target = match.players[sheet.bonusTarget].id;
+				break;
+				}
+
+			case WMPGBonus::RemoveGoal:
+				sheet.bonusTarget = bestOpponentScorer();
+				if (sheet.bonusTarget >= 0) option.target = match.players[sheet.bonusTarget].id;
+				break;
+
+			case WMPGBonus::Mirror:
+				option.comment = "Ne rapporte que si l'adversaire joue un bonus (simule sans bonus adverse).";
+				break;
+
+			default:
+				break;
+			}
+
+		sheet.bonus = bonus;
+		option.evaluation = simulator.Evaluate(sheet, opponentSheet);
+		option.gain = option.evaluation.expectedPoints - bestEvaluation.expectedPoints;
+		if (first || option.evaluation.expectedPoints > chosen.option.evaluation.expectedPoints)
+			chosen = { option, sheet };
+		first = false;
+		}
+
+		if (!first)
+			candidates.push_back(std::move(chosen));
+		}
+
+	if (input.bonusGainsOnly)
+		{
+		for (const BonusCandidate& candidate : candidates)
+			plan.bonuses.push_back(candidate.option);
+		plan.valid = true;
+		return plan;
+		}
+
+	// Gain des memes bonus aux matchs suivants de la ligue (vrais adversaires, vraies affiches) : c'est
+	// ce que vaut un bonus garde. Decote : compos et etats de forme futurs incertains.
+	const int remaining = day.RemainingGameweeks();
+	std::vector<std::map<WMPGBonus, double>> futureGains;
+	std::vector<int> futureGameweeks;
+	if (!candidates.empty())
+		for (const WMPGMatchDay::FutureMatch& future : day.futureMatches)
+			{
+			if (static_cast<int>(futureGains.size()) >= remaining - 1) break;
+			if (simulator.Cancelled()) return plan;
+
+			WMPGMatchDay futureDay = day;
+			futureDay.divisionGameweek = future.divisionGameweek;
+			futureDay.realGameweek = future.realGameweek;
+			futureDay.opponentTeamId = future.opponentTeamId;
+			futureDay.home = future.home;
+			futureDay.opponentPreviousLineup.reset();
+			futureDay.savedLineup.reset();
+			futureDay.liveMatch.reset();
+			futureDay.futureMatches.clear();
+
+			WMPGLineupInput futureInput{ input.dataSet, futureDay, input.cancelRequested };
+			futureInput.bonusGainsOnly = true;
+			futureInput.simulations = settings.bonusFutureSimulations;
+			const WMPGLineupPlan futurePlan = Optimize(futureInput);
+
+			std::map<WMPGBonus, double> gains;
+			for (const WMPGLineupBonusOption& option : futurePlan.bonuses)
+				gains[option.bonus] = option.gain * settings.bonusFutureFactor;
+			futureGains.push_back(gains);
+			futureGameweeks.push_back(future.divisionGameweek);
+			}
+
+	// Journees restantes sans affiche connue (playoffs) : gain moyen des matchs connus.
+	const std::size_t known = futureGains.size();
+	if (!candidates.empty())
+		while (static_cast<int>(futureGains.size()) < remaining - 1)
+			{
+			std::map<WMPGBonus, double> average;
+			for (const BonusCandidate& candidate : candidates)
+				{
+				double sum = 0.0;
+				for (std::size_t t = 0; t < known; ++t)
+					sum += futureGains[t][candidate.option.bonus];
+				average[candidate.option.bonus] = known > 0 ? sum / known : candidate.option.gain * settings.bonusFutureFactor;
+				}
+			futureGains.push_back(average);
+			}
+
+	// Valeur des bonus restants sur les matchs suivants : un bonus par match au plus, jamais en dessous
+	// du gain minimum (mieux vaut finir la ligue avec un bonus inutilise que le gacher).
+	const std::size_t count = candidates.size();
+	const int matches = static_cast<int>(futureGains.size());
+	std::vector<std::map<std::vector<int>, double>> memo(matches + 1);
+	auto value = [&](auto& self, int t, std::vector<int>& stock) -> double
+		{
+		if (t >= matches) return 0.0;
+		if (const auto found = memo[t].find(stock); found != memo[t].end()) return found->second;
+
+		double result = self(self, t + 1, stock);
+		for (std::size_t i = 0; i < count; ++i)
+			{
+			if (stock[i] <= 0) continue;
+			const auto found = futureGains[t].find(candidates[i].option.bonus);
+			const double gain = found != futureGains[t].end() ? found->second : 0.0;
+			if (gain < settings.bonusMinGain) continue;
+
+			stock[i]--;
+			result = std::max(result, gain + self(self, t + 1, stock));
+			stock[i]++;
+			}
+		memo[t][stock] = result;
+		return result;
+		};
+
+	std::vector<int> stock(count);
+	for (std::size_t i = 0; i < count; ++i)
+		stock[i] = std::max(0, candidates[i].option.stock);
+	const double keepAll = value(value, 0, stock);
+
+	// Bonus joue maintenant : celui dont le gain depasse le plus ce qu'il rapporterait plus tard.
+	int recommendedIndex = -1;
+	double recommendedMargin = 0.0;
+	for (std::size_t i = 0; i < count; ++i)
+		{
+		WMPGLineupBonusOption& option = candidates[i].option;
+
+		stock[i]--;
+		const double opportunity = keepAll - value(value, 0, stock);
+		stock[i]++;
+		option.requiredGain = std::max(opportunity, settings.bonusMinGain);
+
+		for (std::size_t t = 0; t < known; ++t)
+			{
+			char buffer[32];
+			std::snprintf(buffer, sizeof(buffer), "%sJ%d %+.2f", t == 0 ? "" : ", ", futureGameweeks[t], futureGains[t][option.bonus] / settings.bonusFutureFactor);
+			option.futureText += buffer;
+			}
+
+		if (option.gain >= settings.bonusMinGain && option.gain - opportunity > recommendedMargin + 1e-9)
+			{
+			recommendedMargin = option.gain - opportunity;
+			recommendedIndex = static_cast<int>(i);
+			}
+		}
+
+	WMPGTeamSheet recommendedSheet = best;
+	WMPGLineupEvaluation recommendedEvaluation = bestEvaluation;
+	for (std::size_t i = 0; i < count; ++i)
+		{
+		candidates[i].option.recommended = static_cast<int>(i) == recommendedIndex;
+		if (candidates[i].option.recommended)
+			{
+			recommendedSheet = candidates[i].sheet;
+			recommendedEvaluation = candidates[i].option.evaluation;
+			}
+		plan.bonuses.push_back(candidates[i].option);
+		}
+
+	std::sort(plan.bonuses.begin(), plan.bonuses.end(), [](const auto& a, const auto& b) { return a.gain > b.gain; });
+
+	plan.lineup = WMPGToLineupIds(match, recommendedSheet);
+	plan.evaluation = recommendedEvaluation;
+
+	// --- Compo enregistree sur MPG ---
+	if (day.savedLineup && day.savedLineup->IsComplete())
+		{
+		const WMPGTeamSheet saved = WMPGToTeamSheet(*day.savedLineup, match);
+		plan.savedEvaluation = simulator.Evaluate(saved, opponentSheet);
+		}
+
+	plan.valid = true;
+	plan.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	return plan;
+	}
+
+const WMPGLineupPlayerImpact* WMPGLineupPlan::FindImpact(const std::string& id) const
+	{
+	for (const WMPGLineupPlayerImpact& impact : impacts)
+		if (impact.id == id)
+			return &impact;
+	return nullptr;
+	}
+
+// --- Mesure : cout d'une paire de titulaires du meme club ------------------------
+// Deux equipes types (3-4-3), chaque joueur dans un club different. On place ensuite deux
+// de nos titulaires dans le meme club (meme match reel, meme cote), sans changer leur niveau,
+// et on compare les points attendus. Tirages communs : seule la correlation change.
+std::string WMPGMeasureSameClubPairs(int scenarios)
+	{
+	auto Format = [](const char* format, auto... values)
+		{
+		char buffer[512];
+		std::snprintf(buffer, sizeof(buffer), format, values...);
+		return std::string(buffer);
+		};
+
+	const Settings settings;
+
+	struct PairCase { const char* label; std::vector<int> slots; };
+	const std::vector<PairCase> cases =
+		{
+			{ "Gardien + defenseur", { 0, 1 } },
+			{ "Gardien + milieu", { 0, 4 } },
+			{ "Gardien + attaquant", { 0, 8 } },
+			{ "Defenseur + defenseur", { 1, 2 } },
+			{ "Defenseur + milieu", { 1, 4 } },
+			{ "Defenseur + attaquant", { 1, 8 } },
+			{ "Milieu + milieu", { 4, 5 } },
+			{ "Milieu + attaquant", { 4, 8 } },
+			{ "Attaquant + attaquant", { 8, 9 } },
+			{ "Gardien + 2 defenseurs", { 0, 1, 2 } },
+			{ "3 defenseurs", { 1, 2, 3 } },
+			{ "Milieu + 2 attaquants", { 4, 8, 9 } },
+		};
+
+	// Niveaux types d'un titulaire par poste.
+	const double meanRating[] = { 5.3, 5.0, 5.3, 5.2 };
+	const double goalRate[] = { 0.0, 0.05, 0.15, 0.30 };
+	const double clubGoals = 1.3;
+	const WMPGPlayerPosition lines[11] =
+		{
+		WMPGPlayerPosition::Goalkeeper,
+		WMPGPlayerPosition::Defender, WMPGPlayerPosition::Defender, WMPGPlayerPosition::Defender,
+		WMPGPlayerPosition::Midfielder, WMPGPlayerPosition::Midfielder, WMPGPlayerPosition::Midfielder, WMPGPlayerPosition::Midfielder,
+		WMPGPlayerPosition::Forward, WMPGPlayerPosition::Forward, WMPGPlayerPosition::Forward
+		};
+
+	std::ostringstream report;
+	report << "Cout d'une paire de titulaires du meme club (points de match par journee, " << scenarios << " tirages par cas)\n";
+	report << "Forces : ecart de note moyen entre nous et l'adversaire.\n\n";
+
+	const double strengths[] = { -0.4, 0.0, 0.4 };
+	std::vector<double> totals(cases.size(), 0.0);
+
+	for (const double strength : strengths)
+		{
+		WMPGMatch match;
+		std::vector<WMPGLineupForecast> forecasts;
+		std::vector<FixtureForecast> fixtures;
+		WMPGTeamSheet sheets[2];
+
+		for (int team = 0; team < 2; ++team)
+			{
+			sheets[team].composition = "343";
+			for (int slot = 0; slot < 11; ++slot)
+				{
+				const int line = static_cast<int>(lines[slot]);
+
+				WMPGMatchPlayer player;
+				player.id = std::to_string(team) + "_" + std::to_string(slot);
+				player.name = player.id;
+				player.clubId = player.id;
+				player.position = lines[slot];
+				const int index = match.AddPlayer(player);
+				sheets[team].starters.push_back(index);
+
+				// Un match reel par joueur (club adverse fictif).
+				FixtureForecast fixture;
+				fixture.homeClubId = player.id;
+				fixture.homeGoals = clubGoals;
+				fixture.awayGoals = clubGoals;
+				fixtures.push_back(fixture);
+
+				WMPGLineupForecast forecast;
+				forecast.id = player.id;
+				forecast.position = lines[slot];
+				forecast.playProbability = 1.0;
+				forecast.meanRating = meanRating[line] + (team == 0 ? strength : 0.0);
+				forecast.baseRating = forecast.meanRating;
+				forecast.ratingDeviation = 1.1;
+				forecast.residualDeviation = 1.1 * settings.residualFactor;
+				forecast.goalRate = goalRate[line];
+				forecast.fixture = static_cast<int>(fixtures.size()) - 1;
+				forecast.home = true;
+				forecast.expectedGoalsFor = clubGoals;
+				forecast.expectedGoalsAgainst = clubGoals;
+				forecast.clubGoalsFor = clubGoals;
+				forecast.clubGoalsAgainst = clubGoals;
+				forecast.concededSensitivity = settings.concededSensitivity[line];
+				forecast.scoredSensitivity = settings.scoredSensitivity[line];
+				forecasts.push_back(forecast);
+				}
+			}
+
+		match.home = sheets[0];
+		match.away = sheets[1];
+		match.home.teamId = "moi";
+		match.away.teamId = "adversaire";
+
+		Simulator reference(match, true, scenarios, forecasts, fixtures, settings, nullptr);
+		const WMPGLineupEvaluation base = reference.Evaluate(sheets[0], sheets[1]);
+		report << Format("Force %+.1f : %.3f pts attendus (V %.0f%% N %.0f%% D %.0f%%)\n", strength, base.expectedPoints, base.win * 100, base.draw * 100, base.loss * 100);
+
+		for (std::size_t c = 0; c < cases.size(); ++c)
+			{
+			std::vector<WMPGLineupForecast> grouped = forecasts;
+			const int first = sheets[0].starters[cases[c].slots.front()];
+			for (std::size_t s = 1; s < cases[c].slots.size(); ++s)
+				grouped[sheets[0].starters[cases[c].slots[s]]].fixture = grouped[first].fixture;
+
+			Simulator simulator(match, true, scenarios, grouped, fixtures, settings, nullptr);
+			const double cost = base.expectedPoints - simulator.Evaluate(sheets[0], sheets[1]).expectedPoints;
+			totals[c] += cost / std::size(strengths);
+			report << Format("   %-24s : %+.4f\n", cases[c].label, cost);
+			}
+		report << "\n";
+		}
+
+	report << "Moyenne sur les forces :\n";
+	for (std::size_t c = 0; c < cases.size(); ++c)
+		report << Format("   %-24s : %+.4f pt de match par journee\n", cases[c].label, totals[c]);
+
+	return report.str();
+	}
+
+// --- Backtest des previsions (--modeltest) ------------------------------------------------
+
+WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int gameweek)
+	{
+	WMPGMercatoDataSet data = source;
+	data.matchDay.reset();
+	// Bilans des clubs recalcules depuis les resultats anterieurs (le bilan fourni couvre toute la saison).
+	for (auto& [id, club] : data.clubs) club.currentSeason = {};
+	for (WMPGFixture& fixture : data.fixtures)
+		if (fixture.gameweek >= gameweek)
+			{
+			fixture.homeScore.reset();
+			fixture.awayScore.reset();
+			}
+
+	for (WMPGPlayerProfile& player : data.players)
+		{
+		player.availability = WMPGPlayerAvailability::Available;
+		WMPGPlayerSeasonStats& season = player.currentSeason;
+		if (!season.matchesComplete) continue;
+
+		std::vector<WMPGPlayerMatchStats> kept;
+		for (const WMPGPlayerMatchStats& entry : season.matches)
+			if (entry.gameweek < gameweek) kept.push_back(entry);
+		season.matches = std::move(kept);
+
+		season.clubMatches = static_cast<int>(season.matches.size());
+		season.matchesPlayed = season.matchesStarted = season.goals = season.penaltyGoals = season.assists = 0;
+		double sum = 0.0;
+		for (const WMPGPlayerMatchStats& entry : season.matches)
+			{
+			if (!entry.rating) continue;
+			season.matchesPlayed++;
+			season.matchesStarted += entry.started ? 1 : 0;
+			season.goals += entry.goals;
+			season.penaltyGoals += entry.penaltyGoals;
+			sum += *entry.rating;
+			}
+		season.averageRating = season.matchesPlayed > 0 ? std::optional<double>(sum / season.matchesPlayed) : std::nullopt;
+		}
+	return data;
+	}
+
+namespace
+	{
+	struct BacktestRecord
+		{
+		int gameweek = 0;
+		int line = 0;
+		bool home = false;
+		// Prevision.
+		double play = 0.0, mean = 0.0, base = 0.0, goalRate = 0.0, variance = 0.0;
+		double clubGoalsFor = 0.0, clubGoalsAgainst = 0.0, expectedFor = 0.0, expectedAgainst = 0.0;
+		double naive = -1.0;    // Moyenne brute de la saison jusque-la (-1 : aucune note).
+		// Reel.
+		bool unavailable = false;
+		bool played = false;
+		double rating = 0.0;
+		int goals = 0;
+		int scored = 0, conceded = 0;
+		};
+
+	// Moindres carres : resout (X'X) b = X'y par elimination de Gauss.
+	std::vector<double> LeastSquares(const std::vector<std::vector<double>>& rows, const std::vector<double>& y)
+		{
+		const std::size_t k = rows.empty() ? 0 : rows[0].size();
+		std::vector<std::vector<double>> a(k, std::vector<double>(k + 1, 0.0));
+		for (std::size_t r = 0; r < rows.size(); ++r)
+			for (std::size_t i = 0; i < k; ++i)
+				{
+				for (std::size_t j = 0; j < k; ++j) a[i][j] += rows[r][i] * rows[r][j];
+				a[i][k] += rows[r][i] * y[r];
+				}
+		for (std::size_t i = 0; i < k; ++i)
+			{
+			std::size_t pivot = i;
+			for (std::size_t j = i + 1; j < k; ++j) if (std::fabs(a[j][i]) > std::fabs(a[pivot][i])) pivot = j;
+			std::swap(a[i], a[pivot]);
+			if (std::fabs(a[i][i]) < 1e-12) return std::vector<double>(k, 0.0);
+			for (std::size_t j = 0; j < k; ++j)
+				if (j != i)
+					{
+					const double f = a[j][i] / a[i][i];
+					for (std::size_t c = i; c <= k; ++c) a[j][c] -= f * a[i][c];
+					}
+			}
+		std::vector<double> b(k);
+		for (std::size_t i = 0; i < k; ++i) b[i] = a[i][k] / a[i][i];
+		return b;
+		}
+	}
+
+std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::vector<WMPGBacktestLineup>& lineups, int firstGameweek, int lastGameweek,
+	const std::map<std::string, double>& overrides, bool summaryOnly, const std::string& label)
+	{
+	auto Format = [](const char* format, auto... values)
+		{
+		char buffer[512];
+		std::snprintf(buffer, sizeof(buffer), format, values...);
+		return std::string(buffer);
+		};
+
+	WMPGMonteCarloLineupOptimizer optimizer;
+	for (const auto& [id, value] : overrides) optimizer.GetParameters().Set(id, value);
+	const Settings settings = ReadSettings(optimizer.GetParameters());
+	const char* lineNames[] = { "G", "D", "M", "A" };
+
+	int lastPlayed = 0;
+	for (const WMPGFixture& fixture : dataSet.fixtures)
+		if (fixture.IsPlayed()) lastPlayed = std::max(lastPlayed, fixture.gameweek);
+	if (lastGameweek > 0) lastPlayed = std::min(lastPlayed, lastGameweek);
+
+	struct FixtureRecord { int gameweek; double predictedHome, predictedAway; int home, away; };
+	std::vector<FixtureRecord> fixtureRecords;
+	std::vector<BacktestRecord> records;
+	std::map<std::pair<int, std::string>, std::size_t> recordIndex;
+
+	int detailed = 0;
+	for (const WMPGPlayerProfile& player : dataSet.players) detailed += player.currentSeason.matchesComplete ? 1 : 0;
+
+	for (int gameweek = firstGameweek; gameweek <= lastPlayed; ++gameweek)
+		{
+		const WMPGMercatoDataSet truncated = WMPGTruncateSeason(dataSet, gameweek);
+		WMPGMatchDay day;
+		day.realGameweek = gameweek;
+		const Forecaster forecaster(truncated, day, settings);
+		if (!forecaster.HasFixtures()) continue;
+
+		// Matchs reels : score prevu / reel.
+		std::map<std::string, std::pair<int, int>> clubGoals;   // Club -> (marques, encaisses) reels.
+		for (const WMPGFixture& fixture : dataSet.fixtures)
+			if (fixture.gameweek == gameweek && fixture.IsPlayed())
+				{
+				clubGoals[fixture.homeClubId] = { *fixture.homeScore, *fixture.awayScore };
+				clubGoals[fixture.awayClubId] = { *fixture.awayScore, *fixture.homeScore };
+				for (const FixtureForecast& forecast : forecaster.GetFixtures())
+					if (forecast.homeClubId == fixture.homeClubId && forecast.awayClubId == fixture.awayClubId)
+						fixtureRecords.push_back({ gameweek, forecast.homeGoals, forecast.awayGoals, *fixture.homeScore, *fixture.awayScore });
+				}
+
+		for (std::size_t p = 0; p < dataSet.players.size(); ++p)
+			{
+			const WMPGPlayerProfile& full = dataSet.players[p];
+			if (!full.currentSeason.matchesComplete) continue;
+
+			const auto actual = std::find_if(full.currentSeason.matches.begin(), full.currentSeason.matches.end(), [&](const WMPGPlayerMatchStats& e) { return e.gameweek == gameweek; });
+			if (actual == full.currentSeason.matches.end()) continue;
+
+			const WMPGLineupForecast forecast = forecaster.Forecast(truncated.players[p]);
+			// Transfert en cours de saison : le club actuel n'est pas celui de la journee.
+			if (forecast.fixture < 0 || forecast.opponentClubId != actual->opponentClubId) continue;
+			const auto goals = clubGoals.find(full.clubId);
+			if (goals == clubGoals.end()) continue;
+
+			BacktestRecord record;
+			record.gameweek = gameweek;
+			record.line = Line(full.position);
+			record.home = forecast.home;
+			record.play = forecast.playProbability;
+			record.mean = forecast.meanRating;
+			record.base = forecast.baseRating;
+			record.goalRate = forecast.goalRate;
+			record.clubGoalsFor = forecast.clubGoalsFor;
+			record.clubGoalsAgainst = forecast.clubGoalsAgainst;
+			record.expectedFor = forecast.expectedGoalsFor;
+			record.expectedAgainst = forecast.expectedGoalsAgainst;
+			// Variance simulee : residu individuel + score du match reel + buts du joueur + arrondi au demi-point.
+			record.variance = forecast.residualDeviation * forecast.residualDeviation
+				+ forecast.concededSensitivity * forecast.concededSensitivity * forecast.expectedGoalsAgainst
+				+ forecast.scoredSensitivity * forecast.scoredSensitivity * forecast.expectedGoalsFor
+				+ settings.ratingPerGoal * settings.ratingPerGoal * forecast.goalRate + 0.25 * 0.25 / 3.0;
+			if (truncated.players[p].currentSeason.averageRating) record.naive = *truncated.players[p].currentSeason.averageRating;
+
+			record.unavailable = actual->Unavailable();
+			record.played = actual->rating.has_value();
+			record.rating = actual->rating.value_or(0.0);
+			record.goals = actual->goals;
+			record.scored = goals->second.first;
+			record.conceded = goals->second.second;
+
+			recordIndex[{ gameweek, full.id }] = records.size();
+			records.push_back(record);
+			}
+		}
+
+	// --- Resume (comparaison de jeux de parametres) ---------------------------------------
+	std::string summary;
+	{
+	auto slope = [](const std::vector<std::pair<double, double>>& points)
+		{
+		double mx = 0, my = 0;
+		for (const auto& [x, y] : points) { mx += x; my += y; }
+		if (points.empty()) return 0.0;
+		mx /= points.size(); my /= points.size();
+		double sxy = 0, sxx = 0;
+		for (const auto& [x, y] : points) { sxy += (x - mx) * (y - my); sxx += (x - mx) * (x - mx); }
+		return sxx > 0 ? sxy / sxx : 0.0;
+		};
+
+	// Matchs reels.
+	std::vector<std::pair<double, double>> fixturePoints;
+	double fixtureTotal = 0;
+	for (const auto& f : fixtureRecords) { fixturePoints.push_back({ f.predictedHome, double(f.home) }); fixturePoints.push_back({ f.predictedAway, double(f.away) }); fixtureTotal += f.home + f.away; }
+	const double fixtureMean = fixturePoints.empty() ? 0.0 : fixtureTotal / fixturePoints.size();
+	double fixtureSq = 0, constantSq = 0;
+	for (const auto& [p, a] : fixturePoints) { fixtureSq += (a - p) * (a - p); constantSq += (a - fixtureMean) * (a - fixtureMean); }
+	const double fixtureN = std::max<std::size_t>(1, fixturePoints.size());
+
+	// Joueurs : tous, et titulaires choisis dans les ligues MPG.
+	std::set<std::size_t> fieldedIndices;
+	for (const WMPGBacktestLineup& lineup : lineups)
+		for (const std::string& id : lineup.mine)
+			if (const auto found = recordIndex.find({ lineup.realGameweek, id }); found != recordIndex.end())
+				fieldedIndices.insert(found->second);
+
+	struct PlayerSummary { int n = 0; double bias = 0, rmse = 0, slope = 0, goalRatio = 0, deviance = 0, topGoalRatio = 0; };
+	auto summarize = [&](auto include)
+		{
+		PlayerSummary s;
+		std::vector<std::pair<double, double>> points;
+		double sq = 0, predictedGoals = 0, goals = 0, deviance = 0, topPredicted = 0, topGoals = 0;
+		int goalN = 0;
+		for (std::size_t i = 0; i < records.size(); ++i)
+			{
+			const BacktestRecord& r = records[i];
+			if (!r.played || !include(i)) continue;
+			s.n++;
+			s.bias += r.rating - r.mean;
+			sq += (r.rating - r.mean) * (r.rating - r.mean);
+			points.push_back({ r.mean, r.rating });
+			if (r.line > 0)
+				{
+				const double mu = std::max(1e-4, r.goalRate);
+				predictedGoals += mu; goals += r.goals; goalN++;
+				deviance += 2.0 * ((r.goals > 0 ? r.goals * std::log(r.goals / mu) : 0.0) - (r.goals - mu));
+				if (r.goalRate >= 0.3) { topPredicted += mu; topGoals += r.goals; }
+				}
+			}
+		if (s.n > 0) { s.bias /= s.n; s.rmse = std::sqrt(sq / s.n); }
+		s.slope = slope(points);
+		s.goalRatio = predictedGoals > 0 ? goals / predictedGoals : 0.0;
+		s.deviance = goalN > 0 ? deviance / goalN : 0.0;
+		s.topGoalRatio = topPredicted > 0 ? topGoals / topPredicted : 0.0;
+		return s;
+		};
+	const PlayerSummary all = summarize([](std::size_t) { return true; });
+	const PlayerSummary fielded = summarize([&](std::size_t i) { return fieldedIndices.count(i) > 0; });
+
+	char buffer[1024];
+	std::snprintf(buffer, sizeof(buffer),
+		"%-14s J%d-J%d | clubs : EQM %.3f (cst %.3f) pente %.2f | notes tous : biais %+.3f EQ %.3f pente %.2f | buts tous : reel/prevu %.2f (>=0.3 : %.2f) deviance %.4f"
+		" | MPG : notes biais %+.3f EQ %.3f pente %.2f, buts reel/prevu %.2f (>=0.3 : %.2f) deviance %.4f\n",
+		label.c_str(), firstGameweek, lastPlayed, fixtureSq / fixtureN, constantSq / fixtureN, slope(fixturePoints),
+		all.bias, all.rmse, all.slope, all.goalRatio, all.topGoalRatio, all.deviance,
+		fielded.bias, fielded.rmse, fielded.slope, fielded.goalRatio, fielded.topGoalRatio, fielded.deviance);
+	summary = buffer;
+	}
+	if (summaryOnly) return summary;
+
+	std::ostringstream report;
+	report << "=== Backtest des previsions (donnees anterieures a chaque journee) ===\n";
+	report << Format("Journees reelles J%d a J%d, %d joueurs avec detail, %zu previsions joueur-match, %zu matchs reels.\n", firstGameweek, lastPlayed, detailed, records.size(), fixtureRecords.size());
+	report << "Statuts MPG (blessures...) inconnus a posteriori : tous les joueurs sont prevus disponibles.\n\n";
+
+	// --- 1. Matchs reels -----------------------------------------------------------------
+	{
+	double ph = 0, pa = 0, ah = 0, aa = 0, sq = 0, sqNaive = 0;
+	double total = 0;
+	for (const auto& f : fixtureRecords) { total += f.home + f.away; }
+	const double n = static_cast<double>(fixtureRecords.size());
+	const double average = n > 0 ? total / (2 * n) : 0.0;
+	for (const auto& f : fixtureRecords)
+		{
+		ph += f.predictedHome; pa += f.predictedAway; ah += f.home; aa += f.away;
+		sq += (f.home - f.predictedHome) * (f.home - f.predictedHome) + (f.away - f.predictedAway) * (f.away - f.predictedAway);
+		sqNaive += (f.home - average) * (f.home - average) + (f.away - average) * (f.away - average);
+		}
+	report << "--- 1. Matchs reels : buts par equipe ---\n";
+	if (n > 0)
+		{
+		report << Format("  Domicile  : prevu %.3f, reel %.3f (ecart %+.3f, +-%.3f)\n", ph / n, ah / n, ah / n - ph / n, 2.0 * std::sqrt(ah / n / n));
+		report << Format("  Exterieur : prevu %.3f, reel %.3f (ecart %+.3f, +-%.3f)\n", pa / n, aa / n, aa / n - pa / n, 2.0 * std::sqrt(aa / n / n));
+		report << Format("  Rapport dom/ext reel %.2f (modele : homeGoalFactor/awayGoalFactor = %.2f)\n", aa > 0 ? ah / aa : 0.0, settings.homeGoalFactor / settings.awayGoalFactor);
+		report << Format("  Erreur quadratique moyenne : modele %.3f, moyenne constante %.3f (Poisson pur : ~variance = moyenne %.2f)\n", sq / (2 * n), sqNaive / (2 * n), average);
+
+		// Calibration par tranche de buts prevus.
+		std::vector<std::pair<double, int>> all;
+		for (const auto& f : fixtureRecords) { all.push_back({ f.predictedHome, f.home }); all.push_back({ f.predictedAway, f.away }); }
+		std::sort(all.begin(), all.end());
+		report << "  Par quart de buts prevus :";
+		for (int q = 0; q < 4; ++q)
+			{
+			const std::size_t from = all.size() * q / 4, to = all.size() * (q + 1) / 4;
+			double p = 0, a = 0;
+			for (std::size_t i = from; i < to; ++i) { p += all[i].first; a += all[i].second; }
+			const double m = static_cast<double>(to - from);
+			if (m > 0) report << Format("  [%.2f -> %.2f]", p / m, a / m);
+			}
+		report << "  (prevu -> reel)\n\n";
+		}
+	}
+
+	// --- 2. Joueurs ------------------------------------------------------------------------
+	auto playerReport = [&](const std::vector<const BacktestRecord*>& set, const char* title)
+		{
+		report << title;
+
+		// Probabilite d'avoir une note (joueurs disponibles).
+		{
+		const double edges[] = { 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.01 };
+		report << "  Probabilite d'avoir une note (dispo) : [prevu -> reel (n)]\n   ";
+		int unavailable = 0;
+		for (const auto* r : set) unavailable += r->unavailable ? 1 : 0;
+		for (int b = 0; b + 1 < static_cast<int>(std::size(edges)); ++b)
+			{
+			double p = 0, a = 0; int n = 0;
+			for (const auto* r : set)
+				if (!r->unavailable && r->play >= edges[b] && r->play < edges[b + 1]) { p += r->play; a += r->played ? 1 : 0; n++; }
+			if (n > 0) report << Format(" [%.2f -> %.2f (%d)]", p / n, a / n, n);
+			}
+		report << Format("\n   (%d joueur-matchs blesses/suspendus exclus)\n", unavailable);
+		}
+
+		// Note quand il joue, par ligne.
+		report << "  Note quand il joue :  n    prevue  reelle   ecart  (+-)    RMSE  RMSE naif  z ecart-type\n";
+		for (int line = -1; line < 4; ++line)
+			{
+			double p = 0, a = 0, sq = 0, sqNaive = 0, z2 = 0; int n = 0, nNaive = 0;
+			for (const auto* r : set)
+				if (r->played && (line < 0 || r->line == line))
+					{
+					n++; p += r->mean; a += r->rating;
+					sq += (r->rating - r->mean) * (r->rating - r->mean);
+					z2 += (r->rating - r->mean) * (r->rating - r->mean) / r->variance;
+					if (r->naive >= 0) { nNaive++; sqNaive += (r->rating - r->naive) * (r->rating - r->naive); }
+					}
+			if (n == 0) continue;
+			const double rmse = std::sqrt(sq / n);
+			report << Format("    %-4s           %6d  %6.3f  %6.3f  %+6.3f  %.3f  %6.3f  %6.3f     %5.2f\n", line < 0 ? "tous" : lineNames[line], n, p / n, a / n, a / n - p / n,
+				2.0 * rmse / std::sqrt(static_cast<double>(n)), rmse, nNaive > 0 ? std::sqrt(sqNaive / nNaive) : 0.0, std::sqrt(z2 / n));
+			}
+
+		// Note par tranche de note prevue : pente (sur- ou sous-dispersion des previsions).
+		{
+		const double edges[] = { 0.0, 4.5, 5.0, 5.5, 6.0, 10.0 };
+		report << "  Note par tranche de note prevue : [prevue -> reelle (n)]\n   ";
+		for (int b = 0; b + 1 < static_cast<int>(std::size(edges)); ++b)
+			{
+			double p = 0, a = 0; int n = 0;
+			for (const auto* r : set) if (r->played && r->mean >= edges[b] && r->mean < edges[b + 1]) { p += r->mean; a += r->rating; n++; }
+			if (n > 0) report << Format(" [%.2f -> %.2f (%d)]", p / n, a / n, n);
+			}
+		report << "\n";
+		}
+
+		// Domicile / exterieur.
+		for (const bool home : { true, false })
+			{
+			double p = 0, a = 0; int n = 0;
+			for (const auto* r : set) if (r->played && r->home == home) { p += r->mean; a += r->rating; n++; }
+			if (n > 0) report << Format("  Note a %-9s : prevue %.3f, reelle %.3f, ecart %+.3f (%d)\n", home ? "domicile" : "exterieur", p / n, a / n, a / n - p / n, n);
+			}
+
+		// Buts reels quand il joue.
+		report << "  Buts reels quand il joue :  n    prevus/match  reels/match  reel/prevu  (+-)\n";
+		for (int line = 1; line <= 4; ++line)
+			{
+			const int target = line == 4 ? -1 : line;
+			double p = 0, a = 0; int n = 0;
+			for (const auto* r : set) if (r->played && (target < 0 ? r->line > 0 : r->line == target)) { p += r->goalRate; a += r->goals; n++; }
+			if (n == 0 || p <= 0) continue;
+			report << Format("    %-4s           %6d     %.4f       %.4f       %.2f   %.2f\n", target < 0 ? "tous" : lineNames[target], n, p / n, a / n, a / p, 2.0 * std::sqrt(std::max(a, 1.0)) / p);
+			}
+		{
+		const double edges[] = { 0.0, 0.05, 0.1, 0.2, 0.35, 5.0 };
+		report << "  Buts par tranche de buts prevus : [prevus -> reels (n)]\n   ";
+		for (int b = 0; b + 1 < static_cast<int>(std::size(edges)); ++b)
+			{
+			double p = 0, a = 0; int n = 0;
+			for (const auto* r : set) if (r->played && r->line > 0 && r->goalRate >= edges[b] && r->goalRate < edges[b + 1]) { p += r->goalRate; a += r->goals; n++; }
+			if (n > 0) report << Format(" [%.3f -> %.3f (%d)]", p / n, a / n, n);
+			}
+		report << "\n";
+		}
+		};
+
+	std::vector<const BacktestRecord*> everyone;
+	for (const BacktestRecord& record : records) everyone.push_back(&record);
+	playerReport(everyone, "--- 2. Tous les joueurs du championnat ---\n");
+
+	// Sensibilites de la note au score du match reel (moindres carres, par ligne) :
+	// note - note de base = c + s_enc x (encaisses habituels - encaisses) + s_marq x (marques - marques habituels) + s_but x (buts du joueur - attendus).
+	report << "  Sensibilites mesurees (parametres du modele entre parentheses) :\n";
+	for (int line = 0; line < 4; ++line)
+		{
+		std::vector<std::vector<double>> rows;
+		std::vector<double> y;
+		for (const BacktestRecord& r : records)
+			if (r.played && r.line == line)
+				{
+				if (line == 0) rows.push_back({ 1.0, r.clubGoalsAgainst - r.conceded, r.scored - r.clubGoalsFor });  // Gardien : pas de buts.
+				else rows.push_back({ 1.0, r.clubGoalsAgainst - r.conceded, r.scored - r.clubGoalsFor, r.goals - r.goalRate });
+				y.push_back(r.rating - r.base);
+				}
+		if (rows.size() < 30) continue;
+		const std::vector<double> b = LeastSquares(rows, y);
+		double residual = 0.0;
+		for (std::size_t i = 0; i < rows.size(); ++i)
+			{
+			double fit = 0.0;
+			for (std::size_t j = 0; j < b.size(); ++j) fit += b[j] * rows[i][j];
+			residual += (y[i] - fit) * (y[i] - fit);
+			}
+		report << Format("    %s (n %zu) : constante %+.3f, par but encaisse %.3f (%.2f), par but marque par le club %.3f (%.2f), par but du joueur %.3f (%.2f), ecart-type residuel %.3f\n",
+			lineNames[line], rows.size(), b[0], b[1], settings.concededSensitivity[line], b[2], settings.scoredSensitivity[line], b.size() > 3 ? b[3] : 0.0, line == 0 ? 0.0 : settings.ratingPerGoal,
+			std::sqrt(residual / std::max<std::size_t>(1, rows.size() - b.size())));
+		}
+	report << "\n";
+
+	// --- 3. Compos MPG reelles ----------------------------------------------------------------
+	if (!lineups.empty())
+		{
+		std::vector<const BacktestRecord*> fielded;
+		struct Team { double predictedGoals = 0, goals = 0, predictedRating = 0, rating = 0; int players = 0; };
+		std::vector<std::pair<Team, Team>> teams;
+		int missing = 0;
+
+		for (const WMPGBacktestLineup& lineup : lineups)
+			{
+			auto collect = [&](const std::vector<std::string>& ids, Team& team, bool keep)
+				{
+				for (const std::string& id : ids)
+					{
+					const auto found = recordIndex.find({ lineup.realGameweek, id });
+					if (found == recordIndex.end()) { missing++; continue; }
+					const BacktestRecord& r = records[found->second];
+					if (keep) fielded.push_back(&r);
+					if (!r.played) continue;
+					team.predictedGoals += r.line > 0 ? r.goalRate : 0.0;
+					team.goals += r.goals;
+					team.predictedRating += r.mean;
+					team.rating += r.rating;
+					team.players++;
+					}
+				};
+			Team mine, theirs;
+			collect(lineup.mine, mine, true);
+			collect(lineup.theirs, theirs, false);
+			if (mine.players > 0 && theirs.players > 0) teams.push_back({ mine, theirs });
+			}
+
+		report << Format("--- 3. Joueurs alignes dans les ligues MPG (%zu compos, %zu joueur-matchs, %d sans prevision) ---\n", lineups.size(), fielded.size(), missing);
+		report << "Selection : les coachs alignent les joueurs qu'ils jugent les meilleurs ; un ecart ici et pas en 2 = biais de selection.\n";
+		playerReport(fielded, "");
+
+		if (!teams.empty())
+			{
+			double pg = 0, g = 0, pc = 0, c = 0, pr = 0, rr = 0, sqG = 0, sqR = 0;
+			for (const auto& [mine, theirs] : teams)
+				{
+				pg += mine.predictedGoals; g += mine.goals; pc += theirs.predictedGoals; c += theirs.goals;
+				pr += mine.predictedRating / mine.players; rr += mine.rating / mine.players;
+				sqG += (mine.goals - mine.predictedGoals) * (mine.goals - mine.predictedGoals);
+				const double dr = mine.rating / mine.players - mine.predictedRating / mine.players;
+				sqR += dr * dr;
+				}
+			const double n = static_cast<double>(teams.size());
+			report << Format("  Par equipe MPG et par match (%d equipe-matchs, joueurs notes parmi les titulaires choisis) :\n", static_cast<int>(n));
+			report << Format("    Buts reels marques   : prevus %.3f, reels %.3f, ecart %+.3f (+-%.3f), RMSE %.3f\n", pg / n, g / n, g / n - pg / n, 2.0 * std::sqrt(sqG / n / n), std::sqrt(sqG / n));
+			report << Format("    Buts reels encaisses : prevus %.3f, reels %.3f, ecart %+.3f\n", pc / n, c / n, c / n - pc / n);
+			report << Format("    Note moyenne         : prevue %.3f, reelle %.3f, ecart %+.3f (+-%.3f), RMSE %.3f\n", pr / n, rr / n, rr / n - pr / n, 2.0 * std::sqrt(sqR / n / n), std::sqrt(sqR / n));
+			}
+		}
+
+	report << "\nResume : " << summary;
+	return report.str();
+	}

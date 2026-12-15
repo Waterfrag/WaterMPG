@@ -1,0 +1,222 @@
+#include "WMPGClient.h"
+
+#include <WUJson.h>
+
+#include <cctype>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#include <set>
+#include <utility>
+
+namespace
+	{
+	std::string GetCompetitionName(const Water::WUJson& tile)
+		{
+		std::string name = tile.Get("name").GetString("");
+		if (!name.empty()) return name;
+
+		name = tile.Get("title").GetString("");
+		if (!name.empty()) return name;
+
+		name = tile.Get("leagueName").GetString("");
+		if (!name.empty()) return name;
+
+		name = tile.Get("tournamentName").GetString("");
+		if (!name.empty()) return name;
+
+		name = tile.Get("shortId").GetString("");
+		if (!name.empty()) return name;
+
+		return "Competition";
+		}
+	}
+
+void WMPGClient::SetToken(const std::string& token)
+	{
+	// Tolere un token colle tel quel depuis le navigateur : "Bearer <token>",
+	// retours a la ligne, espaces ou guillemets autour.
+	std::string cleaned;
+	for (const char character : token)
+		if (!std::isspace(static_cast<unsigned char>(character)) && character != '"' && character != '\'')
+			cleaned += character;
+
+	if (cleaned.size() >= 6)
+		{
+		std::string prefix = cleaned.substr(0, 6);
+		for (char& character : prefix)
+			character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+
+		if (prefix == "bearer")
+			cleaned.erase(0, 6);
+		}
+
+	m_token = cleaned;
+	}
+
+std::vector<WMPGCompetition> WMPGClient::GetDashboard()
+	{
+	if (!IsAuthenticated())
+		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
+
+	const std::string response = GetAuthenticated("/dashboard");
+
+	Water::WUJson root;
+
+	try
+		{
+		root = Water::WUJson::Parse(response);
+		}
+	catch (const std::exception& exception)
+		{
+		throw std::runtime_error(std::string("WMPGClient: reponse JSON invalide: ") + exception.what());
+		}
+
+	const Water::WUJson orderedTiles = root.Get("orderedTiles");
+
+	if (!orderedTiles.IsArray())
+		throw std::runtime_error("WMPGClient: le dashboard ne contient pas de tableau orderedTiles.");
+
+	std::vector<WMPGCompetition> competitions;
+
+	for (const Water::WUJson& tile : orderedTiles.GetArray())
+		{
+		if (!tile.IsObject())
+			continue;
+
+		const std::string type = tile.Get("type").GetString("");
+
+		WMPGCompetition competition;
+
+		if (type == "league")
+			{
+			competition.type = WMPGCompetitionType::League;
+			competition.id = tile.Get("leagueId").GetString("");
+			competition.name = GetCompetitionName(tile);
+			competition.divisionId = tile.Get("divisionId").GetString("");
+			competition.teamId = tile.Get("teamId").GetString("");
+			}
+		else if (type == "tournament")
+			{
+			competition.type = WMPGCompetitionType::Tournament;
+			competition.id = tile.Get("tournamentId").GetString("");
+			competition.name = GetCompetitionName(tile);
+			competition.divisionId = tile.Get("divisionId").GetString("");
+			competition.teamId = tile.Get("teamId").GetString("");
+			}
+		else
+			{
+			continue;
+			}
+
+		if (competition.id.empty())
+			continue;
+
+		const Water::WUJson divisionStatus = tile.Get("divisionStatus").IsNumber() ? tile.Get("divisionStatus") : tile.Get("status");
+		if (divisionStatus.IsNumber())
+			competition.divisionStatus = static_cast<int>(divisionStatus.GetNumber());
+		competition.isLive = tile.Get("isLive").GetBool(false);
+
+		const Water::WUJson championshipId = tile.Get("championshipId");
+		if (championshipId.IsNumber())
+			competition.championshipId = static_cast<int>(championshipId.GetNumber());
+		else if (championshipId.IsString())
+			competition.championshipId = std::atoi(championshipId.GetString().c_str());
+
+		competitions.push_back(std::move(competition));
+		}
+
+	return competitions;
+	}
+
+std::string WMPGClient::GetAuthenticated(const std::string& path) const
+	{
+	if (!IsAuthenticated())
+		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
+
+	return Get(std::string(API_BASE_URL) + path, true);
+	}
+
+std::string WMPGClient::GetPublic(const std::string& path) const
+	{
+	return Get(std::string(API_BASE_URL) + PUBLIC_DATA_PATH + path, false);
+	}
+
+std::string WMPGClient::Get(const std::string& url, bool authenticated) const
+	{
+	Water::WUcURL curl;
+
+	const Water::WUcURLResponse response = curl.Get(url, GetHeaders(authenticated));
+
+	if (response.HasTransportError())
+		throw std::runtime_error("WMPGClient: erreur reseau (" + url + "): " + response.error);
+
+	if (!response.IsHttpSuccess())
+		throw std::runtime_error("WMPGClient: erreur HTTP " + std::to_string(response.statusCode) + " (" + url + ").");
+
+	return response.body;
+	}
+
+Water::WUcURLHeaders WMPGClient::GetHeaders(bool authenticated) const
+	{
+	Water::WUcURLHeaders headers =
+		{
+			{ "Accept", "application/json" },
+			{ "application", "mpg" },
+			{ "client-language", "fr-FR" },
+			{ "client-version", "13.7.0" },
+			{ "platform", "web" }
+		};
+
+	if (authenticated)
+		headers.push_back({ "Authorization", "Bearer " + m_token });
+
+	return headers;
+	}
+
+std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments()
+	{
+	if (!IsAuthenticated())
+		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
+
+	std::vector<WMPGCompetition> tournaments;
+	std::set<std::string> known;
+
+	auto add = [&](const Water::WUJson& entry)
+		{
+		if (!entry.IsObject() || entry.Get("type").GetString("") != "mpg_tournament") return;
+
+		WMPGCompetition competition;
+		competition.type = WMPGCompetitionType::Tournament;
+		competition.id = entry.Get("id").GetString("");
+		competition.name = entry.Get("name").GetString(competition.id);
+		if (competition.id.empty() || !known.insert(competition.id).second) return;
+
+		if (entry.Get("championshipId").IsNumber()) competition.championshipId = static_cast<int>(entry.Get("championshipId").GetNumber());
+		if (entry.Get("usersQuantity").IsNumber()) competition.usersQuantity = static_cast<int>(entry.Get("usersQuantity").GetNumber());
+		if (entry.Get("startIn").IsNumber()) competition.startInSeconds = static_cast<long long>(entry.Get("startIn").GetNumber());
+		tournaments.push_back(std::move(competition));
+		};
+
+	const Water::WUJson first = Water::WUJson::Parse(GetAuthenticated("/contest/first-public-contests"));
+	if (first.Get("tournaments").IsArray())
+		for (const Water::WUJson& entry : first.Get("tournaments").GetArray())
+			add(entry);
+
+	// Liste complete, par pages (ligues et tournois melanges).
+	int offset = 0;
+	for (int page = 0; page < 20; ++page)
+		{
+		const Water::WUJson json = Water::WUJson::Parse(GetAuthenticated("/contest/mixed-public-contests?offset=" + std::to_string(offset)));
+		const Water::WUJson contests = json.Get("contests");
+		if (!contests.IsArray() || contests.GetArray().empty()) break;
+
+		for (const Water::WUJson& entry : contests.GetArray())
+			add(entry);
+
+		offset += static_cast<int>(contests.GetArray().size());
+		if (!json.Get("hasNext").GetBool(false)) break;
+		}
+
+	return tournaments;
+	}

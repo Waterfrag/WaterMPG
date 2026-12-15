@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -128,8 +128,39 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="WMPGSettingsPanel.cpp" />
+    <ClCompile Include="WMPGSquadPanel.cpp" />
+    <ClCompile Include="WMPGPlayerPanel.cpp" />
+    <ClCompile Include="WMPGMercatoPanel.cpp" />
+    <ClCompile Include="WMPGParameterEditor.cpp" />
+    <ClCompile Include="WMPGAppState.cpp" />
+    <ClCompile Include="WMPGMatchModel.cpp" />
+    <ClCompile Include="WMPGMatchEngine.cpp" />
+    <ClCompile Include="WMPGMatchParser.cpp" />
+    <ClCompile Include="WMPGMatchTest.cpp" />
+    <ClCompile Include="WMPGMatchDay.cpp" />
+    <ClCompile Include="WMPGMonteCarloLineupOptimizer.cpp" />
+    <ClCompile Include="WMPGPreparationPanel.cpp" />
+    <ClCompile Include="WMPGLivePanel.cpp" />
+    <ClCompile Include="WMPGMatchPointsEvaluator.cpp" />
+    <ClCompile Include="WMPGSimulatedSquadOptimizer.cpp" />
+    <ClCompile Include="WMPGSelfTest.cpp" />
+    <ClCompile Include="WMPGJsonWriter.cpp" />
+    <ClCompile Include="WMPGParameters.cpp" />
+    <ClCompile Include="WMPGMercatoEngine.cpp" />
+    <ClCompile Include="WMPGKnapsackSquadOptimizer.cpp" />
+    <ClCompile Include="WMPGValuePricingModel.cpp" />
+    <ClCompile Include="WMPGWeightedEvaluator.cpp" />
+    <ClCompile Include="WMPGEvaluationCriteria.cpp" />
+    <ClCompile Include="WMPGEvaluationContext.cpp" />
+    <ClCompile Include="WMPGLoadTask.cpp" />
+    <ClCompile Include="WMPGCache.cpp" />
+    <ClCompile Include="WMPGApiDataProvider.cpp" />
+    <ClCompile Include="WMPGMercatoData.cpp" />
     <ClCompile Include="WMPGApplication.cpp" />
     <ClCompile Include="WMPGChampionship.cpp" />
+    <ClCompile Include="WMPGClient.cpp" />
+    <ClCompile Include="WMPGDashboardWindow.cpp" />
     <ClCompile Include="WMPGFootballMatch.cpp" />
     <ClCompile Include="WMPGGameweek.cpp" />
     <ClCompile Include="WMPGPlayer.cpp" />
@@ -138,7 +169,44 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="WMPGApplication.h" />
+    <ClInclude Include="WMPGSettingsPanel.h" />
+    <ClInclude Include="WMPGSquadPanel.h" />
+    <ClInclude Include="WMPGPlayerPanel.h" />
+    <ClInclude Include="WMPGMercatoPanel.h" />
+    <ClInclude Include="WMPGParameterEditor.h" />
+    <ClInclude Include="WMPGAppState.h" />
+    <ClInclude Include="WMPGMatchModel.h" />
+    <ClInclude Include="WMPGMatchEngine.h" />
+    <ClInclude Include="WMPGMatchParser.h" />
+    <ClInclude Include="WMPGMatchTest.h" />
+    <ClInclude Include="WMPGMatchDay.h" />
+    <ClInclude Include="WMPGLineupOptimizer.h" />
+    <ClInclude Include="WMPGMonteCarloLineupOptimizer.h" />
+    <ClInclude Include="WMPGPreparationPanel.h" />
+    <ClInclude Include="WMPGLivePanel.h" />
+    <ClInclude Include="WMPGMatchPointsEvaluator.h" />
+    <ClInclude Include="WMPGSimulatedSquadOptimizer.h" />
+    <ClInclude Include="WMPGSelfTest.h" />
+    <ClInclude Include="WMPGJsonWriter.h" />
+    <ClInclude Include="WMPGParameters.h" />
+    <ClInclude Include="WMPGMercatoEngine.h" />
+    <ClInclude Include="WMPGKnapsackSquadOptimizer.h" />
+    <ClInclude Include="WMPGSquadOptimizer.h" />
+    <ClInclude Include="WMPGValuePricingModel.h" />
+    <ClInclude Include="WMPGPricing.h" />
+    <ClInclude Include="WMPGWeightedEvaluator.h" />
+    <ClInclude Include="WMPGEvaluationCriteria.h" />
+    <ClInclude Include="WMPGEvaluationContext.h" />
+    <ClInclude Include="WMPGEvaluation.h" />
+    <ClInclude Include="WMPGLoadTask.h" />
+    <ClInclude Include="WMPGCache.h" />
+    <ClInclude Include="WMPGApiDataProvider.h" />
+    <ClInclude Include="WMPGDataProvider.h" />
+    <ClInclude Include="WMPGMercatoData.h" />
     <ClInclude Include="WMPGChampionship.h" />
+    <ClInclude Include="WMPGClient.h" />
+    <ClInclude Include="WMPGCompetition.h" />
+    <ClInclude Include="WMPGDashboardWindow.h" />
     <ClInclude Include="WMPGFootballMatch.h" />
     <ClInclude Include="WMPGGameweek.h" />
     <ClInclude Include="WMPGPlayer.h" />

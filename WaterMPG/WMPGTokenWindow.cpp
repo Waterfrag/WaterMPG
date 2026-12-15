@@ -2,41 +2,23 @@
 
 #include "imgui.h"
 
-bool WMPGTokenWindow::Draw(bool& open)
+bool WMPGTokenWindow::Draw()
 	{
-	if (!open)
-		return false;
-
 	ImGui::SetNextWindowSize(ImVec2(600.0f, 180.0f), ImGuiCond_FirstUseEver);
 	ImGui::Begin("Token MPG");
 
-	if (ImGui::InputText("Token", m_tokenBuffer, sizeof(m_tokenBuffer)))
-		m_error.clear();
-
-	bool validated = false;
+	bool validated = ImGui::InputText("Token", m_tokenBuffer, sizeof(m_tokenBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
 
 	if (ImGui::Button("Valider"))
-		{
-		if (CheckToken())
-			{
-			m_token = m_tokenBuffer;
-			m_error.clear();
-			open = false;
-			validated = true;
-			}
-		else
-			m_error = "Token invalide.";
-		}
+		validated = true;
 
 	if (!m_error.empty())
-		ImGui::TextUnformatted(m_error.c_str());
+		ImGui::TextWrapped("%s", m_error.c_str());
 
 	ImGui::End();
 
-	return validated;
-	}
+	if (validated)
+		m_error.clear();
 
-bool WMPGTokenWindow::CheckToken()
-	{
-	return true;
+	return validated;
 	}

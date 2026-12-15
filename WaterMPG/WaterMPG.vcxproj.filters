@@ -13,8 +13,122 @@
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
     </Filter>
+    <Filter Include="Mercato">
+      <UniqueIdentifier>{f7c22876-6764-44f1-92bb-c1a7aab7a264}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mercato\Donnees">
+      <UniqueIdentifier>{a2873836-322a-4089-9072-baf77b9dcd97}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mercato\Evaluation">
+      <UniqueIdentifier>{2342789f-d1d6-414c-a6e8-4f1c7e2ed0f3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mercato\Cotation">
+      <UniqueIdentifier>{b42d4872-cf25-470b-92a0-8b4269a5ab2c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mercato\Optimisation">
+      <UniqueIdentifier>{ee9f2fc0-c811-4c36-bbd2-a43cd238722c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mercato\Moteur">
+      <UniqueIdentifier>{cb713219-cf78-4861-b1c3-460639746eb5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Utilitaires">
+      <UniqueIdentifier>{552da43e-9010-4fe5-9a81-769d01ba81c2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Match">
+      <UniqueIdentifier>{193dfbc3-062b-44be-a953-ebbaee83c52a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Interface">
+      <UniqueIdentifier>{794d3463-b6b0-4c00-8067-8e9740f2b34d}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="WMPGMercatoData.cpp">
+      <Filter>Mercato\Donnees</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGApiDataProvider.cpp">
+      <Filter>Mercato\Donnees</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGCache.cpp">
+      <Filter>Mercato\Donnees</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGLoadTask.cpp">
+      <Filter>Mercato\Donnees</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGEvaluationContext.cpp">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGEvaluationCriteria.cpp">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGWeightedEvaluator.cpp">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGValuePricingModel.cpp">
+      <Filter>Mercato\Cotation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGKnapsackSquadOptimizer.cpp">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMercatoEngine.cpp">
+      <Filter>Mercato\Moteur</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGParameters.cpp">
+      <Filter>Mercato\Moteur</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGJsonWriter.cpp">
+      <Filter>Utilitaires</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchModel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchEngine.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchParser.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchTest.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchDay.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMonteCarloLineupOptimizer.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGPreparationPanel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGLivePanel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchPointsEvaluator.cpp">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGSimulatedSquadOptimizer.cpp">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGSelfTest.cpp">
+      <Filter>Mercato\Moteur</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGAppState.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGParameterEditor.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMercatoPanel.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGPlayerPanel.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGSquadPanel.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGSettingsPanel.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
     <ClCompile Include="main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -39,8 +153,116 @@
     <ClCompile Include="WMPGPlayer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGDashboardWindow.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGClient.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="WMPGMercatoData.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGDataProvider.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGApiDataProvider.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGCache.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLoadTask.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGEvaluation.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGEvaluationContext.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGEvaluationCriteria.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGWeightedEvaluator.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGPricing.h">
+      <Filter>Mercato\Cotation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGValuePricingModel.h">
+      <Filter>Mercato\Cotation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGSquadOptimizer.h">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGKnapsackSquadOptimizer.h">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMercatoEngine.h">
+      <Filter>Mercato\Moteur</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGParameters.h">
+      <Filter>Mercato\Moteur</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGJsonWriter.h">
+      <Filter>Utilitaires</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchModel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchEngine.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchParser.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchTest.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchDay.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLineupOptimizer.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMonteCarloLineupOptimizer.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGPreparationPanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLivePanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchPointsEvaluator.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGSimulatedSquadOptimizer.h">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGSelfTest.h">
+      <Filter>Mercato\Moteur</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGAppState.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGParameterEditor.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMercatoPanel.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGPlayerPanel.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGSquadPanel.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGSettingsPanel.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
     <ClInclude Include="WMPGApplication.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -60,6 +282,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WMPGPlayer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGCompetition.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGDashboardWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGClient.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

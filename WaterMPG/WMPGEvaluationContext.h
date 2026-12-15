@@ -1,0 +1,103 @@
+#pragma once
+
+// Extraction des metriques utilisees par l'evaluateur pondere :
+//   - force offensive / defensive des clubs (saison N + N-1 ponderee),
+//   - difficulte du calendrier de chaque club sur la periode de la competition MPG,
+//   - metriques par joueur (titularisation, buts, note, forme...).
+//
+// Toutes les regles de ponderation N / N-1 et de lissage sont ici, parametrables.
+
+#include "WMPGMercatoData.h"
+#include "WMPGParameters.h"
+
+#include <array>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct WMPGClubStrength
+	{
+	double attack = 1.0;            // Buts marques / moyenne du championnat.
+	double defenseWeakness = 1.0;   // Buts encaisses / moyenne du championnat (>1 : passoire).
+
+	// Calendrier sur la periode de la competition MPG.
+	int windowMatches = 0;
+	int windowKnownMatches = 0;     // Matchs de la periode dont l'adversaire est connu.
+	double calendarAttack = 1.0;    // >1 : adversaires qui encaissent beaucoup.
+	double calendarDefense = 1.0;   // >1 : adversaires qui marquent peu.
+	std::map<int, std::pair<double, double>> gameweekCalendar;  // Journee -> (attaque, defense), memes facteurs pour un seul match.
+
+	std::vector<int> playedGameweeks; // Journees deja jouees par le club (saison en cours).
+	};
+
+struct WMPGPlayerMetrics
+	{
+	double startRate = 0.0;                 // Taux de titularisation pondere N / N-1 et forme recente.
+	double seasonStartRate = 0.0;
+	std::optional<double> recentStartRate;
+	int injuredMatches = 0;                 // Matchs du club manques sur blessure (exclus du taux).
+	int suspendedMatches = 0;               // Matchs du club manques sur suspension (exclus du taux).
+
+	double goalsPerMatch = 0.0;             // Buts par match joue, lisse vers la moyenne du poste.
+	double assistsPerMatch = 0.0;
+
+	std::optional<double> rating;           // Note moyenne ponderee N / N-1, lissee.
+	std::optional<double> recentRating;     // Note moyenne sur les derniers matchs joues.
+
+	double effectiveMatches = 0.0;          // Matchs joues (N + N-1 pondere).
+	double reliability = 0.0;
+
+	WMPGClubStrength club;
+
+	double calendarFactor = 1.0;            // Facteur calendrier adapte au poste.
+	double expectedGoals = 0.0;             // Buts reels attendus sur la periode.
+	};
+
+class WMPGEvaluationContext
+	{
+	public:
+		static void DeclareParameters(WMPGParameterSet& parameters);
+
+		void Build(const WMPGMercatoDataSet& dataSet, const WMPGParameterSet& parameters);
+
+		WMPGPlayerMetrics ComputeMetrics(const WMPGPlayerProfile& player) const;
+
+		const WMPGClubStrength& GetClubStrength(const std::string& clubId) const;
+		const WMPGMercatoDataSet& GetDataSet() const { return *m_dataSet; }
+
+		// Melange une valeur saison N et une valeur saison N-1 au prorata des
+		// echantillons, la saison N-1 etant ponderee par previousSeasonWeight.
+		static double Blend(double current, double currentSample, double previous, double previousSample, double previousSeasonWeight);
+
+	private:
+		void BuildClubStrengths();
+		void BuildCalendar();
+		void BuildPositionPriors();
+
+		const WMPGMercatoDataSet* m_dataSet = nullptr;
+
+		std::map<std::string, WMPGClubStrength> m_clubs;
+		WMPGClubStrength m_neutralClub;
+
+		std::array<double, WMPG_POSITION_COUNT> m_goalPrior = {};
+		std::array<double, WMPG_POSITION_COUNT> m_ratingPrior = {};
+
+		// Parametres lus au Build.
+		double m_previousSeasonWeight = 0.35;
+		double m_goalShrinkMatches = 5.0;
+		double m_ratingShrinkMatches = 3.0;
+		std::array<double, WMPG_POSITION_COUNT> m_ratingShrinkFactor = { 1.0, 1.0, 1.0, 1.0 };
+		double m_clubShrinkMatches = 6.0;
+		double m_clubPreviousSeasonWeight = 0.35;
+		double m_penaltyWeight = 1.0;
+		int m_recentMatchCount = 5;
+		double m_recentStartWeight = 0.35;
+		double m_subAppearanceWeight = 0.0;
+		double m_reliableMatchCount = 15.0;
+		double m_homeAdvantage = 1.15;
+		double m_defenderCalendarAttackShare = 0.5;
+		double m_injuredStartFactor = 0.4;
+		double m_absentStartFactor = 0.5;
+		double m_uncertainStartFactor = 0.85;
+	};
