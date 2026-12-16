@@ -153,8 +153,8 @@ struct WMPGPostMortemRecommendation
 std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel = nullptr,
 	bool useMpgStatuses = true, const WMPGCorrectionSet* corrections = nullptr, bool presenceOracle = false, bool opponentOracle = false);
-// presenceOracle (diagnostic) : l'optimiseur sait lesquels de nos joueurs auront une note (probabilite 1 ou 0).
-// opponentOracle (diagnostic) : l'optimiseur connait la compo d'origine de l'adversaire (banc, remplacements, bonus).
+// presenceOracle (diagnostic) : l'optimiseur sait lesquels de nos joueurs auront une note (probabilite 1 ou 0).
+// opponentOracle (diagnostic) : l'optimiseur connait la compo finale de l'adversaire (borne haute : un peu plus que sa compo d'origine).
 
 // Renvoie nullopt si l'equipe n'a pas de match termine cette journee. recommendation : compo de
 // l'optimiseur a rejouer avec les notes reelles (banc et remplacements tactiques compris).
