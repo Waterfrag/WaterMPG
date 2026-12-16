@@ -203,7 +203,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			}
 		if (args.size() > 6 && args[6].rfind(L"mpg_team", 0) == 0)
 			competition.teamId = Narrow(args[6]);
-		if (args.size() > 7)
+		if (args.size() > 7 && args[7].find(L'=') == std::wstring::npos && args[7].find(L':') == std::wstring::npos)
 			{
 			competition.divisionStatus = 4;
 			competition.isLive = args[7] == L"live";
@@ -247,8 +247,31 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 					const std::size_t equal = arg.find(L'=');
 					simulated->GetParameters().Set(Narrow(arg.substr(4, equal - 4)), _wtof(arg.substr(equal + 1).c_str()));
 					}
-		const bool baseOverrides = std::any_of(args.begin(), args.end(), [](const std::wstring& arg) { return arg.rfind(L"base:", 0) == 0 || arg.rfind(L"sim:", 0) == 0; });
+		// Reglage de l'evaluateur : eval:<id>=<valeur> (ex. eval:data.luckRemoval=0).
+		for (const std::wstring& arg : args)
+			if (arg.rfind(L"eval:", 0) == 0 && arg.find(L'=') != std::wstring::npos)
+				{
+				const std::size_t equal = arg.find(L'=');
+				engine.GetEvaluators().Selected().GetParameters().Set(Narrow(arg.substr(5, equal - 5)), _wtof(arg.substr(equal + 1).c_str()));
+				}
+		const bool baseOverrides = std::any_of(args.begin(), args.end(), [](const std::wstring& arg)
+			{
+			return arg.rfind(L"base:", 0) == 0 || arg.rfind(L"sim:", 0) == 0 || arg.rfind(L"exclure=", 0) == 0;
+			});
 		const WMPGMercatoDataSet dataSetCopy = baseOverrides ? dataSet : WMPGMercatoDataSet{};
+		// Joueur laisse aux adversaires : exclure=<nom de famille ou numero MPG> (compare a l'effectif sans exclusion).
+		for (const std::wstring& arg : args)
+			if (arg.rfind(L"exclure=", 0) == 0)
+				{
+				const std::string key = Narrow(arg.substr(8));
+				const bool numeric = !key.empty() && std::all_of(key.begin(), key.end(), [](char c) { return c >= '0' && c <= '9'; });
+				for (const WMPGPlayerProfile& player : dataSet.players)
+					if (numeric ? player.id == "mpg_championship_player_" + key : player.lastName == key)
+						{
+						dataSet.mercato.unavailablePlayerIds.push_back(player.id);
+						report << Format("Exclu (achete par un adversaire) : %s\n", player.GetDisplayName().c_str());
+						}
+				}
 		engine.SetDataSet(std::move(dataSet));
 		engine.Run(true);
 
@@ -277,7 +300,12 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				const auto defaults = simulated->Simulate(reference.GetDataSet(), ids(reference.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				const auto tuned = simulated->Simulate(reference.GetDataSet(), ids(engine.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				report << Format("\n=== Reglages base: contre defaut (memes references, %d journees, %d simulations) ===\n", gameweeks, simulations);
-				auto risk = [](const WMPGSquadPlan& plan) { return plan.alternatives.empty() ? 0.0 : plan.alternatives.front().idealPoints - plan.alternatives.front().points; };
+				// Perte des encheres : meme conversion en points pour les deux (celle du mercato par defaut ; elle varie d'un calcul a l'autre).
+				auto front = [](const WMPGSquadPlan& plan) { return plan.alternatives.empty() ? WMPGSquadAlternative{} : plan.alternatives.front(); };
+				const WMPGSquadAlternative base = front(reference.GetPlan());
+				const double perShare = base.lossShare > 0.0 ? (base.idealPoints - base.points) / base.lossShare : 0.0;
+				auto risk = [&](const WMPGSquadPlan& plan) { return perShare * front(plan).lossShare; };
+				report << Format("  note perdue en moyenne (encheres perdues) : defaut %.1f %%, regle %.1f %% ; 1 %% = %.3f pt\n", base.lossShare * 100.0, front(engine.GetPlan()).lossShare * 100.0, perShare / 100.0);
 				report << Format("  defaut : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", defaults.Average(), risk(reference.GetPlan()), defaults.Average() - risk(reference.GetPlan()), reference.GetPlan().totalCost,
 					reference.GetPlan().spentByPosition[0], reference.GetPlan().spentByPosition[1], reference.GetPlan().spentByPosition[2], reference.GetPlan().spentByPosition[3]);
 				report << Format("  regle  : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", tuned.Average(), risk(engine.GetPlan()), tuned.Average() - risk(engine.GetPlan()), engine.GetPlan().totalCost,
@@ -489,6 +517,8 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 						}
 				if (lineupPlan.savedEvaluation)
 					report << Format("Compo enregistree : %.3f pts\n", lineupPlan.savedEvaluation->expectedPoints);
+				if (lineupPlan.savedEvaluationWithoutBonus)
+					report << Format("Compo enregistree sans son bonus : %.3f pts\n", lineupPlan.savedEvaluationWithoutBonus->expectedPoints);
 				printLineup("Compo probable adverse", lineupPlan.opponentLineup);
 				}
 			}
@@ -534,6 +564,7 @@ int WMPGRunModelTest(const std::wstring& commandLine)
 
 		WMPGLoadOptions options;
 		options.loadPlayerDetails = true;
+		options.clubEloHistory = true;
 		const WMPGMercatoDataSet dataSet = provider.Load(competition, options, {});
 		report << dataSet.sourceDescription << "\n";
 

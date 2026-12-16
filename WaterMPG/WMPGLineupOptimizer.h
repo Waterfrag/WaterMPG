@@ -134,7 +134,8 @@ struct WMPGLineupPlan
 	std::vector<WMPGLineupCompositionOption> compositions;
 	std::vector<WMPGLineupBonusOption> bonuses;
 
-	std::optional<WMPGLineupEvaluation> savedEvaluation;   // Compo actuellement enregistree sur MPG.
+	std::optional<WMPGLineupEvaluation> savedEvaluation;   // Compo actuellement enregistree sur MPG (avec son bonus).
+	std::optional<WMPGLineupEvaluation> savedEvaluationWithoutBonus;   // La meme sans son bonus, si elle en a un.
 
 	WMPGLineupIds opponentLineup;               // Compo prevue de l'adversaire.
 	std::vector<WMPGLineupForecast> forecasts;  // Nos joueurs puis ceux de l'adversaire.

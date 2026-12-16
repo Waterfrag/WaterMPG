@@ -247,11 +247,36 @@ void WMPGPreparationPanel::DrawRecommendation(const WMPGMatchDay& day)
 
 	DrawEvaluation(plan.evaluation, IsKnockout());
 
-	if (plan.savedEvaluation)
+	if (plan.savedEvaluation && day.savedLineup)
 		{
-		ImGui::TextDisabled("Compo enregistree sur MPG :");
+		const WMPGLineupIds& saved = *day.savedLineup;
+		const bool savedBonus = saved.bonus != WMPGBonus::None;
+		const std::string savedBonusText = savedBonus
+			? "avec " + std::string(WMPGBonusName(saved.bonus)) + (saved.bonusTarget.empty() ? "" : " sur " + PlayerName(saved.bonusTarget))
+			: "sans bonus";
+		ImGui::TextDisabled("Compo enregistree sur MPG (%s) :", savedBonusText.c_str());
 		ImGui::SameLine();
 		DrawEvaluation(*plan.savedEvaluation, IsKnockout());
+
+		// Comparaison a bonus egal : la compo recommandee peut garder le bonus pour plus tard.
+		if (plan.savedEvaluationWithoutBonus)
+			{
+			const bool knockout = IsKnockout();
+			auto value = [&](const WMPGLineupEvaluation& e)
+				{
+				char buffer[32];
+				if (knockout) snprintf(buffer, sizeof(buffer), "%.0f %%", 100.0 * (e.win + 0.5 * e.draw));
+				else snprintf(buffer, sizeof(buffer), "%.2f pts", e.expectedPoints);
+				return std::string(buffer);
+				};
+
+			std::string text = "  A bonus egal : enregistree sans bonus " + value(*plan.savedEvaluationWithoutBonus)
+				+ ", recommandee sans bonus " + value(plan.evaluationWithoutBonus);
+			for (const WMPGLineupBonusOption& option : plan.bonuses)
+				if (option.bonus == saved.bonus)
+					text += ", recommandee " + std::string("avec ") + WMPGBonusName(option.bonus) + " " + value(option.evaluation);
+			ImGui::TextDisabled("%s", text.c_str());
+			}
 		}
 	else if (day.savedLineup)
 		ImGui::TextDisabled("Compo enregistree sur MPG incomplete.");

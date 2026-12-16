@@ -15,6 +15,7 @@ struct WMPGLoadOptions
 	{
 	bool forceRefresh = false;          // Ignore le cache (sauf en secours si le reseau echoue).
 	bool loadPlayerDetails = false;     // Detail match par match de chaque joueur (une requete par joueur).
+	bool clubEloHistory = false;        // Classement ClubElo de la veille de chaque journee jouee (backtests).
 	const std::atomic<bool>* cancelRequested = nullptr;
 	};
 

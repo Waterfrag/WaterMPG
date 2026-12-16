@@ -66,6 +66,9 @@
     <ClCompile Include="WMPGValuePricingModel.cpp">
       <Filter>Mercato\Cotation</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGClubEloSource.cpp">
+      <Filter>Mercato\Cotation</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGStatsSource.cpp">
       <Filter>Mercato\Cotation</Filter>
     </ClCompile>
@@ -100,6 +103,18 @@
       <Filter>Match</Filter>
     </ClCompile>
     <ClCompile Include="WMPGPreparationPanel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGMatchView.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGPostMortem.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGPostMortemPanels.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGPostMortemTest.cpp">
       <Filter>Match</Filter>
     </ClCompile>
     <ClCompile Include="WMPGLivePanel.cpp">
@@ -197,6 +212,9 @@
     <ClInclude Include="WMPGValuePricingModel.h">
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
+    <ClInclude Include="WMPGClubEloSource.h">
+      <Filter>Mercato\Cotation</Filter>
+    </ClInclude>
     <ClInclude Include="WMPGStatsSource.h">
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
@@ -237,6 +255,15 @@
       <Filter>Match</Filter>
     </ClInclude>
     <ClInclude Include="WMPGPreparationPanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchView.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGPostMortem.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGPostMortemPanels.h">
       <Filter>Match</Filter>
     </ClInclude>
     <ClInclude Include="WMPGLivePanel.h">

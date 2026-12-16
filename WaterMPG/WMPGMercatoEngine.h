@@ -105,6 +105,10 @@ class WMPGMercatoEngine
 		void StartOptimization();
 		void ApplyPlan(WMPGSquadPlan plan);
 		std::vector<WMPGBidRange> TournamentPrices();
+		// La cote est la mise minimale MPG : aucune fourchette ni mise prevue ne descend dessous,
+		// quel que soit le module de prix ou l'optimiseur.
+		void EnforceQuotationFloor(std::vector<WMPGBidRange>& bids) const;
+		void EnforceQuotationFloor(WMPGSquadPlan& plan) const;
 
 		WMPGModuleList<WMPGPlayerEvaluator> m_evaluators;
 		WMPGModuleList<WMPGPricingModel> m_pricingModels;

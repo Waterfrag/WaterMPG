@@ -8,6 +8,7 @@
 #include "WMPGDashboardWindow.h"
 #include "WMPGLivePanel.h"
 #include "WMPGMercatoPanel.h"
+#include "WMPGPostMortemPanels.h"
 #include "WMPGPlayerPanel.h"
 #include "WMPGPreparationPanel.h"
 #include "WMPGSettingsPanel.h"
@@ -29,6 +30,9 @@ class WMPGApplication : public Water::WUIApplication
 		void SetupLayout();
 		// Affiche l'onglet correspondant a l'etape de la ligue (mercato, preparation, match).
 		void FocusPhasePanel(WMPGLeaguePhase phase);
+		// Nouvelle competition chargee : analyse post mortem de la meme competition.
+		void StartPostMortem();
+		void OpenPostMortemPanels();
 		// Tente la connexion ; renvoie le message d'erreur, vide en cas de succes.
 		std::string Connect(const std::string& token);
 
@@ -44,6 +48,13 @@ class WMPGApplication : public Water::WUIApplication
 		WMPGPlayerPanel m_playerPanel;
 		WMPGSquadPanel m_squadPanel;
 		WMPGSettingsPanel m_settingsPanel;
+
+		// Analyse post mortem (fenetres ouvertes au chargement d'une ligue ou d'un tournoi).
+		WMPGPostMortemState m_postMortem;
+		WMPGPostMortemPanel m_postMortemPanel;
+		WMPGPostMortemMatchPanel m_postMortemMatchPanel;
+		WMPGPostMortemLineupsPanel m_postMortemLineupsPanel;
+		WMPGPostMortemStatsPanel m_postMortemStatsPanel;
 
 		bool m_showTokenWindow;
 		bool m_savedTokenTried = false;

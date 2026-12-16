@@ -169,16 +169,30 @@ struct WMPGClubProfile
 	std::string name;
 	std::string shortName;
 
+	// Ligue Super (joueurs de plusieurs championnats) : championnat reel du club, et journee de la
+	// competition de chacune de ses journees reelles. Vides pour un championnat national.
+	int realChampionshipId = 0;
+	std::map<int, int> competitionGameweeks;
+
 	WMPGClubSeasonStats currentSeason;
 	std::optional<WMPGClubSeasonStats> previousSeason;
+
+	// Classement Elo ClubElo (clubelo.com) : (date AAAA-MM-JJ, Elo), par date croissante. Vide si le club
+	// n'est pas reconnu. Les backtests retirent les dates posterieures a la journee prevue.
+	std::vector<std::pair<std::string, double>> eloHistory;
+
+	std::optional<double> CurrentElo() const { return eloHistory.empty() ? std::nullopt : std::optional<double>(eloHistory.back().second); }
 	};
 
 // Match reel du championnat.
 struct WMPGFixture
 	{
 	std::string id;
-	int gameweek = 0;
+	int gameweek = 0;           // Journee de la competition (Ligue Super : sa propre numerotation).
 	std::string date;           // ISO 8601, tel que fourni par la source.
+
+	int championshipId = 0;     // Championnat reel du match (0 si inconnu).
+	int realGameweek = 0;       // Journee dans ce championnat (egale a gameweek hors Ligue Super).
 
 	std::string homeClubId;
 	std::string awayClubId;

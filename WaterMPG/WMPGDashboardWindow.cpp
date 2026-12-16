@@ -44,7 +44,7 @@ void WMPGDashboardWindow::DrawSimulation()
 	struct Championship { int id; const char* name; };
 	static const Championship championships[] =
 		{
-			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }
+			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }, { 7, "Ligue Super" }
 		};
 
 	ImGui::Spacing();
@@ -86,6 +86,7 @@ namespace
 			case 4: return "Ligue 2";
 			case 5: return "Serie A";
 			case 6: return "Ligue des champions";
+			case 7: return "Ligue Super";
 			default: return "?";
 			}
 		}
@@ -130,7 +131,7 @@ void WMPGDashboardWindow::DrawTournaments()
 	struct Championship { int id; const char* name; };
 	static const Championship championships[] =
 		{
-			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }
+			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }, { 7, "Ligue Super" }
 		};
 
 	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);

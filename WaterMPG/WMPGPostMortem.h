@@ -1,0 +1,128 @@
+#pragma once
+
+// Analyse post mortem d'une ligue (ou d'un tournoi) : matchs termines, compo optimale
+// de chaque formation, confrontation avec la compo finale de tous les coachs de la
+// journee, statistiques par formation. Lecture seule : rien n'est envoye a MPG.
+//
+// Chargement : /league (code), /division, /team, /division/{id}/game-week/{n}/matches
+// (compos finales notees et effectif de chaque equipe), pool du championnat (noms,
+// postes) et /championship-player-stats (note des joueurs de l'effectif non alignes).
+// Tournoi : /tournament/{id}/round/{r}/my-match puis /tournament-match/{id}.
+
+#include "WMPGMatchEngine.h"
+#include "WMPGMatchParser.h"
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+class WMPGClient;
+class WMPGCache;
+
+struct WMPGPostMortemTeam
+	{
+	std::string id;
+	std::string name;
+	std::string abbreviation;
+	};
+
+struct WMPGPostMortemGameweek
+	{
+	int gameweek = 0;           // Journee de la ligue (tour du tournoi).
+	int realGameweek = 0;       // Journee du championnat.
+
+	std::vector<WMPGDivisionMatch> matches;                     // Matchs termines (compos finales notees).
+	std::map<std::string, std::vector<std::string>> squads;      // Effectif de chaque equipe au moment du match.
+
+	// Prestation reelle des joueurs de l'effectif analyse (note, buts, CSC ; DidNotPlay sans note).
+	std::map<std::string, WMPGMatchPlayer> performances;
+
+	const WMPGDivisionMatch* FindMatch(const std::string& teamId) const;
+	};
+
+struct WMPGPostMortemData
+	{
+	bool tournament = false;
+	std::string competitionId;      // Ligue ou tournoi.
+	std::string divisionId;         // Division (ligue) ; id du tournoi sinon.
+	std::string name;
+
+	int championshipId = 0;
+	int season = 0;
+	WMPGTieBreak tieBreak = WMPGTieBreak::Home;
+	bool captainAvailable = true;
+
+	std::string myTeamId;           // Equipe de l'utilisateur (vide si inconnue).
+	std::string analysedTeamId;     // Equipe dont les compos sont analysees.
+
+	std::map<std::string, WMPGPostMortemTeam> teams;
+	std::vector<WMPGPostMortemGameweek> gameweeks;     // Journees terminees, dans l'ordre.
+	std::vector<std::string> warnings;
+
+	std::string TeamName(const std::string& teamId) const;
+	std::string TeamShortName(const std::string& teamId) const;
+	};
+
+// Ce qu'il faut charger. code : code de ligue (URXNFKHM), id de ligue, de division ou de tournoi.
+struct WMPGPostMortemSource
+	{
+	std::string code;
+	std::string myTeamId;           // Equipe de l'utilisateur si connue (dashboard).
+	std::string analysedTeamId;     // Vide : celle de l'utilisateur.
+
+	bool operator==(const WMPGPostMortemSource&) const = default;
+	};
+
+using WMPGPostMortemProgress = std::function<void(const std::string& step, float progress)>;
+
+// Leve une exception si la competition est introuvable.
+WMPGPostMortemData WMPGLoadPostMortem(const WMPGClient& client, const WMPGCache& cache, const WMPGPostMortemSource& source,
+	const WMPGPostMortemProgress& progress, const std::atomic<bool>& cancel);
+
+// --- Analyse ---------------------------------------------------------------------------
+
+struct WMPGPostMortemScore
+	{
+	int goalsFor = 0;
+	int goalsAgainst = 0;
+	int points = 0;
+	double average = 0.0;           // Moyenne d'equipe (notes finales).
+	};
+
+struct WMPGPostMortemLineup
+	{
+	std::string composition;
+	bool real = false;              // Compo reellement jouee.
+	bool complete = true;           // 11 titulaires notes (sinon Rotaldos).
+
+	WMPGMatch match;                // Match rejoue contre l'adversaire reel (compo finale adverse).
+	bool home = true;               // Cote de l'equipe analysee dans match.
+	WMPGMatchResult result;
+	WMPGPostMortemScore score;      // Contre l'adversaire reel.
+
+	// Contre la compo finale de chaque coach de la journee (adversaire reel inclus).
+	std::map<std::string, WMPGPostMortemScore> versus;
+	};
+
+struct WMPGPostMortemAnalysis
+	{
+	int gameweek = 0;
+	std::string opponentId;
+	WMPGPostMortemLineup real;
+	std::vector<WMPGPostMortemLineup> optimal;     // Une par formation.
+	};
+
+struct WMPGPostMortemOptions
+	{
+	bool keepBonus = true;          // Les compos optimales gardent le bonus joue (McDo+ re-cible).
+	int maxCombinations = 30000;    // Par formation, apres elimination des joueurs domines.
+
+	bool operator==(const WMPGPostMortemOptions&) const = default;
+	};
+
+// Renvoie nullopt si l'equipe n'a pas de match termine cette journee.
+std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
+	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel = nullptr);

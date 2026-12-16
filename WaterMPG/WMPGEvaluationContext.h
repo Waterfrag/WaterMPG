@@ -13,6 +13,7 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,7 @@ class WMPGEvaluationContext
 
 	private:
 		void BuildClubStrengths();
+		bool BuildEloStrengths(const std::set<std::string>& clubIds, const std::map<std::string, std::set<int>>& playedGameweeks);
 		void BuildCalendar();
 		void BuildPositionPriors();
 
@@ -97,6 +99,8 @@ class WMPGEvaluationContext
 		double m_leagueGoals = 1.3;
 		double m_clubShrinkMatches = 6.0;
 		double m_clubPreviousSeasonWeight = 0.35;
+		double m_clubEloScale = 0.16;
+		double m_clubEloShrinkMatches = 50.0;
 		double m_penaltyWeight = 1.0;
 		int m_recentMatchCount = 5;
 		double m_recentStartWeight = 0.35;

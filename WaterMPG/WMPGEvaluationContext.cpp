@@ -88,6 +88,11 @@ void WMPGEvaluationContext::DeclareParameters(WMPGParameterSet& parameters)
 		"Nombre de matchs 'fictifs' a la moyenne du championnat ajoutes pour lisser la force des clubs.");
 	parameters.AddFloat("club.previousSeasonWeight", "Poids saison N-1 des clubs", 0.35, 0.0, 1.0,
 		"Poids d'un match de la saison precedente dans la force des clubs. Le bilan N-1 est reconstruit depuis le pool de joueurs (buts des joueurs encore presents) : peu fiable.");
+	parameters.AddFloat("club.eloScale", "ClubElo : buts par 100 points Elo", 0.16, 0.0, 0.6,
+		"Force a priori des clubs d'apres le classement ClubElo : 100 points d'ecart multiplient l'attaque par exp(valeur) et la faiblesse defensive par exp(-valeur). "
+		"0 = force estimee sur les seuls resultats (lissage et saison N-1 ci-dessus, aussi utilises si ClubElo est indisponible).");
+	parameters.AddFloat("club.eloShrinkMatches", "ClubElo : poids de l.a priori (matchs)", 50.0, 0.0, 200.0,
+		"Avec ClubElo : les buts reels du club, compares a ceux attendus face a ses adversaires, corrigent l'a priori Elo comme si celui-ci valait ce nombre de matchs.");
 	parameters.AddFloat("club.homeAdvantage", "Avantage domicile", 1.15, 1.0, 1.6,
 		"Rapport buts a domicile / buts a l'exterieur.");
 	parameters.AddFloat("club.defenderCalendarAttackShare", "Part offensive calendrier defenseurs", 0.5, 0.0, 1.0,
@@ -131,6 +136,8 @@ void WMPGEvaluationContext::Build(const WMPGMercatoDataSet& dataSet, const WMPGP
 	m_uncertainStartFactor = parameters.Get("data.uncertainStartFactor");
 	m_clubShrinkMatches = parameters.Get("club.shrinkMatches");
 	m_clubPreviousSeasonWeight = parameters.Get("club.previousSeasonWeight");
+	m_clubEloScale = parameters.Get("club.eloScale");
+	m_clubEloShrinkMatches = parameters.Get("club.eloShrinkMatches");
 	m_homeAdvantage = parameters.Get("club.homeAdvantage");
 	m_defenderCalendarAttackShare = parameters.Get("club.defenderCalendarAttackShare");
 
@@ -212,6 +219,8 @@ void WMPGEvaluationContext::BuildClubStrengths()
 	const double previousAverage = previousLeague.matches > 0.0 ? previousLeague.goalsFor / previousLeague.matches : currentAverage;
 	m_leagueGoals = currentAverage;
 
+	if (BuildEloStrengths(clubIds, playedGameweeks)) return;
+
 	for (const std::string& id : clubIds)
 		{
 		const ClubTotals& cur = current[id];
@@ -233,6 +242,69 @@ void WMPGEvaluationContext::BuildClubStrengths()
 
 		m_clubs[id] = std::move(strength);
 		}
+	}
+
+bool WMPGEvaluationContext::BuildEloStrengths(const std::set<std::string>& clubIds, const std::map<std::string, std::set<int>>& playedGameweeks)
+	{
+	if (m_clubEloScale <= 0.0) return false;
+
+	// Clubs du championnat : ceux des matchs.
+	std::set<std::string> leagueIds;
+	for (const WMPGFixture& fixture : m_dataSet->fixtures) { leagueIds.insert(fixture.homeClubId); leagueIds.insert(fixture.awayClubId); }
+	std::map<std::string, double> elo;
+	double eloSum = 0.0;
+	for (const std::string& id : leagueIds)
+		if (const WMPGClubProfile* club = m_dataSet->FindClub(id))
+			if (const auto rating = club->CurrentElo()) { elo[id] = *rating; eloSum += *rating; }
+	if (leagueIds.empty() || elo.size() * 2 < leagueIds.size()) return false;
+	const double eloMean = eloSum / static_cast<double>(elo.size());
+
+	// A priori (attaque, faiblesse defensive), moyenne 1 sur le championnat ; clubs sans note : moyens.
+	std::map<std::string, std::pair<double, double>> prior;
+	double attackSum = 0.0, defenseSum = 0.0;
+	for (const std::string& id : leagueIds)
+		{
+		const auto rating = elo.find(id);
+		const double d = rating != elo.end() ? (rating->second - eloMean) / 100.0 : 0.0;
+		prior[id] = { std::exp(m_clubEloScale * d), std::exp(-m_clubEloScale * d) };
+		attackSum += prior[id].first;
+		defenseSum += prior[id].second;
+		}
+	const double n = static_cast<double>(leagueIds.size());
+	for (auto& [id, strength] : prior) { strength.first *= n / attackSum; strength.second *= n / defenseSum; }
+	auto priorOf = [&](const std::string& id) { const auto found = prior.find(id); return found != prior.end() ? found->second : std::pair<double, double>(1.0, 1.0); };
+
+	// Buts reels et attendus (a priori, en buts moyens du championnat) sur les matchs joues.
+	struct Totals { double scored = 0.0, conceded = 0.0, expectedScored = 0.0, expectedConceded = 0.0; };
+	std::map<std::string, Totals> totals;
+	const double homeFactor = std::sqrt(m_homeAdvantage);
+	const double average = std::max(0.1, m_leagueGoals);
+	for (const WMPGFixture& fixture : m_dataSet->fixtures)
+		{
+		if (!fixture.IsPlayed()) continue;
+		const auto home = priorOf(fixture.homeClubId), away = priorOf(fixture.awayClubId);
+		const double homeExpected = home.first * away.second * homeFactor;
+		const double awayExpected = away.first * home.second / homeFactor;
+		Totals& h = totals[fixture.homeClubId];
+		Totals& a = totals[fixture.awayClubId];
+		h.scored += *fixture.homeScore / average; h.conceded += *fixture.awayScore / average; h.expectedScored += homeExpected; h.expectedConceded += awayExpected;
+		a.scored += *fixture.awayScore / average; a.conceded += *fixture.homeScore / average; a.expectedScored += awayExpected; a.expectedConceded += homeExpected;
+		}
+
+	const double k = m_clubEloShrinkMatches;
+	for (const std::string& id : clubIds)
+		{
+		const auto [attack, defense] = priorOf(id);
+		const Totals t = totals.contains(id) ? totals[id] : Totals{};
+
+		WMPGClubStrength strength;
+		strength.attack = attack * (t.scored + k * attack) / (t.expectedScored + k * attack);
+		strength.defenseWeakness = defense * (t.conceded + k * defense) / (t.expectedConceded + k * defense);
+		if (const auto played = playedGameweeks.find(id); played != playedGameweeks.end())
+			strength.playedGameweeks.assign(played->second.begin(), played->second.end());
+		m_clubs[id] = std::move(strength);
+		}
+	return true;
 	}
 
 void WMPGEvaluationContext::BuildCalendar()
@@ -472,8 +544,11 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 					+ m_luckScored[position] * (goalsFor - club.attack * m_leagueGoals);
 				count++;
 				}
+			// La chance n'est connue que sur les matchs du detail (souvent les 3 derniers) : elle ne corrige
+			// que leur part de la moyenne de saison (les autres matchs comptent sans correction). Divisee par
+			// ces seuls matchs, 2 lourdes defaites d'un gardien gonflaient toute sa saison de pres de 2 points.
 			if (count > 0)
-				currentRating -= m_luckRemoval * luck / count;
+				currentRating -= m_luckRemoval * luck / std::max(static_cast<double>(count), currentPlayed);
 			}
 
 		const double rating = Blend(

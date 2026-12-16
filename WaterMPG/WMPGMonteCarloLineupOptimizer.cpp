@@ -1,6 +1,7 @@
 #include "WMPGMonteCarloLineupOptimizer.h"
 
 #include "WMPGMatchEngine.h"
+#include "WMPGClubEloSource.h"
 
 #include <algorithm>
 #include <array>
@@ -51,6 +52,8 @@ namespace
 		double lowStartFactor = 1.0;
 		double fullStartMatches = 5.0;
 		double clubShrinkMatches = 30.0;
+		double eloScale = 0.16;           // Ecart de log-buts par 100 points Elo (0 = sans ClubElo).
+		double eloShrinkMatches = 50.0;
 		std::array<double, 4> concededSensitivity = { 0.75, 0.52, 0.26, 0.16 };
 		std::array<double, 4> scoredSensitivity = { 0.15, 0.25, 0.25, 0.22 };
 		std::array<double, 4> luckRemoval = { 1.0, 1.0, 1.0, 1.0 };
@@ -97,6 +100,8 @@ namespace
 		s.lowStartFactor = p.Get("lowStartFactor");
 		s.fullStartMatches = p.Get("fullStartMatches");
 		s.clubShrinkMatches = p.Get("clubShrinkMatches");
+		s.eloScale = p.Get("eloScale");
+		s.eloShrinkMatches = p.Get("eloShrinkMatches");
 		s.residualFactor = p.Get("residualFactor");
 		s.opponentKeeperMargin = p.Get("opponentKeeperMargin");
 		for (int line = 0; line < 4; ++line)
@@ -188,11 +193,12 @@ namespace
 
 				m_averageGoals = totalMatches > 0.0 ? totalGoals / totalMatches : 1.3;
 
-				for (const auto& [id, raw] : raws)
-					{
-					const double k = settings.clubShrinkMatches;
-					m_forms[id] = { (raw.goalsFor + k * m_averageGoals) / (raw.matches + k), (raw.goalsAgainst + k * m_averageGoals) / (raw.matches + k) };
-					}
+				if (!BuildEloForms(dataSet, settings))
+					for (const auto& [id, raw] : raws)
+						{
+						const double k = settings.clubShrinkMatches;
+						m_forms[id] = { (raw.goalsFor + k * m_averageGoals) / (raw.matches + k), (raw.goalsAgainst + k * m_averageGoals) / (raw.matches + k) };
+						}
 
 				for (const WMPGFixture& fixture : dataSet.fixtures)
 					if (!fixture.IsPlayed())
@@ -368,8 +374,10 @@ namespace
 							luckSum += luck;
 							luckCount++;
 							}
+					// Chance connue sur les seuls matchs du detail : chacun corrige sa propre note, les autres
+					// matchs de la saison restent sans correction (pas d'extrapolation de 2 ou 3 matchs a toute la saison).
 					if (luckCount > 0)
-						ratingSum -= luckWeight * luckSum / luckCount * currentSample;
+						ratingSum -= luckWeight * luckSum / luckCount * std::min(static_cast<double>(luckCount), currentSample);
 					}
 				const double prior = m_settings.linePrior ? m_linePrior[ratingLine] : m_settings.defaultRating;
 				double mean = (ratingSum + m_settings.ratingShrinkMatches * prior) / (ratingSample + m_settings.ratingShrinkMatches);
@@ -462,6 +470,72 @@ namespace
 				}
 
 		private:
+			// Force des clubs a priori d'apres ClubElo (attaque exp(+s.d), defense exp(-s.d), d = ecart a l'Elo
+			// moyen du championnat / 100), corrigee par le rapport buts reels / buts attendus face aux adversaires
+			// rencontres. Faux (rien n'est calcule) si moins de la moitie des clubs ont une note.
+			bool BuildEloForms(const WMPGMercatoDataSet& dataSet, const Settings& settings)
+				{
+				if (settings.eloScale <= 0.0) return false;
+
+				std::set<std::string> clubIds;
+				for (const WMPGFixture& fixture : dataSet.fixtures) { clubIds.insert(fixture.homeClubId); clubIds.insert(fixture.awayClubId); }
+				std::map<std::string, double> elo;
+				double eloSum = 0.0;
+				for (const std::string& id : clubIds)
+					if (const WMPGClubProfile* club = dataSet.FindClub(id))
+						if (const auto rating = club->CurrentElo()) { elo[id] = *rating; eloSum += *rating; }
+				if (clubIds.empty() || elo.size() * 2 < clubIds.size()) return false;
+				const double eloMean = eloSum / static_cast<double>(elo.size());
+
+				// A priori, normalise a une moyenne de 1 (les clubs sans note sont moyens).
+				std::map<std::string, std::pair<double, double>> prior;
+				double attackSum = 0.0, defenseSum = 0.0;
+				for (const std::string& id : clubIds)
+					{
+					const auto rating = elo.find(id);
+					const double d = rating != elo.end() ? (rating->second - eloMean) / 100.0 : 0.0;
+					prior[id] = { std::exp(settings.eloScale * d), std::exp(-settings.eloScale * d) };
+					attackSum += prior[id].first;
+					defenseSum += prior[id].second;
+					}
+				const double n = static_cast<double>(clubIds.size());
+				for (auto& [id, strength] : prior) { strength.first *= n / attackSum; strength.second *= n / defenseSum; }
+
+				// Buts reels et attendus (a priori) sur les matchs joues.
+				struct Totals { double scored = 0.0, conceded = 0.0, expectedScored = 0.0, expectedConceded = 0.0; };
+				std::map<std::string, Totals> totals;
+				for (const WMPGFixture& fixture : dataSet.fixtures)
+					{
+					if (!fixture.IsPlayed()) continue;
+					const auto& home = prior[fixture.homeClubId];
+					const auto& away = prior[fixture.awayClubId];
+					const double homeExpected = m_averageGoals * home.first * away.second * settings.homeGoalFactor;
+					const double awayExpected = m_averageGoals * away.first * home.second * settings.awayGoalFactor;
+					Totals& h = totals[fixture.homeClubId];
+					Totals& a = totals[fixture.awayClubId];
+					h.scored += *fixture.homeScore; h.conceded += *fixture.awayScore; h.expectedScored += homeExpected; h.expectedConceded += awayExpected;
+					a.scored += *fixture.awayScore; a.conceded += *fixture.homeScore; a.expectedScored += awayExpected; a.expectedConceded += homeExpected;
+					}
+
+				const double k = settings.eloShrinkMatches;
+				for (const std::string& id : clubIds)
+					{
+					const auto& [attack, defense] = prior[id];
+					const Totals& t = totals[id];
+					const double attackPseudo = k * m_averageGoals * attack, defensePseudo = k * m_averageGoals * defense;
+					m_forms[id] = { m_averageGoals * attack * (t.scored + attackPseudo) / (t.expectedScored + attackPseudo),
+						m_averageGoals * defense * (t.conceded + defensePseudo) / (t.expectedConceded + defensePseudo) };
+					}
+				m_eloClubs = static_cast<int>(elo.size());
+				return true;
+				}
+
+		public:
+			int EloClubs() const { return m_eloClubs; }
+
+		private:
+			int m_eloClubs = 0;
+
 			ClubForm Form(const std::string& clubId) const
 				{
 				const auto iterator = m_forms.find(clubId);
@@ -894,6 +968,8 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 
 	p.SetCurrentGroup("Effet du score du match");
 	p.AddFloat("clubShrinkMatches", "Lissage des clubs (matchs)", 30.0, 0.0, 60.0, "Buts marques et encaisses par match de chaque club, tires vers la moyenne comme si le club avait joue ce nombre de matchs moyens. Backtest : la forme d.un club sur quelques journees ne predit presque rien, un lissage fort est le mieux calibre.");
+	p.AddFloat("eloScale", "ClubElo : buts par 100 points Elo", 0.16, 0.0, 0.6, "Force a priori des clubs d.apres le classement ClubElo : 100 points d.ecart multiplient les buts marques par exp(valeur) et les buts encaisses par exp(-valeur). 0 = force estimee sur les seuls resultats de la saison (lissage ci-dessus).");
+	p.AddFloat("eloShrinkMatches", "ClubElo : poids de l.a priori (matchs)", 50.0, 0.0, 200.0, "Avec ClubElo : les buts reels du club, compares a ceux attendus face a ses adversaires, corrigent l.a priori Elo comme si celui-ci valait ce nombre de matchs.");
 	for (int line = 0; line < 4; ++line)
 		{
 		const double conceded[] = { 0.75, 0.52, 0.26, 0.16 };
@@ -1505,6 +1581,15 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		{
 		const WMPGTeamSheet saved = WMPGToTeamSheet(*day.savedLineup, match);
 		plan.savedEvaluation = simulator.Evaluate(saved, opponentSheet);
+
+		// A bonus egal : la recommandation peut garder le bonus pour une journee suivante.
+		if (saved.bonus != WMPGBonus::None)
+			{
+			WMPGTeamSheet withoutBonus = saved;
+			withoutBonus.bonus = WMPGBonus::None;
+			withoutBonus.bonusTarget = -1;
+			plan.savedEvaluationWithoutBonus = simulator.Evaluate(withoutBonus, opponentSheet);
+			}
 		}
 
 	plan.valid = true;
@@ -1660,6 +1745,7 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 	data.matchDay.reset();
 	// Bilans des clubs recalcules depuis les resultats anterieurs (le bilan fourni couvre toute la saison).
 	for (auto& [id, club] : data.clubs) club.currentSeason = {};
+	WMPGTruncateClubElo(data, gameweek);
 	for (WMPGFixture& fixture : data.fixtures)
 		if (fixture.gameweek >= gameweek)
 			{
@@ -1764,8 +1850,10 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		if (fixture.IsPlayed()) lastPlayed = std::max(lastPlayed, fixture.gameweek);
 	if (lastGameweek > 0) lastPlayed = std::min(lastPlayed, lastGameweek);
 
-	struct FixtureRecord { int gameweek; double predictedHome, predictedAway; int home, away; };
+	auto ClubFullName = [](const WMPGMercatoDataSet& data, const std::string& id) { const WMPGClubProfile* club = data.FindClub(id); return club ? club->name : id; };
+	struct FixtureRecord { int gameweek; double predictedHome, predictedAway; int home, away; std::string homeClub, awayClub, date; };
 	std::vector<FixtureRecord> fixtureRecords;
+	int eloClubsMin = 1 << 20;
 	std::vector<BacktestRecord> records;
 	std::map<std::pair<int, std::string>, std::size_t> recordIndex;
 
@@ -1778,6 +1866,7 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		WMPGMatchDay day;
 		day.realGameweek = gameweek;
 		const Forecaster forecaster(truncated, day, settings);
+		eloClubsMin = std::min(eloClubsMin, forecaster.EloClubs());
 		if (!forecaster.HasFixtures()) continue;
 
 		// Matchs reels : score prevu / reel.
@@ -1789,7 +1878,8 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 				clubGoals[fixture.awayClubId] = { *fixture.awayScore, *fixture.homeScore };
 				for (const FixtureForecast& forecast : forecaster.GetFixtures())
 					if (forecast.homeClubId == fixture.homeClubId && forecast.awayClubId == fixture.awayClubId)
-						fixtureRecords.push_back({ gameweek, forecast.homeGoals, forecast.awayGoals, *fixture.homeScore, *fixture.awayScore });
+						fixtureRecords.push_back({ gameweek, forecast.homeGoals, forecast.awayGoals, *fixture.homeScore, *fixture.awayScore,
+							ClubFullName(dataSet, fixture.homeClubId), ClubFullName(dataSet, fixture.awayClubId), fixture.date });
 				}
 
 		for (std::size_t p = 0; p < dataSet.players.size(); ++p)
@@ -1923,6 +2013,7 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 	std::ostringstream report;
 	report << "=== Backtest des previsions (donnees anterieures a chaque journee) ===\n";
 	report << Format("Journees reelles J%d a J%d, %d joueurs avec detail, %zu previsions joueur-match, %zu matchs reels.\n", firstGameweek, lastPlayed, detailed, records.size(), fixtureRecords.size());
+	report << Format("Force des clubs : %s.\n", eloClubsMin > 0 && eloClubsMin < (1 << 20) ? Format("a priori ClubElo (au moins %d clubs notes par journee)", eloClubsMin).c_str() : "resultats de la saison seuls (pas de ClubElo)");
 	report << "Statuts MPG (blessures...) inconnus a posteriori : tous les joueurs sont prevus disponibles.\n\n";
 
 	// --- 1. Matchs reels -----------------------------------------------------------------
@@ -1960,6 +2051,12 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 			if (m > 0) report << Format("  [%.2f -> %.2f]", p / m, a / m);
 			}
 		report << "  (prevu -> reel)\n\n";
+
+		// Detail par match (comparaison avec des sources externes) : MATCH;journee;date;domicile;exterieur;prevu dom;prevu ext;buts dom;buts ext
+		for (const auto& f : fixtureRecords)
+			report << Format("MATCH;%d;%s;%s;%s;%.3f;%.3f;%d;%d\n", f.gameweek, f.date.c_str(), f.homeClub.c_str(), f.awayClub.c_str(),
+				f.predictedHome, f.predictedAway, f.home, f.away);
+		report << "\n";
 		}
 	}
 

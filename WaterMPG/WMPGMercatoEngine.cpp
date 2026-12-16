@@ -10,6 +10,7 @@
 
 #include <WUJson.h>
 
+#include <algorithm>
 #include <chrono>
 #include <set>
 #include <fstream>
@@ -125,6 +126,56 @@ std::vector<WMPGBidRange> WMPGMercatoEngine::TournamentPrices()
 	return bids;
 	}
 
+void WMPGMercatoEngine::EnforceQuotationFloor(std::vector<WMPGBidRange>& bids) const
+	{
+	for (std::size_t p = 0; p < bids.size() && p < m_dataSet.players.size(); ++p)
+		{
+		WMPGBidRange& bid = bids[p];
+		const int floor = std::max(1, m_dataSet.players[p].quotation);
+		bid.minimum = std::max(bid.minimum, floor);
+		bid.target = std::max(bid.target, bid.minimum);
+		bid.maximum = std::max(bid.maximum, bid.target);
+		}
+	}
+
+void WMPGMercatoEngine::EnforceQuotationFloor(WMPGSquadPlan& plan) const
+	{
+	auto enforce = [&](std::vector<WMPGSquadPick>& picks, std::array<int, WMPG_POSITION_COUNT>& spentByPosition, int& totalCost)
+		{
+		int raised = 0;
+		for (WMPGSquadPick& pick : picks)
+			{
+			if (pick.owned || pick.playerIndex >= m_dataSet.players.size()) continue;
+			const WMPGPlayerProfile& player = m_dataSet.players[pick.playerIndex];
+			const int floor = std::max(1, player.quotation);
+			if (pick.price >= floor) continue;
+
+			const int delta = floor - pick.price;
+			pick.price = floor;
+			pick.maximum = std::max(pick.maximum, pick.price);
+			spentByPosition[WMPGPositionIndex(player.position)] += delta;
+			totalCost += delta;
+			raised++;
+			}
+		return raised;
+		};
+
+	const int raised = enforce(plan.picks, plan.spentByPosition, plan.totalCost);
+	for (WMPGSquadAlternative& alternative : plan.alternatives)
+		enforce(alternative.picks, alternative.spentByPosition, alternative.totalCost);
+
+	// Ne doit jamais arriver (chaque module part de la cote) : signale pour corriger le module fautif.
+	if (raised > 0)
+		{
+		plan.messages.push_back("ANOMALIE : " + std::to_string(raised) + " mise(s) sous la cote relevee(s) a la cote (mise minimale MPG).");
+		if (plan.totalCost > plan.budget)
+			{
+			plan.feasible = false;
+			plan.messages.push_back("Budget depasse apres correction : " + std::to_string(plan.totalCost) + " / " + std::to_string(plan.budget) + ", relance le calcul.");
+			}
+		}
+	}
+
 void WMPGMercatoEngine::Run(bool optimize)
 	{
 	if (!m_hasData)
@@ -139,11 +190,13 @@ void WMPGMercatoEngine::Run(bool optimize)
 
 		m_evaluations = m_evaluators.Selected().Evaluate(m_dataSet);
 		m_bids = m_dataSet.tournament ? TournamentPrices() : m_pricingModels.Selected().Price({ m_dataSet, m_evaluations, m_available });
+		EnforceQuotationFloor(m_bids);
 		m_hasResults = true;
 
 		if (optimize)
 			{
 			m_plan = m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available });
+			EnforceQuotationFloor(m_plan);
 			m_hasPlan = true;
 
 			m_inPlan.assign(m_dataSet.players.size(), false);
@@ -174,6 +227,7 @@ void WMPGMercatoEngine::RunOptimizationOnly()
 	try
 		{
 		m_plan = m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available });
+		EnforceQuotationFloor(m_plan);
 		m_hasPlan = true;
 
 		m_inPlan.assign(m_dataSet.players.size(), false);
@@ -353,6 +407,7 @@ bool WMPGMercatoEngine::PollOptimization()
 void WMPGMercatoEngine::ApplyPlan(WMPGSquadPlan plan)
 	{
 	m_plan = std::move(plan);
+	EnforceQuotationFloor(m_plan);
 	m_hasPlan = true;
 
 	m_inPlan.assign(m_dataSet.players.size(), false);

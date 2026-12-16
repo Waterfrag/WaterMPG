@@ -20,6 +20,7 @@ class WMPGDashboardWindow : public Water::WUIPanel
 		// Charge les competitions de l'utilisateur ; renvoie false si la connexion a echoue.
 		bool Load();
 		const std::string& GetError() const { return m_error; }
+		const std::vector<WMPGCompetition>& GetCompetitions() const { return m_competitions; }
 
 		void SetSelectedCompetitionId(const std::string& id) { m_selectedCompetitionId = id; }
 

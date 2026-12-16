@@ -11,8 +11,30 @@ WMPGApplication::WMPGApplication():
 	m_playerPanel(m_state),
 	m_squadPanel(m_state),
 	m_settingsPanel(m_state),
+	m_postMortem(m_state),
+	m_postMortemPanel(m_postMortem),
+	m_postMortemMatchPanel(m_postMortem),
+	m_postMortemLineupsPanel(m_postMortem),
+	m_postMortemStatsPanel(m_postMortem),
 	m_showTokenWindow(true)
 	{
+	// Fermees jusqu'au chargement d'une ligue ou d'un tournoi.
+	m_postMortemPanel.Close();
+	m_postMortemMatchPanel.Close();
+	m_postMortemLineupsPanel.Close();
+	m_postMortemStatsPanel.Close();
+
+	// Code ligue saisi : notre equipe d'apres le dashboard.
+	m_postMortem.SetTeamResolver([this](const std::string& code)
+		{
+		std::string key = code;
+		if (key.rfind("mpg_league_", 0) == 0) key = key.substr(11);
+		for (const WMPGCompetition& competition : m_dashboardPanel.GetCompetitions())
+			if (competition.id == code || competition.divisionId == code || competition.id == "mpg_league_" + key
+				|| competition.divisionId.rfind("mpg_division_" + key + "_", 0) == 0)
+				return competition.teamId;
+		return std::string();
+		});
 	m_dashboardPanel.SetCompetitionSelectedCallback([this](const WMPGCompetition& competition)
 		{
 		m_dashboardPanel.SetSelectedCompetitionId(competition.id);
@@ -63,6 +85,10 @@ void WMPGApplication::SetupLayout()
 	center.Dock(m_mercatoPanel);
 	center.Dock(m_preparationPanel);
 	center.Dock(m_livePanel);
+	center.Dock(m_postMortemPanel);
+	center.Dock(m_postMortemMatchPanel);
+	center.Dock(m_postMortemLineupsPanel);
+	center.Dock(m_postMortemStatsPanel);
 	rightTop.Dock(m_playerPanel);
 	rightBottom.Dock(m_squadPanel);
 	}
@@ -115,6 +141,7 @@ void WMPGApplication::Draw()
 		}
 
 	m_state.Update();
+	m_postMortem.Update();
 
 	m_layout.Draw();
 
@@ -125,12 +152,17 @@ void WMPGApplication::Draw()
 	m_playerPanel.Draw();
 	m_squadPanel.Draw();
 	m_settingsPanel.Draw();
+	m_postMortemPanel.Draw();
+	m_postMortemMatchPanel.Draw();
+	m_postMortemLineupsPanel.Draw();
+	m_postMortemStatsPanel.Draw();
 
 	// Nouvelles donnees : onglet de l'etape en cours.
 	if (m_focusedGeneration != m_state.dataGeneration)
 		{
 		m_focusedGeneration = m_state.dataGeneration;
 		FocusPhasePanel(m_state.GetPhase());
+		StartPostMortem();
 		}
 
 	if (!m_pendingFocus.empty())
@@ -149,6 +181,36 @@ void WMPGApplication::FocusPhasePanel(WMPGLeaguePhase phase)
 		case WMPGLeaguePhase::Finished: m_pendingFocus = "###" + m_livePanel.GetId(); break;
 		default: m_pendingFocus = "###" + m_mercatoPanel.GetId(); break;
 		}
+	}
+
+void WMPGApplication::StartPostMortem()
+	{
+	if (!m_state.competition || m_state.competition->IsSimulatedTournament() || !m_state.client.IsAuthenticated())
+		return;
+
+	const WMPGCompetition& competition = *m_state.competition;
+	WMPGPostMortemSource source;
+	source.code = competition.type == WMPGCompetitionType::Tournament ? competition.id : competition.divisionId;
+	source.myTeamId = competition.teamId;
+	if (source.code.empty())
+		return;
+
+	OpenPostMortemPanels();
+
+	// Meme competition deja chargee (rechargement des donnees) : on garde l'analyse en cours.
+	const WMPGPostMortemSource& current = m_postMortem.GetSource();
+	if (current.code == source.code && current.myTeamId == source.myTeamId && (m_postMortem.GetData() || m_postMortem.IsLoading()))
+		return;
+
+	m_postMortem.Load(source);
+	}
+
+void WMPGApplication::OpenPostMortemPanels()
+	{
+	m_postMortemPanel.Open();
+	m_postMortemMatchPanel.Open();
+	m_postMortemLineupsPanel.Open();
+	m_postMortemStatsPanel.Open();
 	}
 
 void WMPGApplication::DrawMenu()
@@ -192,6 +254,15 @@ void WMPGApplication::DrawMenu()
 		if (ImGui::MenuItem("Preparation du match")) m_pendingFocus = "###" + m_preparationPanel.GetId();
 		if (ImGui::MenuItem("Match en direct")) m_pendingFocus = "###" + m_livePanel.GetId();
 		if (ImGui::MenuItem("Etape en cours de la ligue", nullptr, false, m_state.engine.HasData())) FocusPhasePanel(m_state.GetPhase());
+		ImGui::Separator();
+		if (ImGui::MenuItem("Post mortem"))
+			{
+			OpenPostMortemPanels();
+			m_pendingFocus = "###" + m_postMortemPanel.GetId();
+			}
+		if (ImGui::MenuItem("Post mortem - Match")) { m_postMortemMatchPanel.Open(); m_pendingFocus = "###" + m_postMortemMatchPanel.GetId(); }
+		if (ImGui::MenuItem("Post mortem - Compos optimales")) { m_postMortemLineupsPanel.Open(); m_pendingFocus = "###" + m_postMortemLineupsPanel.GetId(); }
+		if (ImGui::MenuItem("Post mortem - Statistiques")) { m_postMortemStatsPanel.Open(); m_pendingFocus = "###" + m_postMortemStatsPanel.GetId(); }
 		ImGui::Separator();
 
 		if (ImGui::MenuItem("Réinitialiser la disposition"))

@@ -1,6 +1,8 @@
 ﻿#include "WMPGApplication.h"
 #include "WMPGMatchTest.h"
 #include "WMPGSelfTest.h"
+
+int WMPGRunPostMortemTest(const std::wstring& commandLine);
 #include "WMPGMonteCarloLineupOptimizer.h"
 
 #include <fstream>
@@ -25,6 +27,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
 
 	if (commandLine != nullptr && std::wstring(commandLine).find(L"--matchtest") != std::wstring::npos)
 		return WMPGRunMatchTest(GetCommandLineW());
+
+	// --postmortem <sortie> <code ligue> [equipe] [sansbonus] : analyse post mortem en texte.
+	if (commandLine != nullptr && std::wstring(commandLine).find(L"--postmortem") != std::wstring::npos)
+		return WMPGRunPostMortemTest(GetCommandLineW());
 
 	// --clubtest <fichier> : cout d'une paire de titulaires du meme club.
 	if (commandLine != nullptr && std::wstring(commandLine).find(L"--clubtest") != std::wstring::npos)

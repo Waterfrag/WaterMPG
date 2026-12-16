@@ -142,6 +142,10 @@
     <ClCompile Include="WMPGMonteCarloLineupOptimizer.cpp" />
     <ClCompile Include="WMPGPreparationPanel.cpp" />
     <ClCompile Include="WMPGLivePanel.cpp" />
+    <ClCompile Include="WMPGMatchView.cpp" />
+    <ClCompile Include="WMPGPostMortem.cpp" />
+    <ClCompile Include="WMPGPostMortemPanels.cpp" />
+    <ClCompile Include="WMPGPostMortemTest.cpp" />
     <ClCompile Include="WMPGMatchPointsEvaluator.cpp" />
     <ClCompile Include="WMPGSimulatedSquadOptimizer.cpp" />
     <ClCompile Include="WMPGSelfTest.cpp" />
@@ -151,6 +155,7 @@
     <ClCompile Include="WMPGKnapsackSquadOptimizer.cpp" />
     <ClCompile Include="WMPGValuePricingModel.cpp" />
     <ClCompile Include="WMPGStatsSource.cpp" />
+    <ClCompile Include="WMPGClubEloSource.cpp" />
     <ClCompile Include="WMPGWeightedEvaluator.cpp" />
     <ClCompile Include="WMPGEvaluationCriteria.cpp" />
     <ClCompile Include="WMPGEvaluationContext.cpp" />
@@ -185,6 +190,9 @@
     <ClInclude Include="WMPGMonteCarloLineupOptimizer.h" />
     <ClInclude Include="WMPGPreparationPanel.h" />
     <ClInclude Include="WMPGLivePanel.h" />
+    <ClInclude Include="WMPGMatchView.h" />
+    <ClInclude Include="WMPGPostMortem.h" />
+    <ClInclude Include="WMPGPostMortemPanels.h" />
     <ClInclude Include="WMPGMatchPointsEvaluator.h" />
     <ClInclude Include="WMPGSimulatedSquadOptimizer.h" />
     <ClInclude Include="WMPGSelfTest.h" />
@@ -195,6 +203,7 @@
     <ClInclude Include="WMPGSquadOptimizer.h" />
     <ClInclude Include="WMPGValuePricingModel.h" />
     <ClInclude Include="WMPGStatsSource.h" />
+    <ClInclude Include="WMPGClubEloSource.h" />
     <ClInclude Include="WMPGPricing.h" />
     <ClInclude Include="WMPGWeightedEvaluator.h" />
     <ClInclude Include="WMPGEvaluationCriteria.h" />
