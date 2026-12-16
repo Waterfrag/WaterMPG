@@ -1645,6 +1645,7 @@ void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competit
 
 	const int nextGameweek = ToInt(coach->Get("nextGameWeek").Get("gameWeekNumber"), startingGameweek);
 	int round = std::max(1, nextGameweek - startingGameweek + 1);
+	const bool firstRound = round == 1;
 
 	// Pendant la journee en cours, nextGameWeek peut deja designer la suivante : repli sur le tour precedent.
 	std::optional<Water::WUJson> myMatch = Fetch("/tournament/" + competition.id + "/round/" + std::to_string(round) + "/my-match", Access::Authenticated, FRESH, false, options, dataSet);
@@ -1655,7 +1656,11 @@ void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competit
 		}
 	if (!myMatch || !myMatch->Get("id").IsString())
 		{
-		dataSet.warnings.push_back("Tournoi : aucun match trouve pour le tour " + std::to_string(round) + " (equipe eliminee ?).");
+		// Premier tour : les affiches ne sont tirees qu'apres la cloture des inscriptions (404 tournamentMatchNotFound avant).
+		if (firstRound)
+			dataSet.warnings.push_back("Tournoi : le tirage du tour 1 n'est pas encore fait (match introuvable). Recharger une fois les affiches connues.");
+		else
+			dataSet.warnings.push_back("Tournoi : aucun match trouve pour le tour " + std::to_string(round) + " (equipe eliminee ?).");
 		return;
 		}
 
