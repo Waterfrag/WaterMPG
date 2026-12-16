@@ -8,12 +8,25 @@
 // equipes (budget, effectifs), regles MPG, calendrier.
 //
 // Toutes les reponses sont mises en cache (JSON brut) dans WaterMPGData/cache.
+//
+// Sequence de Load (voir le .cpp, une section par etape) :
+//   competition (division ou tournoi) -> championnat (saison) -> regles (effectif minimal)
+//   -> equipes des coachs -> clubs -> pool de joueurs N et N-1 -> calendrier -> detail par
+//   joueur (complet ou cible) -> periode de la competition -> tournoi (prix, contraintes)
+//   -> matchs journee par journee -> statuts (blessures, suspensions) -> bilans des clubs
+//   -> journee en cours (WMPGMatchDay) -> encheres MPGStats -> classement ClubElo.
+// Seuls le pool de joueurs et, pour un tournoi, la liste des joueurs eligibles sont bloquants
+// (exception, comme l'annulation) ; le reste degrade le jeu de donnees avec un avertissement.
+//
+// Duree de cache par ressource : constantes FRESH / HOUR / DAY aux appels de Fetch. FRESH
+// (effectifs, compos, matchs en direct) : toujours relu sur MPG, le cache ne sert qu'en secours.
 
 #include "WMPGCache.h"
 #include "WMPGDataProvider.h"
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 class WMPGClient;
@@ -36,12 +49,15 @@ class WMPGApiDataProvider : public WMPGDataProvider
 			Authenticated
 			};
 
-		// Telecharge (ou lit en cache) une ressource. En cas d'echec : leve une
-		// exception si required, sinon ajoute un avertissement et renvoie nullopt.
+		// Telecharge (ou lit en cache) une ressource. Ordre : cache de moins de maxAgeSeconds (sauf
+		// forceRefresh), sinon API (reponse mise en cache), sinon cache perime (avec avertissement).
+		// En cas d'echec : leve une exception si required, sinon ajoute un avertissement et renvoie nullopt.
+		// Cle de cache : "public" ou "auth" suivi du chemin.
 		std::optional<Water::WUJson> Fetch(const std::string& path, Access access, long long maxAgeSeconds, bool required,
 			const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
 
 		// Journee en cours : etape, match du coach, compo enregistree, match en direct.
+		// Donnees deja lues par Load (division, equipes, liveState) transmises a LoadMatchDay.
 		struct MatchDayInputs
 			{
 			const WMPGCompetition* competition = nullptr;
@@ -53,7 +69,14 @@ class WMPGApiDataProvider : public WMPGDataProvider
 			bool oneWay = false;
 			};
 
+		// Detail match par match (/championship-player-stats) des joueurs de ces effectifs qui ne l'ont pas
+		// encore : raison de chaque absence (blessure, suspension), pour ne compter le temps de jeu que
+		// sur les matchs ou le joueur etait disponible.
+		void LoadSquadDetails(const std::set<std::string>& squadIds, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
+
+		// Ligue : remplit dataSet.matchDay (et league.homeByGameweek). A appeler apres le remplissage des joueurs et des clubs.
 		void LoadMatchDay(const MatchDayInputs& inputs, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
+		// Tournoi rejoint : match du tour en cours.
 		void LoadTournamentMatchDay(const WMPGCompetition& competition, const Water::WUJson& tournament, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
 
 		const WMPGClient& m_client;

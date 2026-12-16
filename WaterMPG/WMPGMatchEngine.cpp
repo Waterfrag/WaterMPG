@@ -1,3 +1,7 @@
+// Moteur de match MPG : voir l'ordre d'application des regles dans WMPGMatchEngine.h.
+// Les commentaires decrivent les regles ; elles ont ete validees sur les matchs
+// officiels (--matchtest) et ne doivent pas etre modifiees sans revalidation.
+
 #include "WMPGMatchEngine.h"
 
 #include <algorithm>
@@ -8,17 +12,13 @@
 
 namespace
 	{
+	// Tolerance des comparaisons de notes (les notes sont des multiples de 0,5 ; les bonus aussi).
 	constexpr double EPSILON = 1e-9;
 
 	int LineIndex(WMPGPlayerPosition position) { return static_cast<int>(position); }
 	WMPGPlayerPosition LineFromIndex(int index) { return static_cast<WMPGPlayerPosition>(index); }
 
-	const char* LineShortName(int line)
-		{
-		static const char* names[] = { "G", "D", "M", "A" };
-		return line >= 0 && line < 4 ? names[line] : "?";
-		}
-
+	// "5.5" pour un demi-point, "5.25" sinon (evenements texte).
 	std::string FormatRating(double value)
 		{
 		char buffer[32];
@@ -26,7 +26,9 @@ namespace
 		return buffer;
 		}
 
-	// Bonus des deux equipes apres application du Miroir.
+	// Bonus des deux equipes apres application du Miroir. La cible (target) reste celle
+	// de la feuille du proprietaire final : un bonus recupere par Miroir garde la cible
+	// du Miroir (en general aucune).
 	struct EffectiveBonus
 		{
 		WMPGBonus bonus = WMPGBonus::None;
@@ -80,6 +82,8 @@ namespace
 			mirror(awayBonus, homeBonus);
 		}
 
+	// Compo finale et notes finales d'une equipe (etapes 2 et 3 du moteur).
+	// m_used : 0 libre, 1 deja sur le terrain (titulaire ou remplacant entre), 2 entre par remplacement live.
 	class TeamBuilder
 		{
 		public:
@@ -88,6 +92,7 @@ namespace
 				{
 				}
 
+			// tacticalSubsBlocked : l'adversaire joue Tonton Pat'.
 			void BuildLineup(bool tacticalSubsBlocked)
 				{
 				WMPGComposition composition;
@@ -97,6 +102,7 @@ namespace
 				m_composition = composition;
 				m_result.lineup.assign(11, WMPGLineupEntry{});
 
+				// Poste de chaque case : ordre MPG (gardien, defenseurs, milieux, attaquants).
 				int slot = 0;
 				for (int line = 0; line < 4; ++line)
 					for (int k = 0; k < composition[line] && slot < 11; ++k)
@@ -105,7 +111,7 @@ namespace
 				for (int starter : m_sheet.starters)
 					if (Valid(starter)) m_used[starter] = 1;
 
-				// 1. Titulaires.
+				// 1. Titulaires. absentStarter[i] : titulaire absent de la case i (-1 : case vide), -2 : rien a remplacer.
 				std::array<int, 11> absentStarter;
 				absentStarter.fill(-2);
 
@@ -154,6 +160,9 @@ namespace
 					ApplyTacticalSubs();
 				}
 
+			// Notes finales (etape 3) : bonus de defense (titulaires defenseurs d'origine seulement :
+			// un remplacant ne l'herite pas), capitaine (pas le gardien, annule si McDo+ le vise),
+			// bonus speciaux. Rotaldo : note forfaitaire, aucun bonus. Puis moyenne d'equipe.
 			void ApplyBonuses(const EffectiveBonus& ours, const EffectiveBonus& theirs)
 				{
 				const int defenders = m_composition[1];
@@ -203,8 +212,6 @@ namespace
 				m_result.average = count > 0 ? total / count : 0.0;
 				}
 
-			const WMPGComposition& GetComposition() const { return m_composition; }
-
 		private:
 			bool Valid(int index) const { return index >= 0 && index < static_cast<int>(m_match.players.size()); }
 			const WMPGMatchPlayer& Player(int index) const { return m_match.players[index]; }
@@ -217,6 +224,11 @@ namespace
 					m_result.events.push_back(text);
 				}
 
+			// Titulaire absent (etape 2c). Ordre : remplacant tactique prevu pour ce titulaire (quel que soit son
+			// poste, malus -1 par poste d'ecart), puis banc du meme poste, puis postes inferieurs (-1 par poste),
+			// jamais un gardien pour un joueur de champ ni l'inverse. Un candidat qui n'a pas encore joue
+			// n'empeche pas de prendre un autre candidat de la meme etape qui a joue, mais arrete la recherche
+			// aux etapes suivantes : la case est alors "en attente" (MPG attendra son match).
 			void ReplaceAbsent(int slot, int starter)
 				{
 				WMPGLineupEntry& entry = m_result.lineup[slot];
@@ -228,6 +240,7 @@ namespace
 				double penalty = 0.0;
 				bool waiting = false;
 
+				// Retenu s'il a joue ; s'il est en attente, on le note (la case attendra) et on continue la ligne.
 				auto consider = [&](int player, double candidatePenalty) -> bool
 					{
 					if (!Valid(player) || m_used[player]) return false;
@@ -254,11 +267,12 @@ namespace
 							&& consider(sub.sub, std::abs(line - LineIndex(Player(sub.sub).position)) * m_rules.positionStepPenalty))
 							break;
 
-				// Meme poste, puis postes inferieurs (le gardien n'est remplace que par un gardien).
+				// Meme poste, puis postes inferieurs (le gardien n'est remplace que par un gardien,
+				// un joueur de champ jamais par un gardien).
 				for (int step = 0; candidate < 0 && !waiting && step < 4; ++step)
 					{
 					const int candidateLine = line - step;
-					if (candidateLine < 0 || (step > 0 && candidateLine == 0) || (line == 0 && step > 0))
+					if (candidateLine < 0 || (step > 0 && candidateLine == 0))
 						break;
 
 					for (int player : m_sheet.bench)
@@ -298,6 +312,9 @@ namespace
 				Event("Rotaldo (" + FormatRating(m_rules.rotaldoRating) + ") a la place de " + (Valid(starter) ? Name(starter) : std::string("un poste vide")) + ".");
 				}
 
+			// Ligues a remplacements live (etape 2b) : remplacements faits par le coach pendant la journee,
+			// dans l'ordre ; malus de poste comme un remplacement auto. Face a un Tonton Pat' seuls les
+			// liveSubsAllowedAgainstTontonPat premiers comptent. Un entrant qui n'a pas joue donne un Rotaldo.
 			void ApplyLiveSubs(std::array<int, 11>& absentStarter, bool blocked)
 				{
 				const int allowed = blocked ? m_rules.liveSubsAllowedAgainstTontonPat : 1000;
@@ -339,6 +356,9 @@ namespace
 					}
 				}
 
+			// Remplacements tactiques (etape 2d), dans l'ordre de la feuille, maxTacticalSubs au plus :
+			// seulement sur un titulaire d'origine de champ qui a joue et dont la note (malus compris) est
+			// strictement sous le seuil ; le remplacant doit etre libre et avoir joue (sinon le titulaire reste).
 			void ApplyTacticalSubs()
 				{
 				int done = 0;
@@ -397,6 +417,7 @@ namespace
 			WMPGComposition m_composition = { 1, 3, 4, 3 };
 		};
 
+	// Moyenne des notes finales de chaque ligne (joueurs en attente exclus ; Rotaldos compris).
 	struct LineAverages
 		{
 		std::array<double, 4> average = {};
@@ -427,6 +448,7 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 	{
 	WMPGMatchResult result;
 
+	// --- 1. Bonus effectifs (Miroir) ---------------------------------------------------
 	EffectiveBonus homeBonus, awayBonus;
 	ResolveBonuses(match.home, match.away, homeBonus, awayBonus);
 
@@ -451,6 +473,7 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 		describe(match.away, awayBonus, result.away);
 		}
 
+	// --- 2 et 3. Compos finales (Tonton Pat' adverse) puis notes finales --------------
 	TeamBuilder home(match, match.home, m_rules, result.home, withEvents);
 	TeamBuilder away(match, match.away, m_rules, result.away, withEvents);
 
@@ -465,8 +488,12 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 
 	auto name = [&](int index) { return index >= 0 && index < static_cast<int>(match.players.size()) ? match.players[index].name : std::string("Rotaldo"); };
 
-	// --- Buts reels, buts MPG, CSC -----------------------------------------------
-	auto attack = [&](WMPGTeamResult& team, const WMPGTeamResult& opponent, const LineAverages& opponentLines, bool winsTies)
+	// --- 4 et 5. Buts reels, buts MPG, CSC -----------------------------------------
+	// Un joueur de champ sans but reel, note finale >= 5, tente un but MPG : il doit battre
+	// successivement chaque ligne adverse de son chemin (note courante > moyenne de la ligne ;
+	// a egalite, winsTies). Apres chaque ligne franchie sa note courante baisse (-1 puis -0,5).
+	// Une ligne adverse sans joueur note (tous en attente) est franchie d'office.
+	auto attack = [&](WMPGTeamResult& team, const LineAverages& opponentLines, bool winsTies)
 		{
 		static const std::vector<int> paths[4] =
 			{
@@ -533,17 +560,16 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 
 		if (withEvents && team.rotaldoOwnGoals > 0)
 			team.events.push_back(std::to_string(rotaldos) + " Rotaldos : " + std::to_string(team.rotaldoOwnGoals) + " CSC.");
-
-		(void)opponent;
 		};
 
-	// Egalite : l'attaquant passe (ou l'equipe a domicile seulement, selon WMPGTieBreak).
+	// Egalite : le domicile passe toujours ; l'exterieur seulement si WMPGTieBreak::Attacker
+	// (ligue aller simple, tournoi). Valide sur 72 matchs officiels.
 	const bool awayWinsTies = match.tieBreak == WMPGTieBreak::Attacker;
 
-	attack(result.home, result.away, awayLines, true);
-	attack(result.away, result.home, homeLines, awayWinsTies);
+	attack(result.home, awayLines, true);
+	attack(result.away, homeLines, awayWinsTies);
 
-	// --- Annulations : Arret MPG puis Valise ------------------------------------------
+	// --- 6. Annulations : Arret MPG puis Valise ---------------------------------------
 	auto cancelMpg = [&](WMPGTeamResult& attacking, WMPGLineupEntry& entry, WMPGTeamResult& defending, const std::string& reason) -> bool
 		{
 		if (!entry.mpgGoal || entry.mpgGoalCanceled) return false;
@@ -563,6 +589,10 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 		return true;
 		};
 
+	// Buts de 'attacking' annules par 'defending'. Arret MPG : gardien (note finale, Suarez compris)
+	// >= keeperSaveRating, ni Rotaldo ni en attente ; annule le premier but MPG dans l'ordre des cases
+	// (les buts reels comptent, sauf option keeperSaveCancelsRealGoal). Valise : but du joueur vise,
+	// MPG d'abord puis reel ; sans cible, premier but MPG (ou reel selon valiseCancelsMpgGoalFirst).
 	auto cancel = [&](WMPGTeamResult& attacking, WMPGTeamResult& defending, const EffectiveBonus& defendingBonus)
 		{
 		// Arret MPG.
@@ -613,6 +643,7 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 	cancel(result.home, result.away, awayBonus);
 	cancel(result.away, result.home, homeBonus);
 
+	// --- 7. Score : les CSC (joueurs et Rotaldos) comptent pour l'adversaire ------------
 	result.home.score = result.home.realGoals + result.home.mpgGoals + result.away.ownGoalsConceded + result.away.rotaldoOwnGoals;
 	result.away.score = result.away.realGoals + result.away.mpgGoals + result.home.ownGoalsConceded + result.home.rotaldoOwnGoals;
 

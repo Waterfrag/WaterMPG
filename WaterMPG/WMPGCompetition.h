@@ -1,5 +1,10 @@
 #pragma once
 
+// Competition MPG selectionnable : ligue (division d'une ligue privee ou publique) ou tournoi
+// (elimination directe a prix fixes), telle que listee par le dashboard (WMPGClient::GetDashboard),
+// la liste des tournois publics (WMPGClient::GetPublicTournaments) ou creee pour une simulation.
+// C'est l'entree de WMPGDataProvider::Load.
+
 #include <string>
 
 enum class WMPGCompetitionType
@@ -12,11 +17,11 @@ struct WMPGCompetition
 	{
 	WMPGCompetitionType type = WMPGCompetitionType::League;
 
-	std::string id;
+	std::string id;                 // leagueId / tournamentId MPG (ou "simulation_...").
 	std::string name;
 
-	std::string divisionId;
-	std::string teamId;
+	std::string divisionId;         // Ligue : division ou se joue la saison (/division/{id}).
+	std::string teamId;             // Notre equipe (/team/{id}) ; vide si on n'est pas inscrit.
 
 	int championshipId = 0;     // 0 si le dashboard ne le fournit pas.
 

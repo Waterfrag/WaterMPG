@@ -7,6 +7,9 @@
 //   /match-team-formations/division-match/{id}/previous-formations-by-teams
 //
 // Formats observes en decembre 2026 (voir mpg-api-reference).
+//
+// Utilise par WMPGApiDataProvider (journee en cours), le panneau Live (rafraichissement du
+// direct) et le post mortem (matchs termines). Aucune requete ici : lecture de JSON deja telecharges.
 
 #include "WMPGMatchModel.h"
 

@@ -1,9 +1,21 @@
-// --postmortem <sortie> <code ligue | id division | id tournoi> [equipe analysee] [sansbonus] [optimiseur] [tousdispo] [detail] [oracle] [adverse]
-// detail : optimiseur + previsions de chaque joueur et remplacements tactiques prevus.
-// param:<id>=<valeur> (apres l'equipe) : surcharge un parametre de l'optimiseur de compo.
-// Rapport texte de l'analyse post mortem (memes calculs que les fenetres).
+// Mode --postmortem : rapport texte de l'analyse post mortem (memes calculs que la fenetre Post mortem).
+//
+// WaterMPG.exe --postmortem <sortie> <code ligue | mpg_league_... | mpg_division_... | mpg_tournament_...>
+//                           [equipe] [sansbonus] [optimiseur] [tousdispo] [detail] [oracle] [adverse] [param:<id>=<valeur> ...]
+//
+// args[4] est l'equipe analysee (mpg_team_...) sauf si c'est un mot-cle ou un param: ; sans equipe
+// valide : premiere equipe de la ligue (ordre des ids). Mots-cles (n'importe ou a partir de args[4]) :
+//   sansbonus   compos optimales sans bonus (sinon : bonus reellement joue, McDo+ re-cible) ;
+//   optimiseur  rejoue aussi la compo que l'optimiseur de compo aurait recommandee la veille ;
+//   tousdispo   optimiseur : ignore les statuts MPG publies (tous disponibles) ;
+//   detail      optimiseur + prevision de chaque joueur de notre effectif ;
+//   oracle      optimiseur + oracle des presences (sait qui aura une note) ;
+//   adverse     optimiseur + oracle de la compo adverse (compo finale adverse connue) ;
+//   param:<id>=<valeur>  surcharge un parametre de l'optimiseur de compo (settings.json sinon).
+// Token : WaterMPGData/token.txt (connexion requise). Cache : WaterMPGData/cache.
 
 #include "WMPGPostMortem.h"
+#include "WMPGSelfTest.h"
 
 #include "WMPGApiDataProvider.h"
 #include "WMPGCache.h"
@@ -92,9 +104,9 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		if (std::ifstream tokenStream(WMPGGetDataDirectory() / "token.txt", std::ios::binary); tokenStream)
 			client.SetToken(std::string(std::istreambuf_iterator<char>(tokenStream), std::istreambuf_iterator<char>()));
 
+		// args[2] = sortie, args[3] = competition, puis equipe facultative et options dans n'importe quel ordre.
 		WMPGPostMortemSource source;
 		source.code = args.size() > 3 ? Narrow(args[3]) : "";
-		source.myTeamId = args.size() > 4 ? Narrow(args[4]) : "";
 
 		WMPGPostMortemOptions options;
 		bool withOptimizer = false;
@@ -104,14 +116,16 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		bool opponentOracle = false;
 		for (std::size_t i = 4; i < args.size(); ++i)
 			{
+			bool keyword = true;
 			if (args[i] == L"sansbonus") options.keepBonus = false;
-			if (args[i] == L"optimiseur") withOptimizer = true;
-			if (args[i] == L"tousdispo") useMpgStatuses = false;
-			if (args[i] == L"detail") detail = withOptimizer = true;
-			if (args[i] == L"oracle") oracle = withOptimizer = true;
-			if (args[i] == L"adverse") opponentOracle = withOptimizer = true;
+			else if (args[i] == L"optimiseur") withOptimizer = true;
+			else if (args[i] == L"tousdispo") useMpgStatuses = false;
+			else if (args[i] == L"detail") detail = withOptimizer = true;
+			else if (args[i] == L"oracle") oracle = withOptimizer = true;
+			else if (args[i] == L"adverse") opponentOracle = withOptimizer = true;
+			else keyword = args[i].rfind(L"param:", 0) == 0;
+			if (i == 4 && !keyword) source.myTeamId = Narrow(args[i]);     // Equipe analysee.
 			}
-		if (source.myTeamId == "sansbonus" || source.myTeamId == "optimiseur" || source.myTeamId == "tousdispo" || source.myTeamId == "detail" || source.myTeamId == "oracle" || source.myTeamId == "adverse") source.myTeamId.clear();
 
 		const std::atomic<bool> cancel = false;
 		const auto start = std::chrono::steady_clock::now();
@@ -125,6 +139,7 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		// Optimiseur de compo : reglages de l'application (settings.json) et donnees completes du championnat.
 		WMPGMercatoEngine mercato;
 		mercato.LoadSettings(WMPGGetDataDirectory() / "settings.json");
+		// param:<id>=<valeur> : valeur non numerique -> exception de std::stod, rapportee en ERREUR.
 		for (std::size_t i = 4; i < args.size(); ++i)
 			if (args[i].rfind(L"param:", 0) == 0)
 				{
@@ -153,11 +168,21 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		WMPGCorrectionSet corrections;
 		corrections.Load(data.championshipId);
 		report << Format("Statuts : %s, %d correction(s) manuelle(s)\n", useMpgStatuses ? "MPG de l'epoque" : "tous disponibles", static_cast<int>(corrections.GetCorrections().size()));
+		// Cumuls sur les journees ou l'optimiseur a ete rejoue (ligne de resume et ligne VS;) :
+		// points contre l'adversaire reel, moyenne "vs tous" (points par match contre chaque coach)
+		// et ecart de buts de l'optimiseur. Optimal : meilleure des compos optimales par formation.
 		int realPoints = 0, optimizerPoints = 0, bestPoints = 0, compared = 0;
 		double realVersus = 0.0, optimizerVersus = 0.0, bestVersus = 0.0;
 		int optimizerDifference = 0;
-		auto versusAverage = [](const WMPGPostMortemLineup& lineup) { double sum = 0.0; for (const auto& [team, score] : lineup.versus) sum += score.points; return lineup.versus.empty() ? 0.0 : sum / static_cast<double>(lineup.versus.size()); };
+		auto versusAverage = [](const WMPGPostMortemLineup& lineup)
+			{
+			double sum = 0.0;
+			for (const auto& [team, score] : lineup.versus) sum += score.points;
+			return lineup.versus.empty() ? 0.0 : sum / static_cast<double>(lineup.versus.size());
+			};
 
+		// Par journee : recommandation de l'optimiseur (si demandee), puis analyse (reel, optimiseur,
+		// optimal par formation) ; les deux temps de calcul sont mesures separement.
 		const WMPGMatchEngine engine;
 		for (const WMPGPostMortemGameweek& gameweek : data.gameweeks)
 			{
@@ -179,13 +204,12 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 			if (match->serverHomeScore && match->serverAwayScore)
 				report << Format("  Score MPG officiel %d - %d\n", home ? *match->serverHomeScore : *match->serverAwayScore, home ? *match->serverAwayScore : *match->serverHomeScore);
 
+			// Une ligne par compo : score contre l'adversaire reel, moyenne d'equipe, points, moyenne vs tous.
 			auto line = [&](const WMPGPostMortemLineup& lineup)
 				{
-				double versusPoints = 0.0;
-				for (const auto& [team, score] : lineup.versus) versusPoints += score.points;
 				report << Format("  %-10s %d - %d (%+d) moy %.2f pts %d | vs tous %.2f pts/match%s\n", (lineup.real ? "reelle " + lineup.composition : lineup.recommended ? "optim. " + lineup.composition : lineup.composition).c_str(),
 					lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.goalsFor - lineup.score.goalsAgainst, lineup.score.average, lineup.score.points,
-					lineup.versus.empty() ? 0.0 : versusPoints / static_cast<double>(lineup.versus.size()), lineup.complete ? "" : " (Rotaldo)");
+					versusAverage(lineup), lineup.complete ? "" : " (Rotaldo)");
 				report << "             " << Starters(lineup) << "\n";
 				};
 
@@ -258,6 +282,7 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		if (compared > 0)
 			{
 			report << Format("\nSur %d journee(s) : compo reelle %d pts, optimiseur %d pts, optimal a posteriori %d pts\n", compared, realPoints, optimizerPoints, bestPoints);
+			// Ligne machine : VS;journees;pts reel;pts optimiseur;pts optimal;vs tous reel;vs tous optimiseur;vs tous optimal;ecart de buts optimiseur.
 			report << Format("VS;%d;%d;%d;%d;%.3f;%.3f;%.3f;%d\n", compared, realPoints, optimizerPoints, bestPoints, realVersus, optimizerVersus, bestVersus, optimizerDifference);
 			}
 

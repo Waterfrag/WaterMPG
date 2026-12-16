@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 WMPGSquadPanel::WMPGSquadPanel(WMPGAppState& state)
 	: Water::WUIPanel("SquadPanel", "Effectif optimal", false),
@@ -24,6 +25,8 @@ void WMPGSquadPanel::DrawContent()
 		return;
 		}
 
+	// En mercato l'optimisation est relancee a chaque recalcul ; une fois la saison lancee,
+	// seulement a la demande (bouton). Un clic pendant un calcul le relance a son retour.
 	if (ImGui::Button("Optimiser"))
 		engine.RunOptimizationAsync();
 	if (engine.IsOptimizing())
@@ -64,7 +67,7 @@ void WMPGSquadPanel::DrawContent()
 		std::string text;
 		for (const WMPGSquadPick& pick : picks)
 			{
-			if (pick.owned) continue;
+			if (pick.owned || pick.playerIndex >= dataSet.players.size()) continue;
 			const WMPGPlayerProfile& player = dataSet.players[pick.playerIndex];
 			text += std::string(WMPGPositionShortName(player.position)) + "\t" + player.firstName + " " + player.lastName + "\t"
 				+ dataSet.GetClubName(player.clubId) + "\t" + std::to_string(pick.price) + "\n";
@@ -172,6 +175,10 @@ void WMPGSquadPanel::DrawContent()
 
 	for (const WMPGSquadPick& pick : picks)
 		{
+		// Garde-fou : un plan calcule sur un autre jeu de donnees aurait des indices invalides.
+		if (pick.playerIndex >= dataSet.players.size() || pick.playerIndex >= evaluations.size() || pick.playerIndex >= bids.size())
+			continue;
+
 		const WMPGPlayerProfile& player = dataSet.players[pick.playerIndex];
 		const WMPGPlayerEvaluation& evaluation = evaluations[pick.playerIndex];
 

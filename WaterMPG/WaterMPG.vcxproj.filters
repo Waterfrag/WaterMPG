@@ -162,21 +162,6 @@
     <ClCompile Include="WMPGTokenWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="WMPGChampionship.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="WMPGTeam.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="WMPGGameweek.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="WMPGFootballMatch.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="WMPGPlayer.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="WMPGDashboardWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -318,18 +303,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WMPGTokenWindow.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="WMPGChampionship.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="WMPGTeam.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="WMPGGameweek.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="WMPGFootballMatch.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WMPGPlayer.h">

@@ -25,7 +25,10 @@ namespace
 		return values[lower] * (1.0 - fraction) + values[upper] * fraction;
 		}
 
-	// Normalise une serie de valeurs (celles d'un critere pour un poste) entre 0 et 1.
+	// Normalise une serie de valeurs (celles d'un critere pour un poste) entre 0 et 1 :
+	//   Percentile   : rang moyen (ex aequo au rang median) / (n - 1) ;
+	//   RobustLinear : (v - Q_bas) / (Q_haut - Q_bas), borne a [0, 1] (quantiles par interpolation lineaire).
+	// Moins de 2 valeurs, ou serie constante : 0,5 pour tous.
 	std::vector<double> Normalize(const std::vector<double>& values, NormalizationMethod method, double lowQuantile, double highQuantile)
 		{
 		std::vector<double> result(values.size(), 0.5);
@@ -207,6 +210,7 @@ std::vector<WMPGPlayerEvaluation> WMPGWeightedEvaluator::Evaluate(const WMPGMerc
 			weightTotal += weight;
 			}
 
+		// Note = 100 x moyenne ponderee des valeurs normalisees, reduite de penalite x (1 - fiabilite).
 		const double baseScore = weightTotal > 0.0 ? 100.0 * weightedSum / weightTotal : 0.0;
 		evaluation.score = baseScore * (1.0 - uncertaintyPenalty * (1.0 - playerMetrics.reliability));
 

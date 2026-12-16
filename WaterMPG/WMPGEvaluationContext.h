@@ -1,11 +1,16 @@
 #pragma once
 
-// Extraction des metriques utilisees par l'evaluateur pondere :
-//   - force offensive / defensive des clubs (saison N + N-1 ponderee),
+// Extraction des metriques communes aux deux evaluateurs (points de match, criteres ponderes) :
+//   - force offensive / defensive des clubs : a priori ClubElo corrige par les buts reels, ou
+//     a defaut bilan saison N + N-1 pondere et lisse vers la moyenne du championnat,
 //   - difficulte du calendrier de chaque club sur la periode de la competition MPG,
 //   - metriques par joueur (titularisation, buts, note, forme...).
 //
-// Toutes les regles de ponderation N / N-1 et de lissage sont ici, parametrables.
+// Toutes les regles de ponderation N / N-1 et de lissage sont ici, parametrables. Build prepare les
+// donnees de la population (clubs, calendrier, moyennes par poste), ComputeMetrics traite un joueur.
+//
+// Lissage bayesien (Shrink) : valeur lissee = (valeur x n + a priori x k) / (n + k), ou n est la taille
+// de l'echantillon (matchs) et k le nombre de matchs "fictifs" a la valeur a priori.
 
 #include "WMPGMercatoData.h"
 #include "WMPGParameters.h"
@@ -60,6 +65,7 @@ class WMPGEvaluationContext
 	public:
 		static void DeclareParameters(WMPGParameterSet& parameters);
 
+		// Garde un pointeur sur dataSet : il doit rester valide pendant les appels a ComputeMetrics.
 		void Build(const WMPGMercatoDataSet& dataSet, const WMPGParameterSet& parameters);
 
 		WMPGPlayerMetrics ComputeMetrics(const WMPGPlayerProfile& player) const;
@@ -82,8 +88,8 @@ class WMPGEvaluationContext
 		std::map<std::string, WMPGClubStrength> m_clubs;
 		WMPGClubStrength m_neutralClub;
 
-		std::array<double, WMPG_POSITION_COUNT> m_goalPrior = {};
-		std::array<double, WMPG_POSITION_COUNT> m_ratingPrior = {};
+		std::array<double, WMPG_POSITION_COUNT> m_goalPrior = {};      // Buts par match joue, moyenne du poste.
+		std::array<double, WMPG_POSITION_COUNT> m_ratingPrior = {};    // Note moyenne du poste.
 
 		// Parametres lus au Build.
 		double m_previousSeasonWeight = 0.35;
@@ -96,7 +102,7 @@ class WMPGEvaluationContext
 		// Score de chaque match joue : (club, journee) -> (buts marques, buts encaisses, adversaire).
 		struct MatchResult { double goalsFor = 0.0, goalsAgainst = 0.0; std::string opponentId; };
 		std::map<std::pair<std::string, int>, MatchResult> m_results;
-		double m_leagueGoals = 1.3;
+		double m_leagueGoals = 1.3;     // Buts par equipe et par match, saison en cours.
 		double m_clubShrinkMatches = 6.0;
 		double m_clubPreviousSeasonWeight = 0.35;
 		double m_clubEloScale = 0.16;

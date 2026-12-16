@@ -6,7 +6,14 @@
 // (WaterMPGData/corrections/championnat_<id>.json) et reappliquees apres chaque chargement.
 // Une correction porte sur une plage de journees du championnat (Ligue Super : ses propres
 // journees). Non forcee, elle s'efface devant MPG si la valeur MPG a change depuis la saisie
-// (« contredite ») ; forcee, elle s'applique toujours.
+// ("contredite") ; forcee, elle s'applique toujours.
+//
+// Saisie dans le panneau joueur ; appliquee par WMPGAppState::ApplyCorrections apres chaque
+// chargement et a chaque modification, et par le post mortem pour chaque journee analysee.
+//
+// Format du fichier : { "championshipId": n, "corrections": [ { "playerId", "playerName",
+// "kind": "statut" | "poste", "value", "valueName" (lisible, ignore a la lecture), "from", "to"
+// (0 : sans fin), "forced", "source" (-1 : inconnue), "createdAt" } ] }.
 
 #include "WMPGMercatoData.h"
 
@@ -57,7 +64,8 @@ class WMPGCorrectionSet
 		int GetChampionshipId() const { return m_championshipId; }
 		const std::vector<WMPGCorrection>& GetCorrections() const { return m_corrections; }
 
-		// Fichier du championnat (vide s'il n'existe pas encore).
+		// Fichier du championnat (vide s'il n'existe pas encore). Faux si le fichier est illisible : le jeu
+		// est alors vide, et un Save ulterieur ecraserait le fichier.
 		bool Load(int championshipId);
 		bool Save() const;
 

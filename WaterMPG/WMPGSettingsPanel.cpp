@@ -5,12 +5,15 @@
 
 #include <imgui.h>
 
+#include <string>
+
 WMPGSettingsPanel::WMPGSettingsPanel(WMPGAppState& state)
 	: Water::WUIPanel("SettingsPanel", "Parametres", false),
 	m_state(state)
 	{
 	}
 
+// Onglet d'une etape du pipeline (Module : WMPGModuleList<...> du moteur).
 template <typename Module>
 void WMPGSettingsPanel::DrawModuleTab(const char* tabLabel, const char* comboLabel, Module& modules)
 	{

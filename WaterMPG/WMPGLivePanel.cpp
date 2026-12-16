@@ -7,15 +7,17 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <ctime>
+#include <exception>
 
 namespace
 	{
-	const ImVec4 COLOR_GOOD(0.4f, 0.9f, 0.4f, 1.0f);
 	const ImVec4 COLOR_WARNING(1.0f, 0.6f, 0.3f, 1.0f);
 	const ImVec4 COLOR_BAD(1.0f, 0.4f, 0.4f, 1.0f);
 	const ImVec4 COLOR_PENDING(0.6f, 0.6f, 0.7f, 1.0f);
 
+	// Heure locale (hh:mm:ss) de la derniere mise a jour affichee.
 	std::string Now()
 		{
 		const std::time_t now = std::time(nullptr);
@@ -25,7 +27,6 @@ namespace
 		std::strftime(buffer, sizeof(buffer), "%H:%M:%S", &local);
 		return buffer;
 		}
-
 	}
 
 WMPGLivePanel::WMPGLivePanel(WMPGAppState& state)
@@ -34,11 +35,13 @@ WMPGLivePanel::WMPGLivePanel(WMPGAppState& state)
 	{
 	}
 
+// La requete en cours n'est pas annulable : on attend sa fin.
 WMPGLivePanel::~WMPGLivePanel()
 	{
 	if (m_future.valid()) m_future.wait();
 	}
 
+// Rejoue le match avec le moteur MPG (score, bonus, remplacements, buts MPG).
 void WMPGLivePanel::SetMatch(WMPGDivisionMatch match)
 	{
 	m_match = std::move(match);
@@ -52,15 +55,19 @@ void WMPGLivePanel::StartRefresh()
 	{
 	if (!m_match || m_future.valid()) return;
 
-	const WMPGClient& client = m_state.client;
+	// Copie : l'interface peut changer le token (reconnexion) pendant la requete.
+	const WMPGClient client = m_state.client;
 	const std::string id = m_match->id;
 	const WMPGTieBreak tieBreak = m_match->match.tieBreak;
 	const int gameweek = m_match->divisionGameweek;
 
 	m_lastRefresh = std::chrono::steady_clock::now();
-	m_future = std::async(std::launch::async, [&client, id, tieBreak, gameweek]()
+	// Le detail renvoye par l'API ne porte ni la regle d'egalite de la ligue ni toujours la
+	// journee : reprises du match courant.
+	m_future = std::async(std::launch::async, [client, id, tieBreak, gameweek]()
 		{
 		Fetched fetched;
+		fetched.requestedId = id;
 		try
 			{
 			WMPGDivisionMatch match = WMPGParseDivisionMatch(Water::WUJson::Parse(client.GetAuthenticated((id.rfind("mpg_tournament_match", 0) == 0 ? "/tournament-match/" : "/division-match/") + id)));
@@ -82,6 +89,11 @@ void WMPGLivePanel::PollRefresh()
 		return;
 
 	Fetched fetched = m_future.get();
+
+	// Competition rechargee pendant la requete : le resultat concerne un autre match.
+	if (!m_match || fetched.requestedId != m_match->id)
+		return;
+
 	if (fetched.match)
 		{
 		SetMatch(std::move(*fetched.match));
@@ -116,6 +128,8 @@ void WMPGLivePanel::DrawContent()
 		return;
 		}
 
+	// Nouveau jeu de donnees : on repart du match qu'il contient. Comme le rafraichissement
+	// automatique, ce n'est fait que quand l'onglet est visible.
 	if (m_generation != m_state.dataGeneration)
 		{
 		m_generation = m_state.dataGeneration;

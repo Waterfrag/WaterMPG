@@ -27,10 +27,12 @@ void WMPGAppState::StartLoad(const WMPGCompetition& selectedCompetition)
 	options.forceRefresh = forceRefresh;
 	options.loadPlayerDetails = loadPlayerDetails;
 
-	const WMPGClient& apiClient = client;
+	// Le job recoit des copies (client compris) : l'interface peut changer le token (reconnexion)
+	// pendant le chargement sans course avec le thread de chargement.
+	const WMPGClient apiClient = client;
 	const std::filesystem::path cacheDirectory = m_dataDirectory / "cache";
 
-	m_loadTask.Start([&apiClient, cacheDirectory, selectedCompetition, options](const WMPGProgressCallback& progress, const std::atomic<bool>& cancelRequested)
+	m_loadTask.Start([apiClient, cacheDirectory, selectedCompetition, options](const WMPGProgressCallback& progress, const std::atomic<bool>& cancelRequested)
 		{
 		WMPGLoadOptions jobOptions = options;
 		jobOptions.cancelRequested = &cancelRequested;
@@ -40,6 +42,8 @@ void WMPGAppState::StartLoad(const WMPGCompetition& selectedCompetition)
 		});
 	}
 
+// Nouveau jeu de donnees : corrections manuelles, puis recalcul du pipeline ; les compteurs de
+// generation previennent les panneaux.
 void WMPGAppState::Update()
 	{
 	engine.PollOptimization();
@@ -62,6 +66,7 @@ void WMPGAppState::ApplyCorrections()
 	{
 	if (!engine.HasData()) return;
 
+	// Fichier de corrections relu seulement quand le championnat change.
 	WMPGMercatoDataSet& dataSet = engine.GetDataSet();
 	const int championshipId = std::atoi(dataSet.league.championshipId.c_str());
 	if (corrections.GetChampionshipId() != championshipId)
@@ -119,6 +124,7 @@ void WMPGAppState::ResetAllSettings()
 	OnParametersEdited();
 	}
 
+// Token en clair dans WaterMPGData/token.txt (a ne pas partager ; nettoye par WMPGClient::SetToken).
 std::string WMPGAppState::LoadSavedToken() const
 	{
 	std::ifstream stream(m_tokenPath, std::ios::binary);

@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+// Liste des modules disponibles pour une etape et module selectionne (jamais vide : le
+// constructeur du moteur en enregistre au moins un par etape).
 template <typename Module>
 class WMPGModuleList
 	{
@@ -103,6 +105,9 @@ class WMPGMercatoEngine
 	private:
 		void ComputeAvailability();
 		void StartOptimization();
+		// Retient le plan (cote plancher appliquee) et marque ses joueurs. ApplyPlan signale en plus le
+		// changement a l'interface (calcul en arriere-plan termine).
+		void StorePlan(WMPGSquadPlan plan);
 		void ApplyPlan(WMPGSquadPlan plan);
 		std::vector<WMPGBidRange> TournamentPrices();
 		// La cote est la mise minimale MPG : aucune fourchette ni mise prevue ne descend dessous,
@@ -134,7 +139,8 @@ class WMPGMercatoEngine
 			std::vector<bool> available;
 			};
 		std::future<WMPGSquadPlan> m_optimization;
-		bool m_optimizationRestart = false;     // Donnees ou reglages changes pendant le calcul : resultat perime.
+		bool m_optimizationRestart = false;     // Donnees ou reglages changes pendant le calcul : resultat perime, relancer.
+		bool m_optimizationStale = false;       // Jeu de donnees remplace pendant le calcul : resultat a jeter.
 		WMPGSquadPlan m_plan;
 
 		bool m_hasResults = false;

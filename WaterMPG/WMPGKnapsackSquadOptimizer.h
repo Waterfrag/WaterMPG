@@ -1,10 +1,13 @@
 #pragma once
 
-// Optimiseur par defaut.
+// Optimiseur "sac a dos" : selectionnable seul, et generateur d'effectifs candidats de l'optimiseur par
+// defaut (WMPGSimulatedSquadOptimizer, qui en garde une copie privee).
 //
 // Objectif : maximiser la valeur de l'effectif, ou chaque joueur vaut
 //   note x poids du poste x poids de sa place (titulaire dans la formation, 1er remplacant, autres)
-// sous contraintes : budget, effectif minimal MPG, effectif max par poste, part de budget max par poste.
+// (0 pour un remplacant non jouable ; paire de gardiens evaluee journee par journee si les notes par journee
+// sont connues), sous contraintes : budget, effectif minimal MPG, effectif max par poste, profondeur de
+// joueurs jouables, part de budget et mise maximale par poste.
 //
 // Resolution :
 //  1. programmation dynamique exacte par poste (sac a dos "exactement k joueurs"),

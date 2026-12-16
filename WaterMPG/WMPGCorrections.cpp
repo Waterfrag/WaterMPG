@@ -88,6 +88,11 @@ bool WMPGCorrectionSet::Load(int championshipId)
 			correction.forced = entry.Get("forced").GetBool(false);
 			correction.sourceValue = ToInt(entry.Get("source"), -1);
 			correction.createdAt = entry.Get("createdAt").GetString("");
+
+			// Fichier editable a la main : une valeur hors de l'enum (un poste sert d'indice de tableau) est ignoree.
+			const int maximumValue = correction.kind == WMPGCorrectionKind::Position ? static_cast<int>(WMPG_POSITION_COUNT) - 1 : static_cast<int>(WMPGPlayerAvailability::Unknown);
+			if (correction.value < 0 || correction.value > maximumValue) continue;
+
 			if (!correction.playerId.empty()) m_corrections.push_back(std::move(correction));
 			}
 		return true;
@@ -150,6 +155,9 @@ void WMPGCorrectionSet::SetForced(std::size_t index, bool forced)
 		m_corrections[index].forced = forced;
 	}
 
+// Contredite : non forcee, valeur MPG connue a la saisie et maintenant, et MPG donne une troisieme
+// valeur (ni celle de la saisie, ni celle de la correction : si MPG s'aligne sur la correction, elle
+// reste appliquee, sans effet).
 WMPGCorrectionState WMPGCorrectionSet::StateOf(const WMPGCorrection& correction, int gameweek, int sourceValue)
 	{
 	if (!correction.Covers(gameweek)) return WMPGCorrectionState::Outside;
@@ -177,6 +185,8 @@ WMPGCorrectionReport WMPGApplyCorrections(const WMPGCorrectionSet& corrections, 
 	{
 	WMPGCorrectionReport report;
 
+	// Les valeurs MPG d'origine sont memorisees au premier passage : appliquer plusieurs fois (autre
+	// journee, corrections modifiees) repart toujours des donnees MPG.
 	std::map<std::string, std::vector<const WMPGCorrection*>> byPlayer;
 	for (const WMPGCorrection& correction : corrections.GetCorrections())
 		byPlayer[correction.playerId].push_back(&correction);
@@ -214,6 +224,7 @@ WMPGCorrectionReport WMPGApplyCorrections(const WMPGCorrectionSet& corrections, 
 	return report;
 	}
 
+// Enum playerStatuses de l'application web MPG ; utilise aussi par WMPGApiDataProvider.
 WMPGPlayerAvailability WMPGAvailabilityFromMpgStatus(int status)
 	{
 	switch (status)

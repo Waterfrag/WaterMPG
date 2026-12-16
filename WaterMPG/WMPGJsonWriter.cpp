@@ -71,6 +71,7 @@ WMPGJsonWriter& WMPGJsonWriter::Number(double value)
 		return *this;
 		}
 
+	// 10 chiffres significatifs : assez pour les parametres, sans bruit d'arrondi binaire.
 	char buffer[64];
 	std::snprintf(buffer, sizeof(buffer), "%.10g", value);
 	m_output += buffer;
@@ -127,6 +128,8 @@ std::string WMPGJsonWriter::Escape(const std::string& value)
 	return result;
 	}
 
+// Separateur avant une valeur : rien juste apres une cle (Key a deja ecrit la virgule), sinon virgule
+// si le tableau courant n'est pas vide, puis retour a la ligne indente.
 void WMPGJsonWriter::BeforeValue()
 	{
 	if (m_pendingKey)

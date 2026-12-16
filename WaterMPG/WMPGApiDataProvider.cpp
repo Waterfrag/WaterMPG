@@ -1,33 +1,42 @@
 #include "WMPGApiDataProvider.h"
-#include "WMPGStatsSource.h"
-#include "WMPGClubEloSource.h"
+
+// Collecte API MPG : voir WMPGApiDataProvider.h pour la sequence de chargement.
+// Les reponses de l'API ne sont pas documentees : la lecture est volontairement tolerante
+// (champs absents, nombres en chaines, formes alternatives) et chaque format suppose est
+// note au point de lecture.
 
 #include "WMPGClient.h"
+#include "WMPGClubEloSource.h"
+#include "WMPGCorrections.h"
 #include "WMPGMatchParser.h"
+#include "WMPGStatsSource.h"
 
 #include <WUJson.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <ctime>
-#include <map>
 #include <cstdlib>
+#include <ctime>
 #include <functional>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 
 namespace
 	{
-	constexpr long long MINUTE = 60;
-	// Effectifs et compos : toujours relus sur MPG au chargement (le cache ne sert qu'en secours si l'appel echoue).
+	// Durees de validite du cache (secondes), passees a Fetch.
+	// FRESH : effectifs, compos, matchs en direct, toujours relus sur MPG au chargement (le cache ne sert
+	// qu'en secours si l'appel echoue).
 	constexpr long long FRESH = 0;
+	constexpr long long MINUTE = 60;
 	constexpr long long HOUR = 60 * MINUTE;
 	constexpr long long DAY = 24 * HOUR;
 
 	// --- Lecture tolerante -------------------------------------------------------
 
+	// Entier depuis un nombre (arrondi) ou une chaine numerique ; defaultValue sinon.
 	int ToInt(const Water::WUJson& json, int defaultValue = 0)
 		{
 		if (json.IsNumber()) return static_cast<int>(std::lround(json.GetNumber()));
@@ -52,6 +61,7 @@ namespace
 		return {};
 		}
 
+	// Nom de club : chaine, ou objet localise { "fr-FR": ..., "en-GB": ... } (francais de preference).
 	std::string LocalizedName(const Water::WUJson& json)
 		{
 		if (json.IsString()) return json.GetString();
@@ -90,6 +100,8 @@ namespace
 		return std::nullopt;
 		}
 
+	// Saison par defaut d'apres la date locale : la saison AAAA commence en juillet AAAA
+	// (remplacee par championships/active quand il repond).
 	int CurrentSeasonFromDate()
 		{
 		const std::time_t now = std::time(nullptr);
@@ -112,6 +124,7 @@ namespace
 		return buffer;
 		}
 
+	// Poste MPG (champ "position") : 1 gardien, 2 defenseur, 3 milieu, 4 attaquant.
 	WMPGPlayerPosition ToPosition(int position)
 		{
 		switch (position)
@@ -123,6 +136,7 @@ namespace
 			}
 		}
 
+	// Poste fin MPG (champ "ultraPosition") : 10 G, 20 DC, 21 DL, 30 MD, 31 MO, 40 A.
 	WMPGUltraPosition ToUltraPosition(int position)
 		{
 		switch (position)
@@ -139,6 +153,7 @@ namespace
 
 	// --- Matchs ----------------------------------------------------------------
 
+	// Club d'un cote de match : { clubId }, { id } ou { club: { id } } selon la ressource.
 	std::string SideClubId(const Water::WUJson& side)
 		{
 		std::string id = ToString(side.Get("clubId"));
@@ -149,6 +164,10 @@ namespace
 
 	// Parcourt recursivement une reponse de forme inconnue et collecte tous les
 	// objets qui ressemblent a un match : { home: { clubId }, away: { clubId } }.
+	// Sert pour le calendrier, le pool (nearestMatches), le detail joueur et les matchs par journee.
+	// Journee : gameWeekNumber / gameWeek du match, sinon "number" d'un noeud parent de journee,
+	// sinon inheritedGameweek. Dedoublonnage par identifiant de match (matchId, id, sinon
+	// journee_dom_ext) ; une version jouee (avec score) remplace une version sans score.
 	void CollectFixtures(const Water::WUJson& node, int inheritedGameweek, std::map<std::string, WMPGFixture>& fixtures, int depth = 0)
 		{
 		if (depth > 12) return;
@@ -301,19 +320,10 @@ namespace
 		return value.rfind(PLAYER_ID_PREFIX, 0) == 0;
 		}
 
-	// Statut MPG (enum playerStatuses de l'application web) -> disponibilite.
-	WMPGPlayerAvailability ToAvailability(int status)
-		{
-		switch (status)
-			{
-			case 1: return WMPGPlayerAvailability::Uncertain;
-			case 2: return WMPGPlayerAvailability::Injured;
-			case 3: return WMPGPlayerAvailability::Suspended;
-			case 6: return WMPGPlayerAvailability::Absent;
-			default: return WMPGPlayerAvailability::Available;   // 4 / 5 : match reporte / avance.
-			}
-		}
+	// Statut MPG (enum playerStatuses de l'application web) -> disponibilite : WMPGAvailabilityFromMpgStatus
+	// (WMPGCorrections), partage avec le post mortem.
 
+	// Statut d'une entree de la liste : nombre, ou objet { status | playerStatus | performanceStatus }.
 	std::optional<int> StatusValue(const Water::WUJson& value)
 		{
 		if (value.IsNumber()) return ToInt(value);
@@ -365,6 +375,9 @@ namespace
 
 	// --- Joueurs -----------------------------------------------------------------
 
+	// Bloc "stats" d'un joueur du pool (/championship-players-pool) : totaux de la saison
+	// (totalMatches = matchs du club, totalPlayedMatches, totalStartedMatches, totalMinutesPlayed,
+	// averageRating, totalGoals...) et nearestMatches.matches (derniers matchs et prochain match).
 	WMPGPlayerSeasonStats ParsePoolStats(const Water::WUJson& stats, int season)
 		{
 		WMPGPlayerSeasonStats result;
@@ -418,6 +431,8 @@ namespace
 		return result;
 		}
 
+	// Joueur du pool : { id "mpg_championship_player_<n>", firstName, lastName, clubId, position,
+	// ultraPosition, quotation (cote, au moins 1), stats }.
 	WMPGPlayerProfile ParsePoolPlayer(const Water::WUJson& json, int season)
 		{
 		WMPGPlayerProfile player;
@@ -464,7 +479,12 @@ namespace
 		return player;
 		}
 
-	// Detail match par match (/championship-player-stats/{id}/{season}).
+	// Detail match par match (/championship-player-stats/{id}/{season}) :
+	// championships.{championnat reel}.total = { stats, matches: [ { gameWeekNumber, side, home/away
+	// { score, goals: [ { scorerId, type } ] }, playerPerformance { status, compositionStatus,
+	// minutesPlayed, rating, goals, assists, ownGoals } } ] }. Remplace les derniers matchs du pool
+	// par la saison complete (matchesComplete) ; status >= 4 : raison de l'absence (4 blesse, 5 suspendu,
+	// 6 hors du groupe). Les penaltys sont comptes d'apres les buts du match (type "penalty").
 	void ApplyPlayerDetails(WMPGPlayerProfile& player, const Water::WUJson& root, int championshipId)
 		{
 		const Water::WUJson championship = root.Get("championships").Get(std::to_string(championshipId));
@@ -594,6 +614,29 @@ namespace
 
 		return data;
 		}
+
+	// Complete les joueurs d'une compo lue par identifiant (WMPGParseFormation) avec le pool : nom,
+	// club, poste. Les profils sont pointes : players ne doit pas etre redimensionne tant que la
+	// fonction sert.
+	WMPGPlayerLookup PoolLookup(const std::vector<WMPGPlayerProfile>& players)
+		{
+		auto profiles = std::make_shared<std::map<std::string, const WMPGPlayerProfile*>>();
+		for (const WMPGPlayerProfile& player : players)
+			(*profiles)[player.id] = &player;
+
+		return [profiles](const std::string& id) -> std::optional<WMPGMatchPlayer>
+			{
+			const auto iterator = profiles->find(id);
+			if (iterator == profiles->end()) return std::nullopt;
+
+			WMPGMatchPlayer player;
+			player.id = id;
+			player.name = iterator->second->GetDisplayName();
+			player.clubId = iterator->second->clubId;
+			player.position = iterator->second->position;
+			return player;
+			};
+		}
 	}
 
 WMPGApiDataProvider::WMPGApiDataProvider(const WMPGClient& client, WMPGCache cache)
@@ -651,6 +694,20 @@ std::optional<Water::WUJson> WMPGApiDataProvider::Fetch(const std::string& path,
 	return std::nullopt;
 	}
 
+void WMPGApiDataProvider::LoadSquadDetails(const std::set<std::string>& squadIds, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const
+	{
+	for (WMPGPlayerProfile& player : dataSet.players)
+		{
+		if (!squadIds.count(player.id) || player.currentSeason.matchesComplete || !player.currentSeason.HasData())
+			continue;
+		if (options.cancelRequested && options.cancelRequested->load())
+			throw std::runtime_error("Chargement annule.");
+
+		if (const auto details = Fetch("/championship-player-stats/" + player.id + "/" + std::to_string(dataSet.league.season), Access::Public, 12 * HOUR, false, options, dataSet))
+			ApplyDetailsInCompetition(player, *details, dataSet);
+		}
+	}
+
 WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition, const WMPGLoadOptions& options, const WMPGProgressCallback& progress)
 	{
 	auto report = [&](const std::string& step, float value) { if (progress) progress(step, value); };
@@ -690,6 +747,10 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	else if (competition.type == WMPGCompetitionType::Tournament)
 		competitionJson = Fetch("/tournament/" + competition.id, Access::Authenticated, FRESH, false, options, dataSet);
 
+	// Champs lus : gameSettings { championshipId, budget, mode, isOneWay, arePlayoffsEnabled,
+	// playoffsContestantsQuantity }, mercatoState.turn, usersTeams { userId: teamId }, liveState
+	// { firstRealGameWeek, totalGameWeeks, totalGameWeeksWithPlayoffs, currentGameWeek }.
+	// Un champ absent garde la valeur par defaut de WMPGLeagueContext.
 	if (competitionJson)
 		{
 		const Water::WUJson& json = *competitionJson;
@@ -748,9 +809,11 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Championnat (saison, journees) ------------------------------------------
 	report("Championnat", 0.08f);
 
+	// Nombre de journees de la saison reelle : borne la periode de la competition.
 	int seasonGameweeks = 38;
 	league.season = CurrentSeasonFromDate();
 
+	// { championships: { "<id>": { season, lastGameWeekNumber | gameWeeks } } }.
 	if (const auto championships = Fetch("/championships/active", Access::Public, DAY, false, options, dataSet))
 		{
 		const Water::WUJson championship = championships->Get("championships").Get(league.championshipId);
@@ -758,11 +821,14 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		if (championship.IsObject())
 			{
 			league.season = ToInt(championship.Get("season"), league.season);
-			seasonGameweeks = ToInt(championship.Get("lastGameWeekNumber"), ToInt(championship.Get("gameWeeks"), seasonGameweeks));
+			// Une valeur nulle ou negative rendrait les std::clamp de la periode invalides (borne haute < 1).
+			const int lastGameweek = ToInt(championship.Get("lastGameWeekNumber"), ToInt(championship.Get("gameWeeks"), seasonGameweeks));
+			if (lastGameweek > 0) seasonGameweeks = lastGameweek;
 			}
 		}
 
 	// --- Regles (effectif minimal) ------------------------------------------------
+	// /rules : rules.modes.{mode}.squadComposition.byPositions.{1..4}.min (G, D, M, A).
 	if (m_client.IsAuthenticated())
 		if (const auto rules = Fetch("/rules", Access::Authenticated, 7 * DAY, false, options, dataSet))
 			{
@@ -784,6 +850,9 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	std::set<std::string> takenByOthers;
 	std::map<std::string, WMPGCoachTeam> coachTeams;
 
+	// /team/{id} : { name, abbreviation, bonuses { nomApi: stock }, squad { cle: { id, price } },
+	// availableBudget | budget }. Notre equipe donne l'effectif possede (prix payes) et le budget
+	// restant ; les autres, les joueurs deja pris. Une equipe illisible est ignoree (avertissement).
 	auto loadTeam = [&](const std::string& teamId, bool mine)
 		{
 		const auto team = Fetch("/team/" + teamId, Access::Authenticated, FRESH, false, options, dataSet);
@@ -834,6 +903,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Clubs ---------------------------------------------------------------------
 	report("Clubs", 0.2f);
 
+	// Tous les clubs connus de MPG (tous championnats) : { championshipClubs: { id: { name, shortName } } }.
 	std::map<std::string, WMPGClubProfile> allClubs;
 
 	if (const auto clubs = Fetch("/championship-clubs", Access::Public, 7 * DAY, false, options, dataSet))
@@ -855,6 +925,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Pool de joueurs (saison N et N-1) -----------------------------------------
 	report("Joueurs (saison en cours)", 0.3f);
 
+	// Seule ressource indispensable : sans pool (ni en cache), le chargement echoue.
 	const std::string poolPath = "/championship-players-pool/" + league.championshipId;
 	const auto currentPool = Fetch(poolPath, Access::Public, 6 * HOUR, true, options, dataSet);
 	PoolData current = ParsePool(*currentPool, league.season);
@@ -868,6 +939,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	if (const auto previousPool = Fetch(poolPath + "?season=" + std::to_string(league.season - 1), Access::Public, 30 * DAY, false, options, dataSet))
 		previous = ParsePool(*previousPool, league.season - 1);
 
+	// Saison N-1 : totaux seulement (les derniers matchs de N-1 ne servent pas a la forme).
 	std::map<std::string, const WMPGPlayerProfile*> previousById;
 	for (const WMPGPlayerProfile& player : previous.players)
 		previousById[player.id] = &player;
@@ -885,6 +957,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Calendrier --------------------------------------------------------------------
 	report("Calendrier", 0.5f);
 
+	// Matchs reels par identifiant, completes au fil des etapes (calendrier, pool, detail joueur,
+	// matchs par journee), puis copies dans dataSet.fixtures.
 	std::map<std::string, WMPGFixture> fixtures;
 	std::map<std::string, int> calendarGameweeks;
 
@@ -932,6 +1006,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		dataSet.warnings.push_back("Championnat multiple (Ligue Super) sans calendrier MPG (connexion requise) : journees des championnats reels melangees, calendrier et forme peu fiables.");
 
 	// --- Detail par joueur (optionnel) -----------------------------------------------
+	// Option loadPlayerDetails : une requete par joueur ayant joue (plusieurs centaines, cache 12 h) ;
+	// apporte aussi les resultats de tous les matchs de la saison.
 	if (options.loadPlayerDetails)
 		{
 		std::size_t index = 0;
@@ -958,6 +1034,9 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		{
 		// Mercato : detail cible sur les titulaires habituels qui ont manque des matchs, pour
 		// distinguer blessures / suspensions (exclues du taux de titularisation) des choix de l'entraineur.
+		// Cibles : au moins un match joue, au moins un match du club manque, titulaire dans >= 60 % de ses
+		// matchs joues ; les 150 plus fortes cotes au plus. Hors mercato (saison en cours ou terminee),
+		// seuls les effectifs du match a preparer sont detailles (LoadSquadDetails).
 		constexpr std::size_t MAX_TARGETED_DETAILS = 150;
 
 		std::vector<WMPGPlayerProfile*> targets;
@@ -1006,6 +1085,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 			firstUnplayedGameweek = fixture.gameweek;
 		}
 
+	// Ligue lancee : liveState donne la premiere journee reelle et la duree (journee reelle de la
+	// journee MPG n = firstRealGameWeek + n - 1).
 	if (firstRealGameweek && (totalGameweeksWithPlayoffs || totalGameweeks))
 		{
 		const int total = totalGameweeksWithPlayoffs.value_or(*totalGameweeks);
@@ -1033,7 +1114,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Tournoi : prix fixes, contraintes, duree ------------------------------------------
 	if (competition.type == WMPGCompetitionType::Tournament && competitionJson)
 		{
-		report("Tournoi : joueurs eligibles", 0.91f);
+		report("Tournoi : joueurs eligibles", 0.92f);
 
 		const Water::WUJson& json = *competitionJson;
 		const Water::WUJson settings = json.Get("gameSettings");
@@ -1104,10 +1185,17 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 			}
 		else
 			available = Fetch("/tournament/" + competition.id + "/available-players", Access::Authenticated, 30 * MINUTE, true, options, dataSet);
+
+		// { availablePlayers: [ { id, clubId, countryCode, birthDate, quotation, price? } ] }. Indispensable
+		// (pas de prix sans elle) : une reponse inattendue arrete le chargement avec un message clair.
+		const Water::WUJson availablePlayers = available->Get("availablePlayers");
+		if (!availablePlayers.IsArray())
+			throw std::runtime_error("Tournoi : liste des joueurs eligibles illisible (availablePlayers absent de /tournament/" + competition.id + "/available-players).");
+
 		int refused = 0;
 		int ignoredPrices = 0;
 
-		for (const Water::WUJson& entry : available->Get("availablePlayers").GetArray())
+		for (const Water::WUJson& entry : availablePlayers.GetArray())
 			{
 			const std::string id = ToString(entry.Get("id"));
 			const int quotation = ToInt(entry.Get("quotation"), 0);
@@ -1201,6 +1289,9 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		}
 
 	// --- Statuts MPG pour la prochaine journee ---------------------------------------------
+	// /championship-players-statuses/{championnat}/season/{saison}/game-week/{journee} : { playerId: statut }
+	// (1 incertain, 2 blesse, 3 suspendu, 4 / 5 match reporte / avance, 6 absent). Repli sur
+	// .../current-game-week/matches. Sans aucune liste, le statut deduit du dernier match (pool) est garde.
 	if (m_client.IsAuthenticated())
 		{
 		report("Blessures et suspensions", 0.99f);
@@ -1237,7 +1328,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 				{
 				if (const auto iterator = statuses.find(player.id); iterator != statuses.end())
 					{
-					player.availability = ToAvailability(iterator->second);
+					player.availability = WMPGAvailabilityFromMpgStatus(iterator->second);
 					continue;
 					}
 
@@ -1255,7 +1346,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 
 				if (!playedSince)
 					{
-					player.availability = ToAvailability(previous->second);
+					player.availability = WMPGAvailabilityFromMpgStatus(previous->second);
 					carried++;
 					}
 				}
@@ -1379,7 +1470,8 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 		if (const WMPGBonus bonus = WMPGBonusFromApiName(key); bonus != WMPGBonus::None)
 			day.bonusesRules[bonus] = ToInt(bonusesRules.Get(key));
 
-	// Etape : statut du dashboard, sinon celui de la division.
+	// Etape : statut du dashboard, sinon celui de la division (4 saison en cours : direct si isLive,
+	// sinon preparation ; 5 terminee ; 1 / 3 creation / mercato).
 	int status = competition.divisionStatus;
 	if (status == 0) status = ToInt(division.Get("status"));
 
@@ -1387,28 +1479,17 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 	else if (status == 4) day.phase = competition.isLive ? WMPGLeaguePhase::Live : WMPGLeaguePhase::Preparation;
 	else day.phase = WMPGLeaguePhase::Mercato;
 
+	// liveState.currentGameWeek = journee MPG en preparation, ou en cours pendant le direct. On suit le
+	// match en direct (ou le dernier joue) et on prepare le suivant.
 	const int current = inputs.currentGameweek;
 	const int liveGameweek = day.phase == WMPGLeaguePhase::Live || day.phase == WMPGLeaguePhase::Finished ? current : current - 1;
 	const int preparedGameweek = day.phase == WMPGLeaguePhase::Live ? current + 1 : current;
 
 	// Joueurs du pool (pour completer les compos lues par identifiant).
-	std::map<std::string, const WMPGPlayerProfile*> profiles;
-	for (const WMPGPlayerProfile& player : dataSet.players)
-		profiles[player.id] = &player;
+	const WMPGPlayerLookup lookup = PoolLookup(dataSet.players);
 
-	const WMPGPlayerLookup lookup = [&](const std::string& id) -> std::optional<WMPGMatchPlayer>
-		{
-		const auto iterator = profiles.find(id);
-		if (iterator == profiles.end()) return std::nullopt;
-
-		WMPGMatchPlayer player;
-		player.id = id;
-		player.name = iterator->second->GetDisplayName();
-		player.clubId = iterator->second->clubId;
-		player.position = iterator->second->position;
-		return player;
-		};
-
+	// Notre match d'une journee MPG (/division/{id}/game-week/{n}/matches), nullopt hors de la saison
+	// ou si l'affiche n'est pas encore connue (playoffs).
 	auto findMyMatch = [&](int gameweek, long long maxAge) -> std::optional<WMPGDivisionMatch>
 		{
 		if (gameweek < 1 || (day.totalGameweeks > 0 && gameweek > day.totalGameweeks))
@@ -1436,7 +1517,7 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 	const int first = day.phase == WMPGLeaguePhase::Mercato ? 1 : std::max(1, preparedGameweek);
 	for (int gameweek = first; gameweek < first + 10; ++gameweek)
 		{
-		if (options.cancelRequested && options.cancelRequested->load()) break;
+		if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
 		const auto match = findMyMatch(gameweek, 12 * HOUR);
 		if (!match) break;
 		const int real = match->realGameweek > 0 ? match->realGameweek
@@ -1479,23 +1560,13 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 			day.home = match->match.home.teamId == day.myTeamId;
 			day.opponentTeamId = day.home ? match->match.away.teamId : match->match.home.teamId;
 
-			// Detail match par match des deux effectifs : raison de chaque absence (blessure,
-			// suspension), pour ne compter le temps de jeu que sur les matchs ou le joueur etait disponible.
+			// Detail match par match des deux effectifs (raison de chaque absence).
 			std::set<std::string> squadIds;
 			for (const std::string& teamId : { day.myTeamId, day.opponentTeamId })
 				if (const WMPGCoachTeam* team = day.FindTeam(teamId))
 					squadIds.insert(team->squad.begin(), team->squad.end());
 
-			for (WMPGPlayerProfile& player : dataSet.players)
-				{
-				if (!squadIds.count(player.id) || player.currentSeason.matchesComplete || !player.currentSeason.HasData())
-					continue;
-				if (options.cancelRequested && options.cancelRequested->load())
-					break;
-
-				if (const auto details = Fetch("/championship-player-stats/" + player.id + "/" + std::to_string(dataSet.league.season), Access::Public, 12 * HOUR, false, options, dataSet))
-					ApplyDetailsInCompetition(player, *details, dataSet);
-				}
+			LoadSquadDetails(squadIds, options, dataSet);
 
 			// Compo enregistree sur MPG et bonus restants.
 			const std::string path = "/division/" + day.divisionId + "/match/" + match->id + "/team/" + day.myTeamId + "/match-team-formation";
@@ -1521,7 +1592,7 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 			if (hasBonus)
 				for (int gameweek = preparedGameweek + 1; day.totalGameweeks > 0 && gameweek <= day.totalGameweeks; ++gameweek)
 					{
-					if (options.cancelRequested && options.cancelRequested->load()) break;
+					if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
 					const auto future = findMyMatch(gameweek, 12 * HOUR);
 					if (!future) continue;   // Playoffs : affiche inconnue.
 
@@ -1555,6 +1626,10 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 	}
 
 // Tournoi auquel on est inscrit : match du tour en cours (elimination directe, terrain neutre).
+// /tournament/{id}/team (notre equipe), /tournament/{id}/coach (nextGameWeek), puis
+// /tournament/{id}/round/{tour}/my-match (affiche, effectifs, statut) ; tour = journee reelle
+// suivante - journee de depart + 1. Direct : /tournament-match/{id} ; preparation : compo
+// enregistree (/tournament/{id}/match/{m}/team/{t}/match-team-formation).
 void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competition, const Water::WUJson& tournament, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const
 	{
 	if (!tournament.Get("userJoined").GetBool(false))
@@ -1616,23 +1691,6 @@ void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competit
 	const int status = ToInt(myMatch->Get("status"), 0);
 	day.phase = status == 0 ? WMPGLeaguePhase::Preparation : WMPGLeaguePhase::Live;
 
-	std::map<std::string, const WMPGPlayerProfile*> profiles;
-	for (const WMPGPlayerProfile& player : dataSet.players)
-		profiles[player.id] = &player;
-
-	const WMPGPlayerLookup lookup = [&](const std::string& id) -> std::optional<WMPGMatchPlayer>
-		{
-		const auto iterator = profiles.find(id);
-		if (iterator == profiles.end()) return std::nullopt;
-
-		WMPGMatchPlayer player;
-		player.id = id;
-		player.name = iterator->second->GetDisplayName();
-		player.clubId = iterator->second->clubId;
-		player.position = iterator->second->position;
-		return player;
-		};
-
 	if (day.phase == WMPGLeaguePhase::Live)
 		{
 		if (const auto detail = Fetch("/tournament-match/" + day.divisionMatchId, Access::Authenticated, FRESH, false, options, dataSet))
@@ -1650,23 +1708,14 @@ void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competit
 		for (const auto& [id, coachTeam] : day.teams)
 			squadIds.insert(coachTeam.squad.begin(), coachTeam.squad.end());
 
-		for (WMPGPlayerProfile& player : dataSet.players)
-			{
-			if (!squadIds.count(player.id) || player.currentSeason.matchesComplete || !player.currentSeason.HasData())
-				continue;
-			if (options.cancelRequested && options.cancelRequested->load())
-				break;
-
-			if (const auto details = Fetch("/championship-player-stats/" + player.id + "/" + std::to_string(dataSet.league.season), Access::Public, 12 * HOUR, false, options, dataSet))
-				ApplyDetailsInCompetition(player, *details, dataSet);
-			}
+		LoadSquadDetails(squadIds, options, dataSet);
 
 		// Compo enregistree sur MPG pour ce match.
 		const std::string path = "/tournament/" + competition.id + "/match/" + day.divisionMatchId + "/team/" + day.myTeamId + "/match-team-formation";
 		if (const auto json = Fetch(path, Access::Authenticated, FRESH, false, options, dataSet))
 			{
 			WMPGMatch scratch;
-			const WMPGFormationInfo info = WMPGParseFormation(*json, scratch, lookup);
+			const WMPGFormationInfo info = WMPGParseFormation(*json, scratch, PoolLookup(dataSet.players));
 
 			WMPGLineupIds lineup = WMPGToLineupIds(scratch, info.sheet);
 			if (std::any_of(lineup.starters.begin(), lineup.starters.end(), [](const std::string& id) { return !id.empty(); }))

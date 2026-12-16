@@ -7,7 +7,11 @@
 
 class WMPGAppState;
 
-// Contexte de la ligue (modifiable) et tableau des joueurs evalues / cotes.
+// Onglet Mercato : progression du chargement, contexte de la ligue (modifiable : coachs,
+// budgets, tour, journees couvertes, effectif minimal) et tableau de tous les joueurs du
+// championnat avec leur evaluation (note, titularisation, buts...) et leur fourchette de
+// mise (min / cible / max). Cliquer une ligne selectionne le joueur (panneau Joueur).
+// Une modification du contexte relance le pipeline si le recalcul automatique est actif.
 class WMPGMercatoPanel : public Water::WUIPanel
 	{
 	public:
@@ -33,10 +37,12 @@ class WMPGMercatoPanel : public Water::WUIPanel
 		bool m_onlyRecommended = false;
 		bool m_onlyPlan = false;
 
-		// Lignes affichees (indices dans dataSet.players), filtrees et triees.
+		// Lignes affichees (indices dans dataSet.players), filtrees et triees. Reconstruites quand
+		// un filtre ou le tri change (m_rowsDirty) ou apres chaque calcul du moteur (compteur de
+		// calculs, incremente aussi par un nouveau jeu de donnees : indices toujours valides).
 		std::vector<std::size_t> m_rows;
 		std::size_t m_rowsRunCounter = static_cast<std::size_t>(-1);
 		bool m_rowsDirty = true;
-		int m_sortColumn = 5;
+		int m_sortColumn = 5;           // Colonne (enum Column du .cpp) ; remplace par le tri ImGui des la premiere image.
 		bool m_sortDescending = true;
 	};

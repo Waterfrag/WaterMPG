@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <set>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -71,6 +70,11 @@ void WMPGMercatoEngine::SetDataSet(WMPGMercatoDataSet dataSet)
 	m_bids.clear();
 	m_plan = {};
 	m_runCounter++;
+
+	// Un calcul d'effectif en cours porte sur l'ancien jeu de donnees : son resultat (index de joueurs
+	// de l'ancien jeu) sera jete a son retour.
+	if (IsOptimizing())
+		m_optimizationStale = true;
 	}
 
 void WMPGMercatoEngine::ResetContextOverrides()
@@ -79,6 +83,7 @@ void WMPGMercatoEngine::ResetContextOverrides()
 	m_dataSet.mercato = m_loadedMercato;
 	}
 
+// m_owned : deja dans notre effectif. m_available : achetable (ni possede, ni pris par un autre coach).
 void WMPGMercatoEngine::ComputeAvailability()
 	{
 	const std::set<std::string> unavailable(m_dataSet.mercato.unavailablePlayerIds.begin(), m_dataSet.mercato.unavailablePlayerIds.end());
@@ -186,23 +191,18 @@ void WMPGMercatoEngine::Run(bool optimize)
 
 	try
 		{
+		// 1. Disponibilite : ni possede, ni achete par un autre coach.
 		ComputeAvailability();
 
+		// 2. Evaluation de tous les joueurs, puis 3. fourchettes de mise (prix fixes en tournoi).
 		m_evaluations = m_evaluators.Selected().Evaluate(m_dataSet);
 		m_bids = m_dataSet.tournament ? TournamentPrices() : m_pricingModels.Selected().Price({ m_dataSet, m_evaluations, m_available });
 		EnforceQuotationFloor(m_bids);
 		m_hasResults = true;
 
+		// 4. Effectif optimal (synchrone ici ; l'interface passe par RunAsync).
 		if (optimize)
-			{
-			m_plan = m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available });
-			EnforceQuotationFloor(m_plan);
-			m_hasPlan = true;
-
-			m_inPlan.assign(m_dataSet.players.size(), false);
-			for (const WMPGSquadPick& pick : m_plan.picks)
-				m_inPlan[pick.playerIndex] = true;
-			}
+			StorePlan(m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available }));
 		}
 	catch (const std::exception& exception)
 		{
@@ -226,13 +226,7 @@ void WMPGMercatoEngine::RunOptimizationOnly()
 
 	try
 		{
-		m_plan = m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available });
-		EnforceQuotationFloor(m_plan);
-		m_hasPlan = true;
-
-		m_inPlan.assign(m_dataSet.players.size(), false);
-		for (const WMPGSquadPick& pick : m_plan.picks)
-			m_inPlan[pick.playerIndex] = true;
+		StorePlan(m_optimizers.Selected().Optimize({ m_dataSet, m_evaluations, m_bids, m_available }));
 		}
 	catch (const std::exception& exception)
 		{
@@ -384,6 +378,7 @@ bool WMPGMercatoEngine::PollOptimization()
 		return false;
 
 	WMPGSquadPlan plan;
+	bool failed = false;
 	try
 		{
 		plan = m_optimization.get();
@@ -391,20 +386,30 @@ bool WMPGMercatoEngine::PollOptimization()
 	catch (const std::exception& exception)
 		{
 		m_lastError = exception.what();
-		return false;
+		failed = true;
 		}
 
-	if (m_optimizationRestart)
+	// Resultat calcule sur un ancien jeu de donnees : jamais applique.
+	const bool stale = m_optimizationStale;
+	m_optimizationStale = false;
+
+	// Relance demandee pendant le calcul (y compris si celui-ci a echoue) : seulement si l'evaluation
+	// et la cotation courantes existent (l'optimiseur indexe evaluations et mises par joueur).
+	if (m_optimizationRestart && m_hasResults)
 		{
 		StartOptimization();
 		return false;
 		}
+	m_optimizationRestart = false;
+
+	if (failed || stale)
+		return false;
 
 	ApplyPlan(std::move(plan));
 	return true;
 	}
 
-void WMPGMercatoEngine::ApplyPlan(WMPGSquadPlan plan)
+void WMPGMercatoEngine::StorePlan(WMPGSquadPlan plan)
 	{
 	m_plan = std::move(plan);
 	EnforceQuotationFloor(m_plan);
@@ -414,6 +419,10 @@ void WMPGMercatoEngine::ApplyPlan(WMPGSquadPlan plan)
 	for (const WMPGSquadPick& pick : m_plan.picks)
 		if (pick.playerIndex < m_inPlan.size())
 			m_inPlan[pick.playerIndex] = true;
+	}
 
+void WMPGMercatoEngine::ApplyPlan(WMPGSquadPlan plan)
+	{
+	StorePlan(std::move(plan));
 	m_runCounter++;
 	}

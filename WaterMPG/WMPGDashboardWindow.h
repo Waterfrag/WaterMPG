@@ -10,6 +10,13 @@
 
 class WMPGClient;
 
+// Panneau "Mes competitions" : point d'entree des chargements.
+//  - Simulation sans ligue : mercato fictif sur un championnat (donnees publiques) ;
+//  - Tournois : tournoi fictif (prix = cote, budget et limite par club reglables), tournoi
+//    saisi par son identifiant, ou tournoi public ouvert de la liste ;
+//  - Mes ligues et tournois : competitions du compte MPG (dashboard).
+// Le panneau ne charge rien lui-meme : il transmet la competition choisie au callback
+// (l'application lance alors le chargement en arriere-plan).
 class WMPGDashboardWindow : public Water::WUIPanel
 	{
 	public:
@@ -41,10 +48,9 @@ class WMPGDashboardWindow : public Water::WUIPanel
 
 		CompetitionSelectedCallback m_competitionSelectedCallback;
 
-		bool m_loading = false;
 		std::string m_error;
-		std::string m_selectedCompetitionId;
-		int m_simulationChampionship = 0;
+		std::string m_selectedCompetitionId;    // Competition surlignee (derniere chargee).
+		int m_simulationChampionship = 0;       // Index dans la liste des championnats (pas l'id MPG).
 
 		// Tournois publics.
 		std::vector<WMPGCompetition> m_tournaments;

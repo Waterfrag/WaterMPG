@@ -1,5 +1,10 @@
 #include "WMPGEvaluationCriteria.h"
 
+#include <algorithm>
+
+// Criteres par defaut de l'evaluateur pondere. Valeur brute : plus haut = mieux (la normalisation se fait
+// ensuite par poste dans WMPGWeightedEvaluator). std::nullopt = donnee absente (score "donnee absente").
+
 namespace
 	{
 	// Taux de titularisation (N / N-1 pondere + forme recente).

@@ -69,6 +69,7 @@ void WMPGMercatoPanel::DrawContent()
 		return;
 		}
 
+	// Echec du dernier chargement : les donnees precedentes (s'il y en a) restent affichees dessous.
 	if (!m_state.loadError.empty())
 		{
 		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Chargement impossible :");
@@ -124,6 +125,8 @@ void WMPGMercatoPanel::DrawContext()
 		ImGui::BulletText("%d joueurs eligibles", static_cast<int>(dataSet.tournament->prices.size()));
 		}
 
+	// Le contexte est modifie directement dans le jeu de donnees du moteur ; les valeurs
+	// chargees sont gardees a part par le moteur (bouton Restaurer).
 	if (!ImGui::CollapsingHeader("Contexte de la ligue et du mercato"))
 		return;
 

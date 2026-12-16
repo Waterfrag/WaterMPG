@@ -1,3 +1,9 @@
+// Post mortem : chargement des journees terminees d'une ligue ou d'un tournoi (WMPGLoadPostMortem),
+// compo que l'optimiseur aurait recommandee la veille (WMPGRecommendPostMortem) et analyse d'une
+// journee (WMPGAnalysePostMortem) : compo reelle, compo de l'optimiseur et compo optimale a posteriori
+// de chaque formation, rejouees par le moteur de match avec les notes reelles contre la compo finale
+// de l'adversaire reel, puis contre celle de chaque coach de la journee. Lecture seule.
+
 #include "WMPGPostMortem.h"
 
 #include "WMPGCache.h"
@@ -67,7 +73,9 @@ namespace
 		return value.substr(first, last - first + 1);
 		}
 
-	// Lecture via le cache partage avec le chargement principal (memes cles).
+	// Lecture via le cache partage avec le chargement principal (memes cles). Get : cache s'il a
+	// moins de maxAgeSeconds (0 : toujours le reseau), sinon requete ; en cas d'echec, cache perime
+	// (avertissement), sinon exception (required) ou avertissement et nullopt.
 	class Fetcher
 		{
 		public:
@@ -330,10 +338,12 @@ namespace
 		if (const auto team = fetcher.Get("/tournament/" + id + "/team", true, HOUR, false))
 			data.myTeamId = ToString(team->Get("id"));
 
+		// Tours successifs de notre equipe jusqu'au premier tour sans match termine (32 au plus) :
+		// seul notre match de chaque tour est charge, le "vs tous" de l'analyse s'y reduit a l'adversaire.
 		for (int round = 1; round <= 32; ++round)
 			{
 			if (cancel.load()) return;
-			if (progress) progress("Tour " + std::to_string(round), 0.10f + 0.03f * static_cast<float>(round));
+			if (progress) progress("Tour " + std::to_string(round), (std::min)(0.40f, 0.10f + 0.03f * static_cast<float>(round)));
 
 			const auto myMatch = fetcher.Get("/tournament/" + id + "/round/" + std::to_string(round) + "/my-match", true, HOUR, false);
 			if (!myMatch || !myMatch->Get("id").IsString())
@@ -377,6 +387,12 @@ namespace
 
 	// --- Prestations des joueurs de l'effectif analyse ---------------------------------------
 
+	// Pour chaque journee et chaque joueur de l'effectif analyse a cette date :
+	// 1. joueur present sur une feuille de match MPG de la journee (titulaire ou banc) : prestation
+	//    officielle de la feuille (Pending -> DidNotPlay) ;
+	// 2. sinon (non aligne) : /championship-player-stats du joueur, match de la journee reelle
+	//    (Ligue Super : matchs de la journee LS d'apres le calendrier, tous championnats reels) ;
+	//    sans note : DidNotPlay. Poste : celui de la feuille de match la plus proche dans le temps.
 	void LoadPerformances(const Fetcher& fetcher, WMPGPostMortemData& data, const WMPGPostMortemProgress& progress, const std::atomic<bool>& cancel)
 		{
 		const std::string& teamId = data.analysedTeamId;
@@ -507,6 +523,8 @@ namespace
 
 	// --- Analyse ---------------------------------------------------------------------------
 
+	// Copie d'un joueur (et de la feuille qui le reference) d'un match a un autre : les index changent.
+	// tag distingue les titulaires fictifs "absent_..." des deux equipes, qui ont les memes ids.
 	int CopyPlayer(WMPGMatch& target, const WMPGMatch& source, int index, const std::string& tag)
 		{
 		if (index < 0 || index >= static_cast<int>(source.players.size())) return -1;
@@ -562,7 +580,9 @@ namespace
 		};
 
 	// Un joueur domine par au moins k joueurs de sa ligne (note, buts >=, CSC <=) n'est jamais
-	// indispensable a la meilleure compo : on l'ecarte.
+	// indispensable a la meilleure compo : on l'ecarte. Ex aequo parfaits : seul le premier domine
+	// l'autre (j < i), pour ne pas ecarter les deux. Resultat trie par buts puis note (le garde-fou
+	// de combinaisons retire les derniers).
 	std::vector<Candidate> Prune(std::vector<Candidate> candidates, int needed)
 		{
 		std::vector<Candidate> kept;
@@ -597,6 +617,8 @@ namespace
 		return value;
 		}
 
+	// Toutes les facons de choisir 'needed' candidats (index dans le match) ; s'il n'y en a pas assez,
+	// une seule : tous, completes par des Rotaldos (-1).
 	void Combinations(const std::vector<Candidate>& candidates, int needed, std::vector<std::vector<int>>& output)
 		{
 		const int n = static_cast<int>(candidates.size());
@@ -701,6 +723,9 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel,
 	bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle)
 	{
+	// Reconstitue la journee telle que l'optimiseur l'aurait vue en phase de preparation : donnees
+	// tronquees, statuts et corrections de la journee, effectifs et bonus de l'epoque, compo d'origine
+	// adverse de la journee precedente ; puis optimisation normale (WMPGLineupOptimizer::Optimize).
 	const std::string& teamId = data.analysedTeamId;
 	const WMPGDivisionMatch* match = gameweek.FindMatch(teamId);
 	if (!match || gameweek.realGameweek <= 0) return std::nullopt;
@@ -781,6 +806,7 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 		day.opponentKnownLineup = std::move(known);
 		}
 
+	// Oracle des presences : nos joueurs notes ce jour-la jouent a coup sur, les autres sont absents.
 	if (presenceOracle)
 		for (const std::string& id : day.teams[teamId].squad)
 			for (WMPGPlayerProfile& profile : truncated.players)
@@ -813,6 +839,14 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel,
 	const WMPGPostMortemRecommendation* recommendation)
 	{
+	// Etapes :
+	// 1. compo finale (remplacements appliques) de chaque coach de la journee ;
+	// 2. compo reelle rejouee par le moteur (score contre l'adversaire reel, puis contre chaque coach) ;
+	// 3. compo de l'optimiseur (si fournie) rejouee avec les notes reelles ;
+	// 4. pour chaque formation : recherche exhaustive (apres elagage) des titulaires parmi nos joueurs
+	//    notes, contre la compo finale adverse ; les TOP meilleures sont affinees (capitaine, cible du
+	//    McDo+) ; la meilleure est rejouee contre chaque coach.
+	// Critere "meilleure" (Better) : ecart de buts, puis moyenne d'equipe, puis buts marques.
 	const std::string& teamId = data.analysedTeamId;
 	auto cancelled = [&]() { return cancel != nullptr && cancel->load(); };
 
@@ -842,7 +876,9 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 	analysis.gameweek = gameweek.gameweek;
 	analysis.opponentId = opponentSheet.teamId;
 
-	// Score contre la compo finale de chaque coach (en gardant notre cote du terrain).
+	// Score contre la compo finale de chaque coach (en gardant notre cote du terrain). L'adversaire
+	// reel reprend le score deja calcule. Limite : un bonus vise (Valise) pointe un joueur de
+	// l'adversaire d'origine, il reste sans effet contre un autre coach.
 	auto playVersusAll = [&](WMPGPostMortemLineup& lineup)
 		{
 		const WMPGTeamSheet& sheet = lineup.home ? lineup.match.home : lineup.match.away;
@@ -906,7 +942,8 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 		analysis.recommended = std::move(lineup);
 		}
 
-	// Base des compos optimales : compo finale adverse + joueurs notes de notre effectif.
+	// Base des compos optimales : compo finale adverse + joueurs notes de notre effectif (effectif de
+	// l'epoque et joueurs de notre feuille finale), repartis par ligne (poste de la feuille).
 	WMPGMatch base;
 	base.tieBreak = data.tieBreak;
 	const WMPGTeamSheet opponentCopy = CopySheet(base, ourFinal, opponentSheet, "them_");
@@ -943,6 +980,8 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 	std::vector<std::string> compositions = WMPGStandardCompositions();
 	if (bonus == WMPGBonus::FourStrikers) compositions.push_back("424");
 
+	// Une compo optimale par formation. Pas de banc : seuls des joueurs notes sont alignes ; une
+	// ligne sans assez de joueurs notes est completee par des Rotaldos (complete = false).
 	for (const std::string& composition : compositions)
 		{
 		if (cancelled()) return std::nullopt;
@@ -981,6 +1020,7 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 			pruned[worst].pop_back();
 			}
 
+		// Enumeration : produit cartesien des combinaisons de chaque ligne (G x D x M x A).
 		std::array<std::vector<std::vector<int>>, WMPG_POSITION_COUNT> choices;
 		for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
 			Combinations(pruned[line], counts[line], choices[line]);
@@ -994,6 +1034,7 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 		sheet.bonus = bonus;
 		sheet.bonusTarget = bonus == WMPGBonus::BoostOnePlayer || bonusTargetId.empty() ? -1 : match.FindPlayer(bonusTargetId);
 
+		// Capitaine provisoire pendant l'enumeration : meilleure note (puis plus de buts).
 		auto bestStarter = [&]()
 			{
 			int best = -1;
@@ -1004,6 +1045,7 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 			return best;
 			};
 
+		// Les TOP meilleures combinaisons, triees (Better), gardees pour l'affinage.
 		struct Ranked { std::vector<int> starters; WMPGPostMortemScore score; };
 		std::vector<Ranked> top;
 		constexpr std::size_t TOP = 12;

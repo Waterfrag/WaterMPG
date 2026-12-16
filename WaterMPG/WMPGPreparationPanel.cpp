@@ -5,8 +5,12 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <string>
+#include <vector>
 
 namespace
 	{
@@ -14,6 +18,7 @@ namespace
 	const ImVec4 COLOR_WARNING(1.0f, 0.6f, 0.3f, 1.0f);
 	const ImVec4 COLOR_BAD(1.0f, 0.4f, 0.4f, 1.0f);
 
+	// Poste (G, D, M, A) du slot-ieme titulaire d'une formation ("343" : 1 G, 3 D, 4 M, 3 A).
 	const char* LineShortName(int slot, const std::string& composition)
 		{
 		WMPGComposition counts;
@@ -64,6 +69,10 @@ void WMPGPreparationPanel::StartComputation()
 		return;
 
 	// Copies : le calcul ne doit pas dependre des donnees affichees (rechargement possible).
+	// L'optimiseur, lui, n'est pas copie : ses parametres sont relus par le thread (debut
+	// d'Optimize, previsions des journees suivantes) sans synchronisation avec leur edition
+	// dans Parametres > Composition. Un reglage modifie en cours de calcul n'est donc pas
+	// garanti : relancer le calcul apres avoir change les reglages.
 	auto dataSet = std::make_shared<WMPGMercatoDataSet>(engine.GetDataSet());
 	auto cancel = std::make_shared<std::atomic<bool>>(false);
 	const WMPGLineupOptimizer* optimizer = &m_state.engine.GetLineupOptimizers().Selected();
@@ -75,6 +84,7 @@ void WMPGPreparationPanel::StartComputation()
 		});
 	}
 
+// Bloquant : attend que le thread ait vu la demande d'arret (l'optimiseur la teste regulierement).
 void WMPGPreparationPanel::CancelComputation()
 	{
 	if (m_cancel) m_cancel->store(true);
@@ -93,8 +103,10 @@ void WMPGPreparationPanel::PollComputation()
 	m_cancel.reset();
 
 	if (!cancelled)
+		{
 		m_plan = std::move(plan);
 		m_selectedComposition.clear();
+		}
 	}
 
 std::string WMPGPreparationPanel::PlayerName(const std::string& id) const
@@ -150,7 +162,8 @@ void WMPGPreparationPanel::DrawContent()
 
 	const WMPGMatchDay& day = *matchDay;
 
-	// Nouveau chargement : nouveau calcul.
+	// Nouveau chargement ou correction manuelle (inputGeneration) : nouveau calcul. Le test
+	// n'est fait que quand l'onglet est visible : le calcul demarre a la premiere ouverture.
 	if (m_generation != m_state.inputGeneration)
 		{
 		m_generation = m_state.inputGeneration;

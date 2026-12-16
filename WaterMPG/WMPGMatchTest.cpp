@@ -1,3 +1,6 @@
+// Outil --matchtest (voir WMPGMatchTest.h) : rejoue les matchs termines de l'API avec le moteur
+// et compare au resultat officiel ; mesure aussi la valeur d'un point de note par poste.
+
 #include "WMPGMatchTest.h"
 
 #include "WMPGMatchEngine.h"
@@ -11,11 +14,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <set>
 #include <sstream>
 #include <vector>
 
@@ -79,12 +82,7 @@ namespace
 		std::array<int, 4> rating5Samples = {};
 		};
 
-	int Points(const WMPGMatchResult& result, bool home)
-		{
-		const int mine = home ? result.home.score : result.away.score;
-		const int theirs = home ? result.away.score : result.home.score;
-		return mine > theirs ? 3 : mine == theirs ? 1 : 0;
-		}
+	int Points(const WMPGMatchResult& result, bool home) { return result.Points(home); }
 
 	void MeasureLineValue(const WMPGDivisionMatch& source, const WMPGMatchEngine& engine, LineValue& value)
 		{
@@ -139,6 +137,8 @@ namespace
 			}
 		}
 
+	// Partie A : compo finale officielle (remplacements deja faits par MPG) -> bonus par joueur, buts MPG
+	// par joueur et score compares au serveur ; listes des egalites decisives contraires a la regle.
 	void CheckFinalLineup(const WMPGDivisionMatch& source, const WMPGMatchEngine& engine, Totals& totals, std::ostringstream& report)
 		{
 		const WMPGMatch match = WMPGFinalLineupMatch(source);
@@ -199,6 +199,7 @@ namespace
 		compare(result.away);
 
 		// Egalites decisives : une seule comparaison a egalite, toutes les autres franchies nettement.
+		// Reprend le chemin et les malus du moteur avec les valeurs MPG par defaut (5 ; -1 puis -0,5).
 		auto analyseTies = [&](const WMPGTeamResult& team, const WMPGTeamResult& opponent, bool home)
 			{
 			double total[4] = {}, raw[4] = {};
@@ -260,6 +261,9 @@ namespace
 		for (const std::string& event : result.away.events) report << "      ext: " << event << "\n";
 		}
 
+	// Partie B : compo d'origine des deux equipes (avant remplacements) -> le moteur doit retrouver la
+	// compo finale officielle case par case, et le score. Les joueurs absents de la feuille de match sont
+	// ajoutes comme n'ayant pas joue. Bonus repris de la feuille finale.
 	void CheckSubstitutions(const WMPGDivisionMatch& source, const std::map<std::string, Water::WUJson>& formations, const WMPGMatchEngine& engine, Totals& totals, std::ostringstream& report)
 		{
 		const auto homeFormation = formations.find(source.match.home.teamId + "#" + std::to_string(source.divisionGameweek));
@@ -337,7 +341,7 @@ int WMPGRunMatchTest(const std::wstring& commandLine)
 	std::vector<std::wstring> args(arguments, arguments + argumentCount);
 	LocalFree(arguments);
 
-	// args[0] = exe, args[1] = --matchtest
+	// args[0] = exe, args[1] = --matchtest, args[2] = fichier de sortie, args[3] = dossier des reponses JSON.
 	const std::wstring output = args.size() > 2 ? args[2] : L"WaterMPG_matchtest.txt";
 	const std::filesystem::path directory = args.size() > 3 ? std::filesystem::path(args[3]) : std::filesystem::current_path();
 

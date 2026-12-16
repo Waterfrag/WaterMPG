@@ -101,6 +101,7 @@ void WMPGEvaluationContext::DeclareParameters(WMPGParameterSet& parameters)
 	parameters.SetCurrentGroup({});
 	}
 
+// Moyenne ponderee par les echantillons : (vN x nN + vN-1 x nN-1 x w) / (nN + nN-1 x w). 0 sans echantillon.
 double WMPGEvaluationContext::Blend(double current, double currentSample, double previous, double previousSample, double previousSeasonWeight)
 	{
 	const double weightedPrevious = previousSample * previousSeasonWeight;
@@ -221,6 +222,8 @@ void WMPGEvaluationContext::BuildClubStrengths()
 
 	if (BuildEloStrengths(clubIds, playedGameweeks)) return;
 
+	// Sans ClubElo : attaque = buts marques par match / moyenne du championnat (idem buts encaisses),
+	// saisons N et N-1 melangees (Blend), puis lissees vers 1 (club moyen) avec club.shrinkMatches matchs fictifs.
 	for (const std::string& id : clubIds)
 		{
 		const ClubTotals& cur = current[id];
@@ -244,6 +247,13 @@ void WMPGEvaluationContext::BuildClubStrengths()
 		}
 	}
 
+// Force des clubs d'apres ClubElo (faux si desactive ou si moins de la moitie des clubs ont un Elo) :
+//   1. a priori : d = (Elo - Elo moyen) / 100 ; attaque = exp(s x d), faiblesse defensive = exp(-s x d)
+//      (s = club.eloScale), renormalises a une moyenne de 1 sur le championnat ;
+//   2. sur les matchs joues, buts reels (en buts moyens du championnat) et buts attendus d'apres l'a priori
+//      (attaque x faiblesse adverse, x ou / racine de l'avantage domicile) ;
+//   3. correction multiplicative lissee : attaque = a priori x (buts + k x a priori) / (attendus + k x a priori),
+//      k = club.eloShrinkMatches (l'a priori vaut k matchs). Meme formule pour la faiblesse defensive.
 bool WMPGEvaluationContext::BuildEloStrengths(const std::set<std::string>& clubIds, const std::map<std::string, std::set<int>>& playedGameweeks)
 	{
 	if (m_clubEloScale <= 0.0) return false;
@@ -297,9 +307,12 @@ bool WMPGEvaluationContext::BuildEloStrengths(const std::set<std::string>& clubI
 		const auto [attack, defense] = priorOf(id);
 		const Totals t = totals.contains(id) ? totals[id] : Totals{};
 
+		// Denominateur nul (k = 0 et aucun match joue) : l'a priori seul.
 		WMPGClubStrength strength;
-		strength.attack = attack * (t.scored + k * attack) / (t.expectedScored + k * attack);
-		strength.defenseWeakness = defense * (t.conceded + k * defense) / (t.expectedConceded + k * defense);
+		const double attackDenominator = t.expectedScored + k * attack;
+		const double defenseDenominator = t.expectedConceded + k * defense;
+		strength.attack = attackDenominator > 0.0 ? attack * (t.scored + k * attack) / attackDenominator : attack;
+		strength.defenseWeakness = defenseDenominator > 0.0 ? defense * (t.conceded + k * defense) / defenseDenominator : defense;
 		if (const auto played = playedGameweeks.find(id); played != playedGameweeks.end())
 			strength.playedGameweeks.assign(played->second.begin(), played->second.end());
 		m_clubs[id] = std::move(strength);
@@ -307,6 +320,11 @@ bool WMPGEvaluationContext::BuildEloStrengths(const std::set<std::string>& clubI
 	return true;
 	}
 
+// Calendrier de chaque club sur la periode [firstGameweek, lastGameweek], avec h = racine(avantage domicile) :
+//   facteur offensif d'un match  = faiblesse defensive adverse x h (domicile) ou / h (exterieur),
+//   facteur defensif d'un match  = h / attaque adverse (domicile) ou 1 / (h x attaque adverse) (exterieur),
+//   l'attaque adverse etant bornee a 0,2 au minimum. Les facteurs de la periode sont moyennes ; une
+//   journee sans match connu compte pour 1 (neutre).
 void WMPGEvaluationContext::BuildCalendar()
 	{
 	const WMPGLeagueContext& league = m_dataSet->league;
@@ -357,6 +375,8 @@ void WMPGEvaluationContext::BuildCalendar()
 		}
 	}
 
+// A priori par poste (valeurs vers lesquelles les joueurs sont lisses) : buts par match joue et note moyenne
+// de tous les joueurs du poste, saison N-1 ponderee par data.previousSeasonWeight.
 void WMPGEvaluationContext::BuildPositionPriors()
 	{
 	std::array<double, WMPG_POSITION_COUNT> goals = {};
@@ -399,6 +419,16 @@ const WMPGClubStrength& WMPGEvaluationContext::GetClubStrength(const std::string
 	return iterator != m_clubs.end() ? iterator->second : m_neutralClub;
 	}
 
+// Metriques d'un joueur :
+//   titularisation = (1 - wr) x taux saison + wr x taux sur les data.recentMatchCount dernieres journees
+//                    (wr = data.recentStartWeight), taux saison = Blend(N, N-1) de
+//                    (titularisations + entrees x data.subAppearanceWeight) / matchs du club ou il etait disponible,
+//                    puis multipliee selon le statut MPG (blesse, absent, incertain, suspendu) ;
+//   buts / match   = Shrink(Blend(N, N-1), matchs joues, moyenne du poste, data.goalShrinkMatches),
+//                    un penalty valant data.penaltyWeight but ;
+//   note           = Shrink(Blend(N corrigee de la chance du club, N-1), matchs notes, moyenne du poste,
+//                    data.ratingShrinkMatches x data.ratingShrinkFactor.<poste>) ;
+//   buts attendus  = titularisation x buts / match x matchs de la periode x calendrier offensif.
 WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile& player) const
 	{
 	const WMPGMercatoDataSet& dataSet = *m_dataSet;
@@ -527,6 +557,8 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 
 		// Chance du club retiree (saison en cours) : ecart entre le score de son club dans ses matchs notes et
 		// le niveau habituel du club (son club ce jour-la = l'adversaire de son adversaire, robuste aux transferts).
+		// Par match note : chance = luckConceded x (faiblesse def. x buts moyens - buts encaisses)
+		//                         + luckScored x (buts marques - attaque x buts moyens) ; positive = note gonflee.
 		double currentRating = hasCurrentRating ? *current.averageRating : 0.0;
 		if (hasCurrentRating && m_luckRemoval > 0.0)
 			{
@@ -585,7 +617,7 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 	else if (player.availability == WMPGPlayerAvailability::Uncertain)
 		metrics.startRate *= m_uncertainStartFactor;
 	else if (player.availability == WMPGPlayerAvailability::Suspended && windowMatches > 0)
-		metrics.startRate *= std::max(0.0, (windowMatches - 1.0) / windowMatches);
+		metrics.startRate *= std::max(0.0, (windowMatches - 1.0) / windowMatches);    // Un match manque sur la periode.
 
 	// --- Calendrier et projection -----------------------------------------
 	switch (player.position)

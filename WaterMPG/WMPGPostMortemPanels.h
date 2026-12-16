@@ -25,6 +25,16 @@
 
 class WMPGAppState;
 
+// Etat partage par les quatre fenetres post mortem. Deux taches de fond successives :
+//  1. chargement (Load) : matchs termines de la competition -> GetData() ;
+//  2. analyse (lancee a la fin du chargement, ou quand une option change) : pour chaque
+//     journee, compo reelle rejouee et compos optimales (rapide), puis, si l'option est
+//     cochee, compo que l'optimiseur de compo aurait recommandee la veille (lent : charge
+//     d'abord le detail de tous les joueurs du championnat, garde pour les analyses suivantes).
+// Les resultats arrivent journee par journee (Update, a chaque image) : les fenetres
+// affichent ce qui est deja calcule. Pendant un nouveau chargement, les donnees
+// precedentes restent affichees jusqu'a l'arrivee des nouvelles.
+// Lancer un chargement ou une analyse arrete la tache precedente et attend sa fin.
 class WMPGPostMortemState
 	{
 	public:
@@ -58,7 +68,6 @@ class WMPGPostMortemState
 		const std::vector<std::optional<WMPGPostMortemAnalysis>>& GetAnalyses() const { return m_analyses; }
 		bool IsAnalysing() const { return m_analysisFuture.valid(); }
 		int GetAnalysedCount() const { return m_analysedCount; }
-		int GetRecommendedCount() const { return m_recommendedCount; }
 		std::string GetAnalysisStep() const;
 		const std::string& GetRecommendationError() const { return m_recommendationError; }
 
@@ -81,12 +90,12 @@ class WMPGPostMortemState
 			float progress = 0.0f;
 			};
 
+		// Echange avec le thread d'analyse : done est rempli par le thread et vide par Update.
 		struct AnalysisJob
 			{
 			std::atomic<bool> cancel = false;
 			mutable std::mutex mutex;
 			std::vector<std::pair<std::size_t, std::optional<WMPGPostMortemAnalysis>>> done;
-			int recommended = 0;                // Journees avec la compo de l'optimiseur.
 			std::string step;
 			std::string error;
 			std::shared_ptr<const WMPGMercatoDataSet> fullData;    // Charge par la tache (a garder).
@@ -109,8 +118,7 @@ class WMPGPostMortemState
 		std::future<void> m_analysisFuture;
 		std::vector<std::optional<WMPGPostMortemAnalysis>> m_analyses;
 		int m_analysedCount = 0;
-		int m_recommendedCount = 0;
-		int m_correctionsStamp = -1;
+		int m_correctionsStamp = -1;        // app.correctionsGeneration au lancement de l'analyse.
 		std::string m_recommendationError;
 
 		// Donnees completes du championnat (optimiseur de compo), gardees d'une analyse a l'autre.
@@ -132,7 +140,7 @@ class WMPGPostMortemPanel : public Water::WUIPanel
 		void DrawSelectedLineups(const WMPGPostMortemData& data, const WMPGPostMortemAnalysis& analysis);
 
 		WMPGPostMortemState& m_state;
-		char m_code[64] = {};
+		char m_code[64] = {};               // Code ligue saisi.
 	};
 
 class WMPGPostMortemMatchPanel : public Water::WUIPanel

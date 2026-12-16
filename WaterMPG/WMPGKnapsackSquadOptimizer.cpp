@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <set>
@@ -62,6 +63,8 @@ namespace
 		bool keeperRotation = true;
 		int Need(std::size_t position) const { return std::max(0, std::min(maximum[position], starters[position] + depth[position])); }
 
+		// Valeur du joueur au rang 'rank' de son poste : note effective x poids du poste x poids de la place.
+		// Un remplacant non jouable ne vaut rien (il ne pallierait aucune absence).
 		double SlotValue(const Candidate& candidate, std::size_t position, int rank) const
 			{
 			if (rank >= starters[position] && !candidate.playable) return 0.0;
@@ -83,6 +86,9 @@ namespace
 		return candidate.evaluation != nullptr && !candidate.evaluation->gameweekScores.empty();
 		}
 
+	// Par journee g, avec vX = P(jouer X) x note de X s'il joue en g : le gardien a la meilleure valeur est
+	// titulaire, l'autre ne compte que s'il ne joue pas : max + (1 - P(jouer titulaire)) x autre. Moyenne sur
+	// les journees.
 	double KeeperPairValue(const Candidate& a, const Candidate& b)
 		{
 		const auto& scoresA = a.evaluation->gameweekScores;
@@ -124,6 +130,14 @@ namespace
 
 	// Programmation dynamique d'un poste : meilleure valeur pour exactement k joueurs, j joueurs jouables
 	// (plafonne au besoin de profondeur) et exactement b credits.
+	//
+	// Sac a dos 0/1 a trois dimensions. Les candidats sont parcourus par note effective decroissante : le
+	// k-ieme joueur pris occupe donc le rang k du poste (titulaire si k < titulaires, puis 1er remplacant...),
+	// ce qui permet de connaitre son poids de place au moment de le prendre :
+	//   best[k + 1][min(need, j + jouable)][b + cout] = max(..., best[k][j][b] + SlotValue(candidat, rang k)).
+	// Un joueur deja possede (cout 0) est obligatoire : les etats qui ne le prennent pas sont supprimes.
+	// taken memorise, pour chaque objet et chaque etat atteint en le prenant, l'indice j precedent (+1) :
+	// la reconstruction remonte les objets du dernier au premier.
 	struct PositionTable
 		{
 		int maxCount = 0;
@@ -408,10 +422,12 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 			candidate.evaluation = &evaluation;
 			candidate.playable = evaluation.startProbability >= settings.playableThreshold;
 
+			// Evaluateur pondere (note sans P(jouer)) : un gardien remplacant ne rapporte rien, note x P^exposant.
 			if (player.position == WMPGPlayerPosition::Goalkeeper && !evaluation.positionNeutral)
 				candidate.effectiveScore *= std::pow(std::clamp(evaluation.startProbability, 0.0, 1.0), gkExponent);
 
-			// Bonus de defense de la formation cible : +0,5 (4 defenseurs) ou +1 (5) sur la note des titulaires.
+			// Bonus de defense de la formation cible : +0,5 (4 defenseurs) ou +1 (5) sur la note des titulaires,
+			// converti en note : bonus x defense.bonusValue (points de match) x note par point x P(jouer).
 			if (player.position == WMPGPlayerPosition::Defender && settings.scorePerPoint > 0.0 && settings.starters[1] >= 4)
 				candidate.effectiveScore += settings.scorePerPoint * std::clamp(evaluation.startProbability, 0.0, 1.0)
 					* m_parameters.Get("defense.bonusValue") * (settings.starters[1] >= 5 ? 1.0 : 0.5);
@@ -478,6 +494,9 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		}
 
 	// --- 1. Programmation dynamique par poste ------------------------------
+	// bestByBudget[poste][b] : meilleure valeur du poste pour exactement b credits, avec un nombre de joueurs
+	// entre le minimum et le maximum du poste et le besoin de profondeur atteint ; b plafonne par la part de
+	// budget et la mise maximale de la ligne.
 	std::array<PositionTable, WMPG_POSITION_COUNT> tables;
 	std::array<std::vector<double>, WMPG_POSITION_COUNT> bestByBudget;
 	std::array<std::vector<int>, WMPG_POSITION_COUNT> bestCountByBudget;
@@ -546,6 +565,9 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 	}
 
 	// --- 2. Combinaison des postes sous le budget ---------------------------
+	// Sac a dos par groupes : combined[t] = meilleure valeur des postes deja traites pour exactement t credits ;
+	// pour chaque poste, on essaie chaque depense possible (bestByBudget du poste). spentChoice garde la
+	// depense retenue pour reconstruire l'effectif du dernier poste au premier.
 	std::vector<double> combined(plan.budget + 1, NEG_INFINITY);
 	combined[0] = 0.0;
 	std::array<std::vector<int>, WMPG_POSITION_COUNT> spentChoice;
@@ -610,6 +632,9 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		}
 
 	// --- 3. Recherche locale : diversification des clubs --------------------
+	// La programmation dynamique ignore les clubs. On ameliore ensuite l'objectif complet (valeur des postes
+	// - depassement de la limite par club x 1000 - cout des paires de titulaires du meme club) par le
+	// meilleur echange 1 pour 1 qui respecte budget, plafond du poste et profondeur, jusqu'a 200 fois.
 	auto sortSquad = [](std::vector<const Candidate*>& players)
 		{
 		std::sort(players.begin(), players.end(), [](const Candidate* a, const Candidate* b) { return a->effectiveScore > b->effectiveScore; });

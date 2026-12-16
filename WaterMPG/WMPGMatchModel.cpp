@@ -1,7 +1,10 @@
+// Modele de match MPG (voir WMPGMatchModel.h) : noms des bonus, formations, feuilles de match.
+
 #include "WMPGMatchModel.h"
 
 namespace
 	{
+	// Indexe par WMPGBonus (meme ordre que l'enum).
 	struct BonusInfo
 		{
 		const char* apiName;

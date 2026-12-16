@@ -1,4 +1,17 @@
-﻿#include "WMPGSelfTest.h"
+﻿// Modes diagnostic --selftest / --mercatotest (WMPGRunSelfTest) et --modeltest (WMPGRunModelTest).
+//
+// --selftest <sortie> [championnat (defaut 1)] [coachs (defaut 8)] [competition] [equipe] [journee] [options...]
+//   competition : mpg_division_... (ligue reelle, journee chargee si la saison est en cours),
+//                 "-" (aucune), "tournoi" (tournoi simule du championnat) ou mpg_tournament_... ;
+//   equipe      : mpg_team_... (args[6], pris seulement s'il commence par mpg_team) ;
+//   journee     : args[7] sans '=' ni ':' -> saison en cours (divisionStatus 4) ; "live" -> journee en direct.
+//   Options (n'importe ou) : knapsack, precise, explain, base:<id>=<v>, sim:<id>=<v>, eval:<id>=<v>,
+//   exclure=<nom|numero>, joueur=<nom>, gkmarge=<v>.
+// --mercatotest : memes arguments, plus sims=N (3000) et journees=N (8) pour la comparaison de terrain.
+// --modeltest <sortie> [championnat (defaut 4)] [mpg_division_... ...] [periode=a-b ...] [depuis=N] [jusqu=N]
+//   [set=nom;id=v;... ...] [detail] [evaluateur] [horizon=N]
+
+#include "WMPGSelfTest.h"
 #include "WMPGMatchEngine.h"
 #include "WMPGMatchParser.h"
 
@@ -17,12 +30,16 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <filesystem>
-#include <map>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <numeric>
+#include <optional>
 #include <sstream>
+#include <string>
 #include <vector>
 
 namespace
@@ -203,7 +220,10 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			}
 		if (args.size() > 6 && args[6].rfind(L"mpg_team", 0) == 0)
 			competition.teamId = Narrow(args[6]);
-		if (args.size() > 7 && args[7].find(L'=') == std::wstring::npos && args[7].find(L':') == std::wstring::npos)
+		// args[7] = journee, sauf s'il s'agit d'une option (cle=valeur, prefixe: ou mot-cle) : sinon
+		// "--selftest out 1 8 - - knapsack" chargerait la saison en cours.
+		const bool optionWord = args.size() > 7 && (args[7] == L"knapsack" || args[7] == L"precise" || args[7] == L"explain");
+		if (args.size() > 7 && !optionWord && args[7].find(L'=') == std::wstring::npos && args[7].find(L':') == std::wstring::npos)
 			{
 			competition.divisionStatus = 4;
 			competition.isLive = args[7] == L"live";
@@ -222,6 +242,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		for (const std::string& warning : dataSet.warnings)
 			report << "  [avertissement] " << warning << "\n";
 
+		// Options de reglage, appliquees dans l'ordre : choix de l'optimiseur, base:, sim:, eval:, exclure=.
 		WMPGMercatoEngine engine;
 		// "knapsack" : optimiseur de base seul (rapide) ; par defaut, formations simulees.
 		if (std::find(args.begin(), args.end(), std::wstring(L"knapsack")) != args.end())
@@ -232,6 +253,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			engine.GetOptimizers().Selected().GetParameters().Set("gameweeks", 8);
 			}
 		// Reglage de l'optimiseur de base : base:<id>=<valeur> (ex. base:budget.maxCredits.G=45).
+		// Le knapsack est selectionne le temps du reglage, puis l'optimiseur choisi est reselectionne.
 		for (const std::wstring& arg : args)
 			if (arg.rfind(L"base:", 0) == 0 && arg.find(L'=') != std::wstring::npos && engine.GetOptimizers().SelectById("knapsack"))
 				{
@@ -375,9 +397,9 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			}
 
 		// Aller-retour de la configuration : un parametre modifie doit etre relu a l'identique.
+		if (WMPGParameterSet& parameters = engine.GetEvaluators().Selected().GetParameters(); !parameters.GetParameters().empty())
 		{
 		const std::filesystem::path settingsPath = WMPGGetDataDirectory() / "selftest_settings.json";
-		WMPGParameterSet& parameters = engine.GetEvaluators().Selected().GetParameters();
 		const std::string id = parameters.GetParameters().back().id;
 		const double original = parameters.Get(id);
 
@@ -554,7 +576,7 @@ int WMPGRunModelTest(const std::wstring& commandLine)
 			client.SetToken(std::string(std::istreambuf_iterator<char>(tokenStream), std::istreambuf_iterator<char>()));
 
 		const WMPGCache cache(WMPGGetDataDirectory() / "cache");
-		WMPGApiDataProvider provider(client, WMPGCache(WMPGGetDataDirectory() / "cache"));
+		WMPGApiDataProvider provider(client, cache);
 
 		WMPGCompetition competition;
 		competition.type = WMPGCompetitionType::League;
@@ -583,6 +605,8 @@ int WMPGRunModelTest(const std::wstring& commandLine)
 			catch (...) { return std::nullopt; }
 			};
 
+		// Compos d'origine des ligues donnees (mpg_division_...), une entree par equipe et par match
+		// termine (status 2) : servent de compo jouee au backtest de l'optimiseur de compo.
 		std::vector<WMPGBacktestLineup> lineups;
 		for (std::size_t a = 4; a < args.size(); ++a)
 			{

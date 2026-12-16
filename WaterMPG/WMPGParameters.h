@@ -53,10 +53,12 @@ class WMPGParameterSet
 
 		bool Contains(const std::string& id) const;
 
+		// Lecture : leve std::logic_error si l'identifiant est inconnu (erreur de programmation).
 		double Get(const std::string& id) const;
-		int GetInt(const std::string& id) const;
-		bool GetBool(const std::string& id) const;
+		int GetInt(const std::string& id) const;     // Arrondi a l'entier le plus proche.
+		bool GetBool(const std::string& id) const;   // Vrai si la valeur >= 0,5.
 
+		// Ecriture : identifiant inconnu ignore ; valeur arrondie (Int, Bool) puis bornee a [minimum, maximum].
 		void Set(const std::string& id, double value);
 
 		std::vector<WMPGParameter>& GetParameters() { return m_parameters; }

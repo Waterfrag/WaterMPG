@@ -1,6 +1,14 @@
 #pragma once
 
 // Etat partage entre les panneaux de l'application.
+//
+// Point d'entree du pipeline cote interface : client MPG (token), competition selectionnee,
+// chargement en arriere-plan (WMPGLoadTask + WMPGApiDataProvider), corrections manuelles,
+// puis moteur (WMPGMercatoEngine : evaluation, cotation, optimisation). Tout est manipule sur
+// le thread de l'interface ; seul le job de chargement tourne a part, sur des copies.
+//
+// Fichiers dans WaterMPGData (a cote de l'executable) : settings.json (parametres des modules),
+// token.txt (token MPG), cache/ (reponses brutes), corrections/ (corrections manuelles).
 
 #include "WMPGClient.h"
 #include "WMPGCompetition.h"
@@ -23,8 +31,10 @@ class WMPGAppState
 		std::optional<WMPGCompetition> competition;
 		std::optional<std::size_t> selectedPlayer;
 
+		// Options du prochain chargement (WMPGLoadOptions) ; forceRefresh retombe a faux apres un chargement reussi.
 		bool forceRefresh = false;
 		bool loadPlayerDetails = false;
+		// Recalcul du pipeline a chaque modification de parametre (sinon a la demande).
 		bool autoRecalculate = true;
 
 		std::string loadError;
@@ -57,10 +67,12 @@ class WMPGAppState
 		// A appeler a chaque image : recupere le resultat du chargement.
 		void Update();
 
-		// Recalcule le pipeline (si le recalcul automatique est actif, ou si force).
+		// Parametres modifies : sauvegarde settings.json et recalcule si le recalcul automatique est actif.
 		void OnParametersEdited();
+		// Evaluation + cotation ; au mercato, optimisation de l'effectif en plus (en arriere-plan).
 		void Recalculate();
 
+		// Reapplique les corrections du championnat charge a la journee courante (WMPGCorrectionGameweek).
 		void ApplyCorrections();
 
 		void SaveSettings();

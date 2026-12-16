@@ -1,6 +1,10 @@
 #pragma once
 
 // Ecriture JSON minimale (WUJson ne sait que lire).
+//
+// Ecrivain en flux : Begin/End imbriques, Key avant chaque valeur d'objet. Aucune verification de
+// structure (l'appelant doit equilibrer Begin/End). Sert a settings.json (WMPGMercatoEngine,
+// WMPGParameters) et aux corrections manuelles. Nombres non finis ecrits null.
 
 #include <cstdint>
 #include <string>

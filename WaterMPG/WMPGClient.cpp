@@ -11,6 +11,7 @@
 
 namespace
 	{
+	// Nom affichable d'une tuile du dashboard : le champ varie selon le type de tuile.
 	std::string GetCompetitionName(const Water::WUJson& tile)
 		{
 		std::string name = tile.Get("name").GetString("");
@@ -59,6 +60,9 @@ std::vector<WMPGCompetition> WMPGClient::GetDashboard()
 	if (!IsAuthenticated())
 		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
 
+	// Reponse : { orderedTiles: [ { type: "league" | "tournament" | ..., leagueId / tournamentId,
+	// divisionId, teamId, divisionStatus (1 creation, 3 mercato, 4 saison, 5 terminee), isLive,
+	// championshipId (nombre ou chaine) } ] }. Les autres types de tuiles sont ignores.
 	const std::string response = GetAuthenticated("/dashboard");
 
 	Water::WUJson root;
@@ -157,6 +161,7 @@ std::string WMPGClient::Get(const std::string& url, bool authenticated) const
 	return response.body;
 	}
 
+// En-tetes de l'application web MPG (l'API filtre sur application / platform / client-version).
 Water::WUcURLHeaders WMPGClient::GetHeaders(bool authenticated) const
 	{
 	Water::WUcURLHeaders headers =
@@ -180,8 +185,10 @@ std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments()
 		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
 
 	std::vector<WMPGCompetition> tournaments;
-	std::set<std::string> known;
+	std::set<std::string> known;   // Un tournoi peut figurer dans les deux listes : dedoublonnage par id.
 
+	// Entree { type: "mpg_tournament", id, name, championshipId, usersQuantity, startIn (secondes) } ;
+	// les ligues publiques (autres types) sont ignorees.
 	auto add = [&](const Water::WUJson& entry)
 		{
 		if (!entry.IsObject() || entry.Get("type").GetString("") != "mpg_tournament") return;
@@ -203,7 +210,8 @@ std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments()
 		for (const Water::WUJson& entry : first.Get("tournaments").GetArray())
 			add(entry);
 
-	// Liste complete, par pages (ligues et tournois melanges).
+	// Liste complete, par pages (ligues et tournois melanges) : { contests: [...], hasNext }.
+	// 20 pages au plus, garde-fou contre une pagination qui ne se terminerait pas.
 	int offset = 0;
 	for (int page = 0; page < 20; ++page)
 		{

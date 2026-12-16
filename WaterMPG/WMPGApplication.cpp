@@ -1,7 +1,9 @@
 #include "WMPGApplication.h"
-#include <imgui.h>
+
 #include "WMPGCache.h"
 #include "resource.h"
+
+#include <imgui.h>
 
 WMPGApplication::WMPGApplication():
 	m_layout("Main"),
@@ -25,7 +27,8 @@ WMPGApplication::WMPGApplication():
 	m_postMortemLineupsPanel.Close();
 	m_postMortemStatsPanel.Close();
 
-	// Code ligue saisi : notre equipe d'apres le dashboard.
+	// Code ligue saisi dans le post mortem : notre equipe d'apres le dashboard. Le code
+	// peut etre l'id de ligue (mpg_league_XXX), une division (mpg_division_XXX_...) ou XXX seul.
 	m_postMortem.SetTeamResolver([this](const std::string& code)
 		{
 		std::string key = code;
@@ -36,8 +39,12 @@ WMPGApplication::WMPGApplication():
 				return competition.teamId;
 		return std::string();
 		});
+	// Un seul chargement a la fois : StartLoad ignore un clic pendant un chargement, la
+	// competition surlignee dans le dashboard ne doit donc pas changer non plus.
 	m_dashboardPanel.SetCompetitionSelectedCallback([this](const WMPGCompetition& competition)
 		{
+		if (m_state.IsLoading())
+			return;
 		m_dashboardPanel.SetSelectedCompetitionId(competition.id);
 		m_state.StartLoad(competition);
 		});
@@ -67,11 +74,7 @@ int WMPGApplication::Run()
 		});
 	}
 
-void WMPGApplication::Recalculate()
-	{
-	m_state.Recalculate();
-	}
-
+// Disposition initiale des panneaux (WUIDockLayout la retrouve avec "Reinitialiser la disposition").
 void WMPGApplication::SetupLayout()
 	{
 	auto root = m_layout.Root();
@@ -94,6 +97,7 @@ void WMPGApplication::SetupLayout()
 	rightBottom.Dock(m_squadPanel);
 	}
 
+// Le chargement (synchrone) du dashboard sert de test du token : il n'est memorise qu'en cas de succes.
 std::string WMPGApplication::Connect(const std::string& token)
 	{
 	m_state.client.SetToken(token);
@@ -141,6 +145,8 @@ void WMPGApplication::Draw()
 		return;
 		}
 
+	// Resultats des taches de fond (chargement, effectif optimal, post mortem) recuperes avant
+	// tout dessin : les panneaux voient le meme etat pendant toute l'image.
 	m_state.Update();
 	m_postMortem.Update();
 
@@ -158,7 +164,8 @@ void WMPGApplication::Draw()
 	m_postMortemLineupsPanel.Draw();
 	m_postMortemStatsPanel.Draw();
 
-	// Nouvelles donnees : onglet de l'etape en cours.
+	// Nouvelles donnees : onglet de l'etape en cours, et post mortem de la competition. Les
+	// panneaux relancent eux-memes leurs calculs en voyant changer la generation.
 	if (m_focusedGeneration != m_state.dataGeneration)
 		{
 		m_focusedGeneration = m_state.dataGeneration;
@@ -166,6 +173,7 @@ void WMPGApplication::Draw()
 		StartPostMortem();
 		}
 
+	// "###id" a le meme hash que "titre###id" : le titre affiche n'importe pas.
 	if (!m_pendingFocus.empty())
 		{
 		ImGui::SetWindowFocus(m_pendingFocus.c_str());
@@ -184,6 +192,7 @@ void WMPGApplication::FocusPhasePanel(WMPGLeaguePhase phase)
 		}
 	}
 
+// Les simulations (pas de code MPG) sont exclues : le post mortem rejoue les matchs reels.
 void WMPGApplication::StartPostMortem()
 	{
 	if (!m_state.competition || m_state.competition->IsSimulatedTournament() || !m_state.client.IsAuthenticated())
@@ -219,17 +228,7 @@ void WMPGApplication::DrawMenu()
 	if (m_showTokenWindow) return;
 	if (ImGui::BeginMenu("Fichier"))
 		{
-		//if (ImGui::MenuItem("Nouveau"))
-		//	WPNewFile();
-		//if (ImGui::MenuItem("Ouvrir"))
-		//	WPOpenFile();
-		//if (ImGui::MenuItem("Enregistrer"))
-		//	WPSaveFile();
-		//if (ImGui::MenuItem("Enregistrer sous"))
-		//	WPSaveFileAs();
-		//if (ImGui::MenuItem("Quitter"))
-		//	Close();
-
+		// Menu vide pour l'instant (les donnees sont chargees depuis "Mes competitions").
 		ImGui::EndMenu();
 		}
 

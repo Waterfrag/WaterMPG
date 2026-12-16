@@ -1,5 +1,7 @@
 #include "WMPGCache.h"
 
+// Cache disque des reponses brutes (voir WMPGCache.h).
+
 #include <Windows.h>
 
 #include <cctype>
@@ -74,8 +76,11 @@ void WMPGCache::Put(const std::string& key, const std::string& content) const
 	stream << content;
 	}
 
+	// Le renommage remplace l'ancienne entree : un lecteur ne voit jamais un fichier a moitie ecrit.
 	std::error_code error;
 	std::filesystem::rename(temporary, path, error);
+	if (error)
+		std::filesystem::remove(temporary, error);
 	}
 
 std::filesystem::path WMPGGetDataDirectory()

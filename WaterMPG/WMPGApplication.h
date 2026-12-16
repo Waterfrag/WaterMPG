@@ -1,8 +1,22 @@
 #pragma once
 
+// Application WaterMPG : fenetre principale, menus et disposition des panneaux.
+//
+// Deroulement :
+//  - au lancement, connexion avec le token memorise (WaterMPGData/token.txt) ; s'il
+//    n'y en a pas ou s'il est refuse, seule la fenetre de saisie du token est affichee ;
+//  - une fois connecte, les panneaux sont ancres (SetupLayout) : "Mes competitions" et
+//    "Parametres" a gauche, Mercato / Preparation / Live / Post mortem en onglets au
+//    centre, "Joueur" et "Effectif optimal" a droite ;
+//  - choisir une competition lance son chargement en arriere-plan (WMPGAppState) ; a
+//    chaque nouveau jeu de donnees, l'onglet de l'etape en cours de la ligue est mis au
+//    premier plan et l'analyse post mortem de la meme competition est lancee.
+//
+// Tous les panneaux partagent m_state (donnees chargees, moteur, joueur selectionne).
+// Les panneaux post mortem partagent en plus m_postMortem.
+
 #include <WUIApplication.h>
 #include <WUIDockLayout.h>
-#include <WUFileDialog.h>
 
 #include "WMPGAppState.h"
 #include "WMPGDashboardWindow.h"
@@ -22,7 +36,6 @@ class WMPGApplication : public Water::WUIApplication
 
 		bool Create();
 		int Run();
-		void Recalculate();
 
 	private:
 		void Draw();
@@ -39,6 +52,8 @@ class WMPGApplication : public Water::WUIApplication
 		Water::WUIDockLayout m_layout;
 		WMPGTokenWindow m_tokenWindow;
 
+		// Declare avant les panneaux : detruit apres eux (leurs taches de fond
+		// referencent state.client).
 		WMPGAppState m_state;
 
 		WMPGDashboardWindow m_dashboardPanel;
@@ -58,6 +73,8 @@ class WMPGApplication : public Water::WUIApplication
 
 		bool m_showTokenWindow;
 		bool m_savedTokenTried = false;
+		// Derniere valeur de m_state.dataGeneration traitee (focus de l'onglet de l'etape).
 		int m_focusedGeneration = 0;
+		// Fenetre a mettre au premier plan apres le dessin des panneaux ("###" + id du panneau).
 		std::string m_pendingFocus;
 	};

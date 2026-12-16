@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -198,11 +199,14 @@ namespace
 			}
 
 		ImGui::TextUnformatted("Remplacements tactiques prevus :");
+		auto valid = [&](int index) { return index >= 0 && index < static_cast<int>(match.players.size()); };
 		auto player = [&](int index) -> const WMPGMatchPlayer& { return match.players[static_cast<std::size_t>(index)]; };
 		auto played = [&](int index) { return player(index).state == WMPGPerformanceState::Played; };
 
 		for (const WMPGTacticalSub& sub : sheet.tacticalSubs)
 			{
+			if (!valid(sub.starter) || !valid(sub.sub)) continue;
+
 			const WMPGMatchPlayer& starter = player(sub.starter);
 			const WMPGMatchPlayer& substitute = player(sub.sub);
 			ImGui::Bullet();
@@ -225,7 +229,7 @@ namespace
 				ImGui::TextDisabled("non declenche (%.1f)", starter.rating);
 			else if (!played(sub.sub))
 				ImGui::TextColored(COLOR_BAD, "non effectue : %s sans note (titulaire %.1f)", substitute.name.c_str(), starter.rating);
-			else if (subUsed && subUsed->replaced >= 0)
+			else if (subUsed && valid(subUsed->replaced))
 				ImGui::TextColored(COLOR_WARNING, "non effectue : %s deja entre pour %s", substitute.name.c_str(), player(subUsed->replaced).name.c_str());
 			else
 				ImGui::TextColored(COLOR_WARNING, "non effectue (titulaire %.1f, remplacant %.1f)", starter.rating, substitute.rating);
@@ -322,6 +326,8 @@ WMPGPostMortemState::~WMPGPostMortemState()
 	StopAnalysis();
 	}
 
+// Arrete (en attendant leur fin) le chargement et l'analyse en cours, puis charge la source en
+// arriere-plan. m_data n'est remplace qu'a la fin du chargement (Update).
 void WMPGPostMortemState::Load(const WMPGPostMortemSource& source)
 	{
 	CancelLoad();
@@ -333,10 +339,10 @@ void WMPGPostMortemState::Load(const WMPGPostMortemSource& source)
 	auto job = std::make_shared<LoadJob>();
 	m_loadJob = job;
 
-	const WMPGClient& client = app.client;
+	const WMPGClient client = app.client; // copie : l'interface peut changer le token (reconnexion)
 	const WMPGCache cache(WMPGGetDataDirectory() / "cache");
 
-	m_loadFuture = std::async(std::launch::async, [&client, cache, source, job]()
+	m_loadFuture = std::async(std::launch::async, [client, cache, source, job]()
 		{
 		auto progress = [job](const std::string& step, float value)
 			{
@@ -383,7 +389,13 @@ void WMPGPostMortemState::Update()
 			}
 		catch (const std::exception& exception)
 			{
+			// Les donnees precedentes concernaient une autre source (m_source est deja la
+			// nouvelle) : on les retire, sinon elles resteraient affichees sous le nom de la
+			// nouvelle source et StartPostMortem ne relancerait jamais le chargement.
 			m_error = exception.what();
+			m_data.reset();
+			m_analyses.clear();
+			m_analysedCount = 0;
 			}
 		m_loadJob.reset();
 		}
@@ -394,6 +406,8 @@ void WMPGPostMortemState::Update()
 		catch (const std::exception& exception) { m_error = std::string("Analyse : ") + exception.what(); }
 		}
 
+	// Journees analysees depuis l'image precedente. Une journee peut arriver deux fois : compos
+	// reelle et optimales d'abord, puis la meme analyse completee de la compo de l'optimiseur.
 	if (m_analysisJob)
 		{
 		std::lock_guard lock(m_analysisJob->mutex);
@@ -404,7 +418,6 @@ void WMPGPostMortemState::Update()
 				m_analyses[index] = std::move(analysis);
 				}
 		m_analysisJob->done.clear();
-		m_recommendedCount = m_analysisJob->recommended;
 		if (!m_analysisJob->error.empty()) m_recommendationError = m_analysisJob->error;
 		if (m_analysisJob->fullData && m_data)
 			{
@@ -429,6 +442,9 @@ std::string WMPGPostMortemState::GetAnalysisStep() const
 	return m_analysisJob->step;
 	}
 
+// Repart de zero (toutes les journees a recalculer). Le thread ne travaille que sur des copies
+// (donnees, options, corrections, reglages de l'optimiseur) : rien de partage avec l'interface
+// hormis le client API et le job.
 void WMPGPostMortemState::StartAnalysis()
 	{
 	StopAnalysis();
@@ -436,7 +452,6 @@ void WMPGPostMortemState::StartAnalysis()
 
 	m_analyses.assign(m_data->gameweeks.size(), std::nullopt);
 	m_analysedCount = 0;
-	m_recommendedCount = 0;
 	m_recommendationError.clear();
 
 	auto job = std::make_shared<AnalysisJob>();
@@ -445,7 +460,7 @@ void WMPGPostMortemState::StartAnalysis()
 	const std::shared_ptr<const WMPGPostMortemData> data = m_data;
 	const WMPGPostMortemOptions options = m_options;
 	const std::shared_ptr<const WMPGMercatoDataSet> fullData = m_fullDataChampionship == data->championshipId ? m_fullData : nullptr;
-	const WMPGClient& client = app.client;
+	const WMPGClient client = app.client; // copie : l'interface peut changer le token (reconnexion)
 
 	// Corrections manuelles du championnat (copie lue maintenant).
 	WMPGCorrectionSet corrections;
@@ -459,7 +474,7 @@ void WMPGPostMortemState::StartAnalysis()
 		for (const WMPGParameter& parameter : selected.GetParameters().GetParameters())
 			parameters[parameter.id] = parameter.value;
 
-	m_analysisFuture = std::async(std::launch::async, [job, data, options, fullData, parameters, corrections, &client]()
+	m_analysisFuture = std::async(std::launch::async, [job, data, options, fullData, parameters, corrections, client]()
 		{
 		auto setStep = [&](const std::string& step) { std::lock_guard lock(job->mutex); job->step = step; };
 
@@ -533,7 +548,6 @@ void WMPGPostMortemState::StartAnalysis()
 
 			std::lock_guard lock(job->mutex);
 			job->done.emplace_back(i, std::move(analysis));
-			job->recommended++;
 			}
 		setStep({});
 		});
@@ -789,7 +803,7 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 		ImGui::EndTable();
 		}
 
-	if (!data.warnings.empty() && ImGui::CollapsingHeader(("Avertissements (" + std::to_string(data.warnings.size()) + ")").c_str()))
+	if (!data.warnings.empty() && ImGui::CollapsingHeader(("Avertissements (" + std::to_string(data.warnings.size()) + ")###Warnings").c_str()))
 		for (const std::string& warning : data.warnings)
 			ImGui::BulletText("%s", warning.c_str());
 

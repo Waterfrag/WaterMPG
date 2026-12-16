@@ -6,6 +6,9 @@
 //
 // Rempli par le fournisseur de donnees (WMPGApiDataProvider) quand une ligue
 // est selectionnee avec un token ; absent en simulation.
+//
+// Les compos y sont gardees par identifiants de joueurs (WMPGLineupIds) : elles survivent a la
+// reconstruction des WMPGMatch (qui designent les joueurs par indice) et se comparent simplement.
 
 #include "WMPGMatchModel.h"
 #include "WMPGMatchParser.h"
@@ -48,11 +51,14 @@ struct WMPGLineupIds
 	bool IsComplete() const;                // 11 titulaires renseignes.
 	};
 
+// Indices de joueurs invalides -> "" (case vide).
 WMPGLineupIds WMPGToLineupIds(const WMPGMatch& match, const WMPGTeamSheet& sheet);
 
-// Feuille de match a partir d'identifiants (les joueurs doivent etre dans match.players).
+// Feuille de match a partir d'identifiants (les joueurs doivent etre dans match.players) ; un joueur
+// introuvable laisse sa case vide (-1), un remplacement dont un joueur manque est abandonne.
 WMPGTeamSheet WMPGToTeamSheet(const WMPGLineupIds& lineup, const WMPGMatch& match);
 
+// Equipe d'un coach de la ligue (/team/{id}) ou d'un match de tournoi.
 struct WMPGCoachTeam
 	{
 	std::string id;
@@ -77,10 +83,12 @@ struct WMPGMatchDay
 	int totalGameweeks = 0;                 // Playoffs compris.
 	int realGameweek = 0;                   // Journee du championnat reel.
 
+	// Note egale a la moyenne de la ligne adverse (but MPG) : Home (ligue aller-retour, l'equipe a
+	// domicile l'emporte toujours) ou Attacker (aller simple et tournoi : l'attaquant l'emporte des deux cotes).
 	WMPGTieBreak tieBreak = WMPGTieBreak::Home;
-	bool captainAvailable = true;
-	bool liveSubstitutesAvailable = false;
-	std::map<WMPGBonus, int> bonusesRules;  // Stock initial de la ligue.
+	bool captainAvailable = true;           // gameSettings.captainAvailable.
+	bool liveSubstitutesAvailable = false;  // Remplacements live actives sur la compo (lu, pas encore exploite).
+	std::map<WMPGBonus, int> bonusesRules;  // Stock initial de la ligue (lu, pas encore exploite).
 
 	std::map<std::string, WMPGCoachTeam> teams;
 
@@ -96,8 +104,8 @@ struct WMPGMatchDay
 
 	// Journee en cours ou terminee.
 	std::optional<WMPGDivisionMatch> liveMatch;
-	std::string liveUpdatedAt;
 
+	// Journees restantes, celle a preparer comprise (au moins 1) : sert a la valeur des bonus gardes.
 	int RemainingGameweeks() const { return totalGameweeks > 0 ? (std::max)(1, totalGameweeks - divisionGameweek + 1) : 1; }
 	const WMPGCoachTeam* FindTeam(const std::string& id) const;
 	std::string TeamName(const std::string& id) const;

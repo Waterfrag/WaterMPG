@@ -41,7 +41,9 @@ WMPGBonus WMPGBonusFromApiName(const std::string& name);
 // Formations : "343" -> { 1, 3, 4, 3 } (gardien, defenseurs, milieux, attaquants).
 using WMPGComposition = std::array<int, 4>;
 
+// Faux si le texte n'est pas 3 chiffres de 1 a 6 totalisant 10 joueurs de champ.
 bool WMPGParseComposition(const std::string& composition, WMPGComposition& counts);
+// Formations autorisees sans bonus (le 4-2-4 demande le bonus fourStrikers).
 const std::vector<std::string>& WMPGStandardCompositions();
 constexpr const char* WMPG_FOUR_STRIKERS_COMPOSITION = "424";
 
@@ -110,12 +112,12 @@ struct WMPGTeamSheet
 	WMPGBonus bonus = WMPGBonus::None;
 	int bonusTarget = -1;   // McDo+ : notre joueur booste. Valise : joueur adverse vise.
 
-	bool HasLineup() const;
+	bool HasLineup() const;     // 11 cases dont au moins un titulaire.
 	};
 
 // Qui gagne un duel a egalite de note (but MPG). Verifie sur 72 matchs termines :
 // ligue aller-retour -> l'equipe a domicile ; ligue aller simple (gameSettings.isOneWay,
-// « Ligue Express », terrain neutre) et tournoi -> l'attaquant.
+// "Ligue Express", terrain neutre) et tournoi -> l'attaquant.
 enum class WMPGTieBreak
 	{
 	Home,
@@ -196,5 +198,5 @@ struct WMPGMatchResult
 	WMPGTeamResult home;
 	WMPGTeamResult away;
 
-	int Points(bool homeSide) const;
+	int Points(bool homeSide) const;        // 3 victoire, 1 nul, 0 defaite.
 	};

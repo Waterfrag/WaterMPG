@@ -2,13 +2,16 @@
 
 #include <WUJson.h>
 
-#include <set>
-
 #include <cmath>
 #include <cstdlib>
+#include <set>
+
+// Conversion des reponses MPG (matchs entre coachs, compos) vers le modele du moteur de match
+// (WMPGMatch : liste de joueurs + deux feuilles de match qui les designent par indice).
 
 namespace
 	{
+	// Memes conventions que WMPGApiDataProvider (lecture tolerante, poste 1..4 = G, D, M, A).
 	int ToInt(const Water::WUJson& json, int defaultValue = 0)
 		{
 		if (json.IsNumber()) return static_cast<int>(std::lround(json.GetNumber()));
@@ -36,6 +39,8 @@ namespace
 			}
 		}
 
+	// Rotaldo : joueur fictif que MPG place dans une case laissee vide (note forfaitaire, voir
+	// WMPGMatchEngine) ; traite ici comme une case vide.
 	bool IsRotaldo(const std::string& id)
 		{
 		return id.rfind("rotaldo", 0) == 0;
@@ -54,6 +59,8 @@ namespace
 		return {};
 		}
 
+	// Bonus joue par une equipe d'un match de division : { nomApi: { playerId? } }. "captain" et
+	// "boostDefense*" ne sont pas des bonus a stock et sont ignores ; s'il y en a plusieurs, le dernier l'emporte.
 	void ReadBonus(const Water::WUJson& bonuses, WMPGTeamSheet& sheet, WMPGMatch& match)
 		{
 		if (!bonuses.IsObject())
@@ -83,6 +90,7 @@ namespace
 			}
 		}
 
+	// Remplacements tactiques : [ { starterId, subId, rating (seuil, 5 par defaut) } ].
 	void ReadTacticalSubs(const Water::WUJson& subs, WMPGTeamSheet& sheet, const WMPGMatch& match)
 		{
 		if (!subs.IsArray())
@@ -139,6 +147,10 @@ namespace
 			}
 		}
 
+	// Joueurs d'une equipe : players { id: { playerId, lastName, firstName, clubId, position, goals,
+	// ownGoals, matchId (match reel), compositionStatus, status, rating, hasMatchPostponed, bonusRating,
+	// mpgGoals, canceledGoal } }. Etat : note presente -> a joue ; match MPG valide, match reel termine
+	// ou reporte, ou statut d'absence -> n'a pas joue ; sinon en attente (match reel a venir ou en cours).
 	void ReadSidePlayers(const Water::WUJson& side, WMPGDivisionMatch& result, bool home)
 		{
 		WMPGTeamSheet& sheet = home ? result.match.home : result.match.away;
@@ -225,6 +237,10 @@ namespace
 		}
 	}
 
+// Champs lus : id, divisionId, status (0 a venir, 1 en cours, 2 valide), divisionGameWeek,
+// championshipGameWeekNumber, championshipMatches { id: { period, matchTime } } (detail seulement),
+// home / away { teamId, composition, players, playersOnPitch, captain, tacticalSubs, bonuses, score,
+// isLiveSubstitutesEnabled, liveSubstitutesHistory }.
 WMPGDivisionMatch WMPGParseDivisionMatch(const Water::WUJson& json)
 	{
 	WMPGDivisionMatch result;
@@ -277,6 +293,9 @@ std::vector<WMPGDivisionMatch> WMPGParseDivisionMatches(const Water::WUJson& jso
 	return matches;
 	}
 
+// Format : { composition "343", playersOnPitch { "1".."18": playerId | { playerId } | null }, tacticalSubs,
+// captain, isLiveSubstitutesEnabled, liveSubstitutesHistory, selectedBonus { name, playerId },
+// availableBonuses { nomApi: stock } }. Les joueurs sont ajoutes a match au fil de la lecture (ensure).
 WMPGFormationInfo WMPGParseFormation(const Water::WUJson& json, WMPGMatch& match, const WMPGPlayerLookup& lookup)
 	{
 	WMPGFormationInfo info;

@@ -166,13 +166,8 @@
     <ClCompile Include="WMPGApiDataProvider.cpp" />
     <ClCompile Include="WMPGMercatoData.cpp" />
     <ClCompile Include="WMPGApplication.cpp" />
-    <ClCompile Include="WMPGChampionship.cpp" />
     <ClCompile Include="WMPGClient.cpp" />
     <ClCompile Include="WMPGDashboardWindow.cpp" />
-    <ClCompile Include="WMPGFootballMatch.cpp" />
-    <ClCompile Include="WMPGGameweek.cpp" />
-    <ClCompile Include="WMPGPlayer.cpp" />
-    <ClCompile Include="WMPGTeam.cpp" />
     <ClCompile Include="WMPGTokenWindow.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -220,14 +215,10 @@
     <ClInclude Include="WMPGApiDataProvider.h" />
     <ClInclude Include="WMPGDataProvider.h" />
     <ClInclude Include="WMPGMercatoData.h" />
-    <ClInclude Include="WMPGChampionship.h" />
     <ClInclude Include="WMPGClient.h" />
     <ClInclude Include="WMPGCompetition.h" />
     <ClInclude Include="WMPGDashboardWindow.h" />
-    <ClInclude Include="WMPGFootballMatch.h" />
-    <ClInclude Include="WMPGGameweek.h" />
     <ClInclude Include="WMPGPlayer.h" />
-    <ClInclude Include="WMPGTeam.h" />
     <ClInclude Include="WMPGTokenWindow.h" />
   </ItemGroup>
   <ItemGroup>

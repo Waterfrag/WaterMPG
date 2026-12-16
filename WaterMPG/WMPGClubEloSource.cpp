@@ -135,6 +135,7 @@ namespace
 		return rows;
 		}
 
+	// Corps de la reponse si HTTP 2xx (User-Agent de navigateur : le site refuse les clients anonymes).
 	std::optional<std::string> Download(const std::string& url, int connectTimeoutMs)
 		{
 		Water::WUcURL curl;
@@ -150,6 +151,8 @@ namespace
 
 	// Classement complet a une date : cache, sinon API, sinon page du site, sinon cache perime.
 	// Les dates passees ne changent plus : jamais retelechargees si elles sont en cache.
+	// Un classement de moins de 200 clubs est considere comme une reponse invalide (page d'erreur...).
+	// Cle de cache "clubelo_AAAA-MM-JJ" (format texte "nom;pays;elo"). downloaded : un telechargement a ete tente.
 	std::vector<EloRow> FetchDate(const std::string& date, bool today, const WMPGCache& cache, bool forceRefresh, bool& downloaded)
 		{
 		constexpr std::size_t MINIMUM_ROWS = 200;
@@ -254,7 +257,8 @@ namespace
 		return found != countries.end() ? found->second : std::string();
 		}
 
-	// Index de la ligne ClubElo du club MPG, ou -1.
+	// Index de la ligne ClubElo du club MPG, ou -1. Chaque etape n'accepte qu'une correspondance unique
+	// (find renvoie -2 si plusieurs lignes conviennent, ce qui fait passer a l'etape suivante).
 	int Match(const WMPGClubProfile& club, const std::vector<EloRow>& rows, const std::string& country)
 		{
 		auto find = [&](auto&& predicate) -> int
@@ -297,6 +301,8 @@ namespace
 		}
 	}
 
+// Appele en fin de chargement (WMPGApiDataProvider::Load), apres le remplissage des clubs et des matchs.
+// forceRefresh ne retelecharge que le classement du jour.
 void WMPGAttachClubElo(WMPGMercatoDataSet& dataSet, const WMPGCache& cache, bool forceRefresh, bool history)
 	{
 	// Clubs du championnat : ceux des matchs (le profil peut couvrir d'anciens clubs).
@@ -361,6 +367,8 @@ void WMPGAttachClubElo(WMPGMercatoDataSet& dataSet, const WMPGCache& cache, bool
 		}
 	}
 
+// Backtest d'une journee : on ne garde que les notes connues avant son premier match (pas de fuite
+// d'information future). Sans date de match connue pour la journee, rien n'est retire.
 void WMPGTruncateClubElo(WMPGMercatoDataSet& dataSet, int gameweek)
 	{
 	std::string first;

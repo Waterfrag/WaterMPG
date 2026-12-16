@@ -1,13 +1,12 @@
 #include "WMPGSimulatedSquadOptimizer.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <map>
 #include <functional>
+#include <map>
 #include <random>
 #include <set>
 
@@ -247,7 +246,9 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				return priceA != priceB ? priceA < priceB : input.evaluations[a].score > input.evaluations[b].score;
 				});
 
-			// Meilleure note obtenable pour un prix de marche donne ou moins (joueurs jouables).
+			// Meilleure note obtenable pour un prix de marche donne ou moins (joueurs jouables) : les joueurs sont
+			// parcourus par prix croissant, par paliers de prix egal ; un joueur jouable de note > 0 est garde si
+			// sa note >= frontiere - tolerance x |frontiere| (frontiere = meilleure note jouable a ce prix ou moins).
 			double frontier = -1e18;
 			std::size_t index = 0;
 			while (index < players.size())
@@ -283,6 +284,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				});
 			}
 
+		// Joueurs hors shortlist (et hors bouche-trous) exclus ; les autres au prix de marche (mise = maximum).
 		for (std::size_t p = 0; p < marketBids.size(); ++p)
 			{
 			if (!kept.contains(p))
@@ -373,7 +375,8 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 
 	std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.Average() > b.Average(); });
 
-	// Bruit de simulation : ecart-type d'un match MPG ~1,3 point, sur simulations x matchs tirages.
+	// Bruit de simulation : ecart-type d'un match MPG ~1,3 point, sur simulations x matchs tirages. Seuil d'egalite
+	// = 2 ecarts-types de la difference de deux moyennes independantes : 2 x 1,3 x racine(2 / tirages).
 	const double noise = 2.0 * 1.3 * std::sqrt(2.0 / std::max(1.0, simulations * std::max(1.0, candidates.front().matches)));
 
 	// --- Mises (ligues) : prix de marche + part de la perte si la cible nous echappe ---------
@@ -381,7 +384,8 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	std::vector<std::string> capNotes, winnerCapNotes;
 	const bool optimalBids = m_parameters.GetBool("bids.optimal");
 
-	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete).
+	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete) :
+	// taux d'achat du tour / part des ligues ou il etait encore libre, x bids.competition, borne a [0, 1] (5 % si inconnu).
 	const double competition = m_parameters.Get("bids.competition");
 	std::vector<double> goneRate(dataSet.players.size(), 0.05);
 	{
@@ -425,13 +429,15 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 
 		const double reference = m_generator.Optimize(marketInput).objective;
 
-		// Valeur d'un credit : objectif perdu avec 10 % de budget en moins.
+		// Valeur d'un credit : objectif perdu avec 10 % de budget en moins. La reserve est bornee par le parametre
+		// budget.unspent (200 au plus) : on divise par la baisse de budget reellement appliquee.
 		const double unspent = base.Get("budget.unspent");
 		const int cut = std::max(1, static_cast<int>(dataSet.mercato.remainingBudget / 10));
 		base.Set("budget.unspent", unspent + cut);
+		const double appliedCut = base.Get("budget.unspent") - unspent;
 		const WMPGSquadPlan poorer = m_generator.Optimize(marketInput);
 		base.Set("budget.unspent", unspent);
-		const double perCredit = poorer.feasible && reference > poorer.objective ? (reference - poorer.objective) / cut : 0.0;
+		const double perCredit = appliedCut > 0.0 && poorer.feasible && reference > poorer.objective ? (reference - poorer.objective) / appliedCut : 0.0;
 
 		std::set<std::size_t> inSquad;
 		for (const WMPGSquadPick& pick : target.picks) inSquad.insert(pick.playerIndex);

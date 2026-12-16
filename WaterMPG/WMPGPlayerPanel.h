@@ -8,7 +8,10 @@ struct WMPGPlayerProfile;
 
 class WMPGAppState;
 
-// Detail du joueur selectionne : decomposition de la note, mises, statistiques, calendrier.
+// Detail du joueur selectionne (state.selectedPlayer, choisi dans n'importe quel tableau) :
+// statut, decomposition de la note, mises, statistiques, calendrier, et corrections
+// manuelles de statut / poste (gardees par championnat, reappliquees a chaque chargement
+// et utilisees par le post mortem).
 class WMPGPlayerPanel : public Water::WUIPanel
 	{
 	public:
@@ -29,5 +32,7 @@ class WMPGPlayerPanel : public Water::WUIPanel
 		int m_formFrom = 1;
 		int m_formTo = 0;
 		bool m_formForced = false;
-		bool m_correctionsEdited = false;   // Applique au debut de l'image suivante.
+		// Applique au debut de l'image suivante : le recalcul remplace les evaluations, il ne
+		// doit pas avoir lieu pendant que l'image courante utilise encore des references dessus.
+		bool m_correctionsEdited = false;
 	};

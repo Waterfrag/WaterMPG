@@ -148,10 +148,13 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 			}
 		}
 
+	// Argent "libre" de la ligue : budgets x part depensee - cotes des joueurs achetes. Reparti au prorata de
+	// la valeur au-dessus du remplacant : moneyPerValue credits par unite de valeur.
 	const double discretionaryMoney = std::max(0.0, coachCount * static_cast<double>(league.budget) * budgetUsage - totalDraftedQuotation);
 	const double moneyPerValue = totalExcessValue > 0.0 ? discretionaryMoney / totalExcessValue : 0.0;
 
 	// --- Popularite : rang de la cote au sein du poste ----------------------
+	// popularite = (rang percentile de la cote dans le poste)^market.popularityExponent, dans [0, 1].
 	std::vector<double> popularity(playerCount, 0.0);
 
 	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
@@ -170,11 +173,14 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 			}
 		}
 
+	// Prime de concurrence interpolee lineairement entre 2 coachs (premiumMin) et 10 coachs (premiumMax).
 	const double coachRatio = std::clamp((coachCount - 2) / 8.0, 0.0, 1.0);
 	const double basePremium = premiumMin + (premiumMax - premiumMin) * coachRatio;
 	const bool useObservedPrices = m_parameters.GetBool("market.mpgStats");
 
 	// --- Reserve pour completer l'effectif minimal --------------------------
+	// Par poste : places manquantes pour l'effectif minimal MPG, chacune au prix des joueurs disponibles
+	// les moins chers (cote) + budget.reservePerSlot.
 	std::array<int, WMPG_POSITION_COUNT> owned = {};
 	for (const WMPGOwnedPlayer& ownedPlayer : mercato.ownedPlayers)
 		if (const WMPGPlayerProfile* player = dataSet.FindPlayer(ownedPlayer.playerId))
@@ -216,8 +222,11 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 
 		WMPGBidRange& range = ranges[p];
 
-		// Valeur juste.
-		const double positionWeight = m_parameters.Get(std::string("value.positionWeight.") + PositionKey(position));
+		// Valeur juste : cote + argent de la ligue par unite de valeur x poids x (note - remplacant)^exposant ;
+		// sous le remplacant : cote x max(plancher, note / note du remplacant). Meme poids de poste que dans
+		// le calcul de l'argent par unite de valeur (1 pour une note deja commune a tous les postes).
+		const bool neutral = evaluation.positionNeutral;
+		const double positionWeight = neutral ? 1.0 : m_parameters.Get(std::string("value.positionWeight.") + PositionKey(position));
 
 		if (evaluation.score >= replacementScore[position])
 			range.fairValue = quotation + moneyPerValue * positionWeight * std::pow(evaluation.score - replacementScore[position], valueExponent);
@@ -227,13 +236,15 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 			range.fairValue = quotation * std::max(belowReplacementFloor, ratio);
 			}
 
-		// Prix de marche.
+		// Prix de marche : cote x (1 + prime x popularite x agressivite du tour), remplace par le prix median
+		// observe sur MPGStats (ligues de meme taille) quand il est connu.
 		range.marketEstimate = quotation * (1.0 + basePremium * popularity[p] * turnAggression);
 		if (useObservedPrices && player.auctionMarket)
 			if (const double median = player.auctionMarket->MedianPrice(dataSet.league.coachCount); median > 0.0)
 				range.marketEstimate = std::max(quotation, median);
 
-		// Fourchette brute.
+		// Fourchette brute : minimum = cote ; conseillee = marche + bid.bargainShare x (valeur - marche) si
+		// bonne affaire, sinon la valeur juste ; maximum = valeur x (1 + bid.maxOverFair x agressivite).
 		range.minimum = static_cast<int>(quotation);
 		range.recommended = range.fairValue >= quotation;
 
@@ -254,7 +265,8 @@ std::vector<WMPGBidRange> WMPGValuePricingModel::Price(const WMPGPricingInput& i
 
 		range.maximum = std::max(range.maximum, range.target);
 
-		// Plafond du tour : budget restant - reserve pour les autres places obligatoires.
+		// Plafond du tour : budget restant - reserve pour les autres places obligatoires (le joueur remplit
+		// lui-meme une place de son poste : on retire la plus chere des places reservees de ce poste).
 		const double reserveForOthers = totalReserve - (needed[position] > 0 ? lastReservedSlot[position] : 0.0);
 		const int spendable = static_cast<int>(std::floor(mercato.remainingBudget - reserveForOthers));
 

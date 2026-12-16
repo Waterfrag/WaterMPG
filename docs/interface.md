@@ -1,0 +1,489 @@
+# WaterMPG – Guide de l'interface
+
+WaterMPG est une aide à la décision pour MPG (Mon Petit Gazon) : préparation du mercato,
+préparation de la composition de chaque journée, suivi du match en direct et analyse a
+posteriori (post mortem). **L'application ne modifie jamais rien sur MPG** : elle lit les
+données (API MPG, statistiques publiques, ClubElo) et propose ; les enchères et les compos
+sont à reporter à la main dans l'application MPG.
+
+---
+
+## 1. Démarrage et connexion
+
+### Token MPG
+Au premier lancement, seule la fenêtre **« Token MPG »** est affichée.
+
+- Coller le token d'authentification MPG dans le champ *Token*, puis **Entrée** ou **Valider**.
+- La connexion est testée immédiatement en chargeant la liste de vos compétitions (appel
+  synchrone : l'interface est figée une à deux secondes).
+- En cas d'échec, le message d'erreur s'affiche sous le champ et le token n'est pas mémorisé.
+- En cas de succès, le token est enregistré dans `WaterMPGData/token.txt` (en clair) et
+  l'interface principale apparaît.
+
+Aux lancements suivants, la connexion est tentée automatiquement avec le token mémorisé ; la
+fenêtre de saisie ne réapparaît que si ce token est refusé (le message
+« Le token enregistré n'a pas permis de se connecter » indique alors la cause).
+
+Pour changer de token : supprimer `WaterMPGData/token.txt` (ou le remplacer) puis relancer.
+
+### Disposition des fenêtres
+Une fois connecté, les panneaux sont ancrés ainsi :
+
+| Zone | Panneaux |
+|---|---|
+| Gauche, haut | **Mes compétitions** |
+| Gauche, bas | **Paramètres** |
+| Centre (onglets) | **Mercato**, **Préparation du match**, **Match en direct**, **Post mortem**, **Post mortem - Match**, **Post mortem - Compos optimales**, **Post mortem - Statistiques** |
+| Droite, haut | **Joueur** |
+| Droite, bas | **Effectif optimal** |
+
+Les panneaux peuvent être déplacés / redockés librement. Menu **Affichage > Réinitialiser la
+disposition** pour revenir à la disposition d'origine. La position et l'état (maximisé) de la
+fenêtre principale sont retenus d'une session à l'autre.
+
+### Menus
+- **Fichier** : vide pour l'instant.
+- **Paramètres**
+  - *Recalcul automatique* : si coché, toute modification d'un paramètre ou du contexte de
+    ligue relance le calcul (même case que dans le panneau Paramètres).
+  - *Recalculer* : relance le pipeline (évaluation, cotation, effectif) sur les données chargées.
+  - *Recharger les paramètres* : relit `settings.json` (utile après une modification à la main)
+    puis recalcule.
+- **Affichage** : met au premier plan Mercato, Préparation du match, Match en direct, ou
+  l'onglet correspondant à l'**étape en cours de la ligue** ; ouvre les fenêtres post mortem
+  (elles sont fermables) ; réinitialise la disposition.
+
+---
+
+## 2. Charger une compétition : panneau « Mes compétitions »
+
+Le panneau propose trois façons de charger des données. Un seul chargement a lieu à la fois :
+un clic pendant un chargement est ignoré.
+
+### 2.1 Simulation sans ligue
+Choisir un championnat (Ligue 1, Premier League, Liga, Ligue 2, Serie A, Ligue des champions,
+Ligue Super) puis **Simuler**. Crée une ligue fictive sur les données publiques du
+championnat : utile pour préparer un mercato avant de créer ou rejoindre une ligue. Le
+contexte (nombre de coachs, budget, tour de mercato…) se règle ensuite dans l'onglet Mercato.
+Pas de préparation de match ni de live pour une simulation.
+
+### 2.2 Tournois : équipe optimale
+Pour les tournois à prix fixes, l'application cherche le meilleur effectif pour le budget, en
+respectant les contraintes du tournoi.
+
+- **Tournoi fictif** : championnat, *Budget* (18 à 2000), *Max par club* (0 = pas de limite),
+  puis **Simuler**. Tous les joueurs du championnat sont proposés au prix de leur cote, effectif
+  de 18 joueurs.
+- **Tournoi par identifiant** : saisir `mpg_tournament_...` puis **Calculer** (tournoi privé
+  ou déjà connu).
+- **Tournois publics** : **Afficher / Actualiser les tournois publics** liste les tournois
+  ouverts (nom, championnat, nombre de coachs, délai avant le début). Cliquer une ligne lance
+  le calcul pour ce tournoi ; l'infobulle rappelle son identifiant.
+
+### 2.3 Mes ligues et tournois
+Liste des compétitions de votre compte MPG (une tuile par ligue / tournoi). Cliquer une tuile
+la charge ; la compétition chargée reste surlignée. **Actualiser** recharge la liste ; en cas
+d'erreur, **Réessayer**.
+
+### 2.4 Ce qui se passe au chargement
+- Le chargement tourne en arrière-plan ; l'onglet **Mercato** affiche la progression
+  (étape en cours, barre) et un bouton **Annuler**. Les données précédentes restent en mémoire
+  jusqu'à l'arrivée des nouvelles.
+- Les réponses de l'API sont mises en cache dans `WaterMPGData/cache` ; un rechargement est
+  donc beaucoup plus rapide (option *Forcer le rafraîchissement* pour ignorer le cache, voir
+  Mercato).
+- À l'arrivée des données :
+  - les **corrections manuelles** du championnat sont réappliquées ;
+  - le pipeline est recalculé (évaluation + cotation, et en phase mercato l'effectif optimal en
+    arrière-plan) ;
+  - l'onglet de l'**étape en cours** est mis au premier plan : *Mercato* (mercato en cours ou
+    simulation), *Préparation du match* (saison en cours, prochaine journée à préparer),
+    *Match en direct* (journée en cours ou saison terminée) ;
+  - pour une vraie ligue ou un vrai tournoi, les fenêtres **post mortem** s'ouvrent et
+    l'analyse de la même compétition démarre (sauf si elle est déjà chargée).
+- En cas d'échec : message « Chargement impossible » en haut de l'onglet Mercato, avec
+  **Réessayer**.
+
+---
+
+## 3. Onglet « Mercato »
+
+### 3.1 En-tête
+Nom de la compétition et source des données. Pour un tournoi : rappel « prix fixes »,
+contraintes de l'organisateur et nombre de joueurs éligibles.
+
+### 3.2 Contexte de la ligue et du mercato (section repliable)
+Valeurs lues sur MPG, **modifiables** pour simuler ou corriger. La modification est prise en
+compte à la fin de la saisie (et relance le calcul si le recalcul automatique est actif).
+
+| Champ | Effet |
+|---|---|
+| Coachs | Nombre de coachs : concurrence au mercato, durée de la ligue. |
+| Budget initial | Budget de départ de chaque coach. |
+| Tour de mercato | Influence l'agressivité des mises conseillées. |
+| Budget restant | Plafond des mises, moins la réserve nécessaire pour compléter l'effectif minimal. |
+| 1re journée / Dernière journée | Journées réelles couvertes par la compétition (playoffs compris) ; le nombre de journées et de playoffs est affiché. |
+| Effectif minimal G / D / M / A | Nombre minimal de joueurs par poste. |
+
+Sont aussi affichés : joueurs déjà dans votre effectif, joueurs pris par d'autres coachs.
+
+Boutons et options :
+- **Restaurer les valeurs chargées** : annule toutes les modifications du contexte.
+- **Forcer le rafraîchissement** : le prochain chargement ignore le cache local.
+- **Détail match par match** : une requête par joueur (lent au premier chargement, puis en
+  cache) ; titularisations et notes récentes plus précises, tireurs de penaltys.
+- **Recharger** : recharge la compétition avec ces options.
+- **Avertissements (n)** : problèmes rencontrés au chargement (données manquantes…).
+
+### 3.3 Filtres
+Poste (tous / G / D / M / A), recherche texte (nom ou club), et cases :
+- *Disponibles* : masque les joueurs déjà achetés par d'autres coachs ;
+- *Recommandés* : masque les joueurs dont la valeur estimée est inférieure à la cote ;
+- *Effectif optimal* : seulement les joueurs de l'effectif proposé.
+Le nombre de joueurs affichés est indiqué à droite.
+
+### 3.4 Tableau des joueurs
+Toutes les colonnes sont triables (clic sur l'en-tête), redimensionnables, réordonnables et
+masquables (clic droit sur l'en-tête). Les deux premières colonnes restent visibles au
+défilement horizontal. Cliquer une ligne sélectionne le joueur (panneau **Joueur**). Les
+joueurs pris par d'autres coachs ou hors budget sont grisés.
+
+| Colonne | Signification |
+|---|---|
+| (statut) | *Possédé* (dans votre effectif), *Cible* (dans l'effectif optimal), *Pris* (acheté par un autre coach). |
+| Joueur, Club | |
+| Poste | Poste MPG (G/D/M/A) et poste détaillé entre parenthèses. |
+| État | Statut MPG s'il n'est pas disponible : blessé, absent (rouge), suspendu, incertain (orange). Tient compte des corrections manuelles. |
+| Cote | Cote MPG (mise minimale). |
+| Note | Note de l'évaluateur (tri par défaut). Avec l'évaluateur « Points de match attendus », c'est le gain de points de match par journée ; avec « Critères pondérés », une note 0–100. |
+| Titu. | Probabilité d'être titulaire. |
+| Buts att. | Buts attendus sur la période. |
+| Note MPG | Note MPG moyenne attendue (« - » si inconnue). |
+| Calend. | Facteur calendrier (> 1 : calendrier favorable). |
+| Fiab. | Fiabilité des données (volume de matchs observés). |
+| Min / Cible / Max | Fourchette de mise conseillée (jamais sous la cote). |
+| Valeur | Valeur estimée du joueur pour votre effectif. |
+| Marché | Prix de marché estimé (ce que les autres coachs paieraient). |
+| Commentaire | Explication courte de la recommandation. |
+
+---
+
+## 4. Panneau « Effectif optimal »
+
+Effectif proposé par l'optimiseur d'effectif (onglet *Effectif* des Paramètres). Le calcul
+tourne en arrière-plan : en phase mercato il est relancé à chaque recalcul ; une fois la
+saison lancée (ou pour un tournoi rejoint), seulement à la demande.
+
+- **Optimiser** : relance le calcul (un clic pendant un calcul le relance à son retour).
+  *Optimisation en cours…* s'affiche pendant le calcul.
+- **Copier les mises** : copie dans le presse-papiers la liste des joueurs à acheter
+  (poste, nom, club, mise), pour la formation affichée.
+- Messages de l'optimiseur (contraintes impossibles…) en orange.
+
+**Classement des formations** (optimiseur « Formations simulées ») : une ligne par effectif
+candidat, cliquable pour afficher son détail.
+
+| Colonne | Signification |
+|---|---|
+| Formation | Libellé de l'effectif candidat ; *(retenu)* pour le premier. |
+| Pts / journée | Points de match attendus par journée, compte tenu des enchères perdues. Infobulle : courbe des issues des enchères (chaque tirage = enchères gagnées ou perdues, autres joueurs partis chez les adversaires), points si toutes les enchères sont remportées, nombre moyen d'enchères gagnées. |
+| = | À égalité avec le premier (écart inférieur au bruit de simulation). |
+| Coût | Total des mises. |
+| D / M / A | Crédits dépensés par ligne. |
+
+Puis le résumé (mises / budget, buts attendus des titulaires, nombre de joueurs et crédits
+par poste) et le **tableau de l'effectif** :
+
+| Colonne | Signification |
+|---|---|
+| Poste | |
+| (rôle) | *Possédé*, *Titulaire* ou *Banc*. |
+| Joueur, Club, Cote | Clic : sélection du joueur. |
+| Mise | Mise conseillée ; entre parenthèses la probabilité de remporter le joueur avec cette mise (enchères observées sur MPGStats). |
+| Max | Mise maximale ; infobulle : prix de marché, perte (en crédits) s'il nous échappe, joueur de repli. |
+| Note, Buts att. | Comme dans Mercato. |
+
+---
+
+## 5. Panneau « Joueur »
+
+Détail du joueur sélectionné dans n'importe quel tableau (Mercato, Effectif, Préparation,
+Live, Post mortem).
+
+- **En-tête** : nom, club, poste, cote ; statut MPG (ou *Statut corrigé*), *Poste corrigé* le
+  cas échéant ; *Déjà dans l'effectif*, *Acheté par un autre coach* ou *Dans l'effectif
+  optimal* ; notes de l'évaluateur.
+- **Synthèse** : note (barre), titularisation, buts attendus, note MPG, calendrier, fiabilité ;
+  matchs exclus du calcul de titularisation (blessure, suspension) ; mise min / cible / max,
+  valeur estimée, prix de marché, commentaire.
+- **Décomposition de la note** :
+  - évaluateur « Points de match attendus » : une ligne par contribution (en points de match
+    par journée, même unité pour tous les postes) ;
+  - évaluateur « Critères pondérés » : tableau Critère / Valeur brute / Niveau (normalisé par
+    poste) / Poids / Points (contribution à la note avant pénalité d'incertitude).
+- **Statistiques** : saison en cours et précédente (matchs du club, joués, titulaire, buts,
+  passes, note moyenne), puis les derniers matchs (adversaire, titulaire / remplaçant / absent,
+  note, buts).
+- **Calendrier de la période** : adversaires des journées couvertes par la ligue ; les
+  journées sans adversaire connu sont comptées comme neutres.
+
+### Corrections manuelles
+Section **Corrections manuelles (n)** (ouverte d'office si le joueur en a). Elles servent à
+corriger les données MPG (statut ou poste) quand MPG est en retard ou se trompe.
+
+- Rappel du championnat, de la **journée de référence** et des valeurs MPG du joueur.
+- **Tableau des corrections du joueur** : information (statut / poste), valeur, journées
+  couvertes, case **Forcée**, état (*Appliquée*, *Ignorée : MPG dit …*, *Hors Jn*,
+  *Remplacée par une plus récente* ; infobulle : date de saisie), bouton **Supprimer**.
+- **Nouvelle correction** : Statut ou Poste, valeur, *de J* … *à J* (0 = jusqu'à nouvel ordre),
+  *Forcée*, **Ajouter**.
+  - *Non forcée* : la correction s'efface d'elle-même dès que MPG change d'avis sur ce joueur
+    (vous êtes prévenu par un message orange).
+  - *Forcée* : toujours appliquée.
+- Les journées sont celles du championnat réel (Ligue Super : journées de la compétition).
+- **Toutes les corrections du championnat** : liste cliquable (sélectionne le joueur).
+
+Effet d'une correction : enregistrement immédiat, réapplication aux données, recalcul du
+pipeline, nouveau calcul de la compo dans *Préparation du match*. Le post mortem signale
+« Corrections modifiées depuis l'analyse » avec un bouton **Relancer l'analyse**.
+
+---
+
+## 6. Onglet « Préparation du match »
+
+Disponible pour une vraie ligue ou un tournoi (pas pour une simulation). Prépare la compo et
+le choix du bonus de la **prochaine journée** par simulation Monte Carlo (optimiseur de compo,
+réglages dans *Paramètres > Composition*).
+
+### 6.1 En-tête
+Étape de la ligue ; journée MPG et journée réelle ; affiche (domicile / extérieur) ; nombre de
+journées restantes ; règle d'égalité de buts MPG (équipe à domicile ou attaquant) ; bonus
+disponibles et leur stock. Sans match à préparer : « La saison n'a pas commencé », « Saison
+terminée » ou « Prochain match introuvable ».
+
+### 6.2 Calcul
+- Le calcul démarre automatiquement à la première ouverture de l'onglet après un chargement
+  ou une correction manuelle. Après une modification des réglages, il faut cliquer
+  **Calculer la compo**.
+- *Calcul en cours…* et **Annuler** pendant le calcul.
+- **Copier la compo** : copie la compo affichée dans l'onglet *Compo* (titulaires par poste
+  avec capitaine, banc, remplacements tactiques, bonus) en texte, pour la reporter sur MPG.
+- Nombre de simulations et durée ; avertissements de l'optimiseur en orange.
+
+### 6.3 Recommandation
+- **Compo recommandée** : formation, bonus (et sa cible) ou *sans bonus* ; points attendus
+  (ou, en tournoi à élimination directe, probabilité de qualification = victoire + ½ nul),
+  probabilités V / N / D et buts pour / contre.
+- **Compo enregistrée sur MPG** : la même évaluation pour la compo actuellement enregistrée.
+  Si elle utilise un bonus, comparaison *à bonus égal* (enregistrée sans bonus, recommandée
+  sans bonus, recommandée avec ce bonus) : la recommandée peut garder le bonus pour plus tard.
+
+**Infobulle des points attendus** (partout dans cet onglet) : courbe des matchs simulés.
+Abscisse = écart de buts (une barre par écart), ordonnée = nombre de simulations. La moyenne,
+la médiane et les centiles 20 % / 80 % portent sur la *note du match* = écart de buts + écart de
+moyenne d'équipe / 4 (limité à ±0,45, pour départager deux matchs au même écart sans
+l'inverser). Fond rouge : défaite, vert : victoire, entre les deux : nul ; les parts D / N / V
+sont écrites en haut de chaque zone.
+
+### 6.4 Onglets
+- **Compo** : choix de la formation affichée (boutons radio ; la recommandée par défaut, les
+  autres formations affinées), avec son évaluation sans bonus et l'écart avec la recommandée.
+  Tableaux *Titulaires* et *Banc* :
+
+  | Colonne | Signification |
+  |---|---|
+  | Poste | Poste du créneau (titulaires) ou du joueur (banc). |
+  | Joueur | « (vide : Rotaldo) » si créneau vide. Clic : sélection. |
+  | Club, Affiche | Club et adversaire réel (vs = domicile, @ = extérieur). |
+  | Statut | Statut MPG s'il n'est pas disponible. |
+  | Joue | Probabilité d'avoir une note (vert ≥ 75 %, orange ≥ 40 %, rouge sinon). |
+  | Note att. | Note MPG attendue s'il joue. |
+  | Buts att. | Buts attendus (probabilité de jouer comprise). |
+  | Rôle | Capitaine, McDo+, Rempl. tactique. |
+
+  Puis la liste des **remplacements tactiques** (« X remplace Y si sa note est inférieure à … »).
+- **Bonus** : évaluation sans bonus, puis une ligne par bonus disponible : stock, cible,
+  points attendus (infobulle : courbe), **Gain** (par rapport à sans bonus), **Gain requis**
+  (ce que le bonus rapporterait en le gardant pour les matchs suivants, décoté, et au moins le
+  gain minimum), V / N / D, gains estimés aux matchs suivants, verdict (*Recommandé*,
+  *À garder pour plus tard*, commentaire). Le bonus conseillé est celui qui dépasse le plus son
+  gain requis.
+- **Formations** : chaque formation testée (points attendus avec courbe en infobulle,
+  V / N / D, buts pour / contre). Les formations marquées `*` ont été affinées (échanges de
+  joueurs, remplacements tactiques) : cliquer pour voir leur compo dans l'onglet *Compo*.
+- **Effectif** : prévisions de tous vos joueurs (tableau triable, redimensionnable en hauteur) :
+  poste, club, affiche (« ne joue pas »), statut, probabilité de jouer, note attendue
+  (infobulle : distribution simulée de ses notes), buts attendus et **Impact** :
+  - titulaire : points attendus perdus si on le remplaçait par la meilleure alternative ;
+  - autre joueur : points gagnés / perdus en l'alignant à la place du titulaire le plus
+    favorable (orange si positif : écart dans le bruit ou alternative non testée).
+
+  Cliquer un joueur affiche **« Pourquoi X ? »** : verdict (titulaire, équivalent dans le bruit,
+  remplaçant…), rôle dans les remplacements tactiques, détail de la probabilité de jouer
+  (saison, saison précédente, derniers matchs, statut MPG, retour de blessure / suspension) et
+  de la note attendue (moyenne lissée, buts, forme récente, score attendu du match réel et
+  sensibilité de la note au score, effet domicile / extérieur).
+- **Adversaire** : compo probable de l'adversaire (formation de son dernier match ou déduite de
+  son effectif) et prévisions de son effectif.
+- **Compo MPG actuelle** : la compo enregistrée sur MPG (titulaires, banc, remplacements).
+
+---
+
+## 7. Onglet « Match en direct »
+
+Suit le match MPG de la journée en cours (ou le dernier match joué), recalculé par le moteur
+de match de WaterMPG à partir des notes réelles.
+
+- **Rafraîchir** : recharge le détail du match depuis MPG (en arrière-plan). Pendant un match
+  non terminé : **Auto** (rafraîchissement automatique) toutes les *s* secondes (15 s minimum,
+  60 s par défaut). Le rafraîchissement automatique n'a lieu que si l'onglet est visible.
+  Heure de la dernière mise à jour ou *Mise à jour…* ; erreur réseau en rouge.
+- **Score** : journée, état (À venir, En cours, Terminé), score calculé. *Score provisoire* tant
+  que des joueurs n'ont pas de note. Comparaison avec le score affiché par MPG : en direct, MPG
+  ne compte que les buts réels des titulaires ; une fois le match terminé, le score officiel est
+  comparé au calcul (orange s'il diffère).
+- **Une table par équipe** (côte à côte si la fenêtre est large) : en-tête avec formation,
+  moyenne d'équipe, bonus effectif (*volé par Miroir*) ou *perdu* ; ligne de buts (réels, MPG,
+  CSC concédés dont Rotaldos, buts adverses annulés par Arrêt MPG ou Valise).
+
+  | Colonne | Signification |
+  |---|---|
+  | Poste | |
+  | Joueur | (C) = capitaine ; Rotaldo en rouge. Clic : sélection. |
+  | Note | Note MPG (« … » : pas encore notée) ; vert ≥ 7, orange < 5, rouge < 4. |
+  | Bonus | Total des bonus ; infobulle : défense, capitaine, bonus joué, changement de poste. |
+  | Finale | Note après bonus. |
+  | Buts | Buts réels (et buts annulés). |
+  | But MPG | *BUT MPG*, *annulé*, ou lignes adverses franchies / à franchir. |
+  | Info | Origine (remplaçant, remplacement tactique ou live, Rotaldo), joueur remplacé, minute de jeu si en cours. |
+- **Déroulement** : événements du match (remplacements, buts MPG, bonus…).
+- **Matchs réels** : nombre de matchs réels de la journée terminés.
+
+---
+
+## 8. Panneau « Paramètres »
+
+- **Recalcul automatique**, **Recalculer** (et durée du dernier calcul), dernière erreur du
+  moteur.
+- Un onglet par étape du pipeline, avec le choix du module s'il y en a plusieurs, sa
+  description, **Valeurs par défaut** et ses paramètres :
+  - **Évaluation** : *Points de match attendus* (défaut) ou *Critères pondérés* ;
+  - **Cotation** : *Valeur au-dessus du remplaçant* ;
+  - **Effectif** : *Formations simulées* (défaut : effectifs candidats départagés par simulation
+    de matchs) ou *Sac à dos par poste + diversification* ;
+  - **Composition** : *Simulation Monte Carlo* (optimiseur de compo : préparation du match,
+    formations simulées de l'effectif, post mortem).
+- Édition des paramètres : groupes repliables ; certains groupes sont présentés en tableau
+  (ligne × colonne). Survoler un paramètre affiche son explication et sa valeur par défaut.
+  **Ctrl+clic** pour saisir une valeur au clavier, **double clic droit** pour revenir à la
+  valeur par défaut. La valeur est prise en compte en fin de saisie (relâchement du curseur).
+- **Fichier** : chemin de `settings.json`, **Recharger le fichier**, **Tout remettre par défaut**
+  (avec confirmation), chemin du cache.
+
+Une modification est sauvegardée immédiatement et relance le pipeline mercato (si recalcul
+automatique). La compo de *Préparation du match* n'est pas recalculée automatiquement
+(bouton *Calculer la compo*) ; le post mortem utilise les réglages de compo au moment où son
+analyse démarre.
+
+---
+
+## 9. Post mortem
+
+Analyse a posteriori des journées terminées : qu'aurait donné une autre compo ? Lecture seule.
+Les quatre fenêtres partagent la même compétition et la même journée sélectionnée. Elles
+s'ouvrent au chargement d'une vraie ligue / d'un vrai tournoi, et peuvent être rouvertes depuis
+le menu **Affichage**.
+
+Chargement et analyse tournent en arrière-plan ; les journées apparaissent au fur et à mesure
+(les plus récentes d'abord). L'analyse se fait en deux temps :
+1. compo réelle rejouée et compos optimales de chaque formation (rapide) ;
+2. si *Comparer à l'optimiseur de compo* est coché : compo que l'optimiseur aurait recommandée
+   la veille de chaque journée (lent la première fois : chargement du détail de tous les joueurs
+   du championnat et de l'historique ClubElo, puis cache).
+
+### 9.1 Fenêtre « Post mortem »
+- **Source** : saisir un *code ligue* (ex. `URXNFKHM`, ou un identifiant `mpg_league_…` /
+  `mpg_division_…` / `mpg_tournament_…`) puis **Charger** ou Entrée ; ou **Compétition chargée**
+  pour analyser la compétition ouverte dans l'application. Barre de progression et **Annuler**
+  pendant le chargement ; erreur en rouge.
+  Votre équipe est reconnue d'après vos compétitions MPG ; sinon choisir l'équipe à analyser.
+- **Équipe analysée** : n'importe quelle équipe de la compétition (« (vous) » = la vôtre) ;
+  changer d'équipe recharge l'analyse.
+- Options (relancent l'analyse) :
+  - *Compos optimales avec le bonus joué* : les compos optimales gardent le bonus réellement
+    utilisé (McDo+ re-ciblé sur le meilleur titulaire) ; décoché : sans bonus.
+  - *Comparer à l'optimiseur de compo* : voir ci-dessus. Données, effectifs de l'époque ;
+    seul bonus disponible : celui réellement joué ; compo rejouée avec les notes réelles (banc et
+    remplacements compris).
+  - *Statuts MPG de l'époque* : l'optimiseur tient compte des blessures / suspensions / absences
+    publiées par MPG pour chaque journée (listes parfois incomplètes : compléter avec des
+    corrections manuelles) ; décoché : tous disponibles. Les corrections manuelles s'appliquent
+    dans les deux cas.
+- *Corrections modifiées depuis l'analyse* + **Relancer l'analyse** si des corrections ont été
+  modifiées entre-temps.
+- **Tableau des journées** (la plus récente en haut ; clic = sélection de la journée) :
+
+  | Colonne | Signification |
+  |---|---|
+  | Journée / Réelle | Journée MPG et journée du championnat réel. |
+  | Adversaire | « pas de match » si l'équipe n'a pas joué. |
+  | Score, Pts, Moyenne | Score recalculé de la compo réelle, points (3/1/0, coloré), moyenne d'équipe. |
+  | Optimiseur, Pts optim. | Compo de l'optimiseur : formation, score, moyenne, points ; infobulle : prévision de l'optimiseur la veille (courbe des matchs simulés, résultat réel marqué en rouge, part des simulations en dessous). |
+  | Meilleure compo, Pts possibles | Meilleure compo optimale a posteriori. |
+
+- **Avertissements** (données incomplètes).
+- **Détail de la journée sélectionnée** sous le tableau : compo réelle, compo optimale et compo
+  de l'optimiseur (côte à côte si la place le permet), chacune avec score, explications et les
+  tables d'équipes du match rejoué (mêmes colonnes que *Match en direct*). Pour la compo de
+  l'optimiseur : prévision, joueurs qu'il considérait indisponibles, et ce qu'ont donné ses
+  **remplacements tactiques prévus** (effectué, non déclenché, titulaire sans note, remplaçant
+  sans note, remplaçant déjà entré…).
+
+### 9.2 Fenêtre « Post mortem - Match »
+Détail d'un match passé pour la journée sélectionnée. Combo **Compo** : compo réelle, compo de
+l'optimiseur ou une compo optimale par formation. Affiche le score rejoué (et le score MPG
+officiel pour la compo réelle), les explications et les deux équipes avec leur déroulement.
+Les compos optimales sont rejouées avec les notes réelles contre la compo finale de
+l'adversaire ; « Rotaldo(s) » signale une formation sans assez de joueurs notés à un poste.
+
+### 9.3 Fenêtre « Post mortem - Compos optimales »
+Pour la journée sélectionnée :
+- résumé optimiseur / optimal / compo réelle ;
+- **tableau des compos** : compo réelle, compo de l'optimiseur, meilleure compo de chaque
+  formation (`*` = la meilleure, *(Rotaldo)* si incomplète) avec score, différence de buts,
+  moyenne, points et titulaires ((C) capitaine, (+1) cible du McDo+). La compo optimale est celle
+  qui maximise la différence de buts contre l'adversaire réel, puis la moyenne d'équipe. Clic :
+  détail dans *Post mortem - Match* ;
+- **contre chaque coach de la journée** : chaque compo jouée contre la compo finale de chaque
+  coach (même côté du terrain que le vrai match ; `*` = adversaire réel ; couleur = points),
+  points moyens et bilan V / N / D.
+
+### 9.4 Fenêtre « Post mortem - Statistiques »
+Bilan sur toutes les journées analysées.
+- *Comparer à tous les coachs de chaque journée* : chaque compo est jouée contre la compo finale
+  de chaque coach (moyenne par journée) ; décoché : seulement contre l'adversaire réel.
+- Résumé : sur les journées où l'optimiseur a été calculé, points de l'optimiseur, de la compo
+  réelle et de l'optimal a posteriori (et pourcentage de l'optimal), écart à l'optimal par match.
+- Tableau : compo réelle, compo de l'optimiseur, meilleure formation a posteriori (choisie
+  journée par journée), puis chaque formation fixe (`*` = formation fixe qui aurait rapporté le
+  plus). Colonnes : journées, points par match, total, % V / N / D, buts pour / contre par match,
+  différence, moyenne d'équipe.
+- **Points par journée** (repliable) : points de chaque compo à chaque journée.
+
+---
+
+## 10. Persistance et emplacement des données
+
+Toutes les données sont dans le dossier **`WaterMPGData`**, à côté de l'exécutable :
+
+| Fichier / dossier | Contenu |
+|---|---|
+| `token.txt` | Token MPG mémorisé (en clair). Supprimer pour forcer une nouvelle saisie. |
+| `settings.json` | Paramètres de tous les modules (évaluation, cotation, effectif, composition) et module sélectionné. Sauvegardé à chaque modification ; rechargeable depuis le menu ou l'onglet *Fichier*. |
+| `corrections/championnat_<id>.json` | Corrections manuelles par championnat. |
+| `cache/` | Réponses brutes de l'API MPG et des sources de statistiques (accélère les rechargements, consultable pour diagnostic). *Forcer le rafraîchissement* l'ignore au prochain chargement. |
+| `window.ini` | Position, écran et état maximisé de la fenêtre principale. |
+
+La disposition des panneaux ImGui est enregistrée dans `imgui.ini` (dossier de travail de
+l'application). Ne sont **pas** conservés d'une session à l'autre : la compétition chargée, les
+filtres du mercato, le contexte de ligue modifié, l'onglet sélectionné des fenêtres.

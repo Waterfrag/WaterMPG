@@ -1,8 +1,8 @@
 #pragma once
 
-#include <string>
-
-class WMPGTeam;
+// WMPGPlayerPosition : poste MPG d'un joueur, utilise dans tout le pipeline (sert aussi d'indice
+// des tableaux par poste, voir WMPGPositionIndex). Les donnees des joueurs elles-memes sont dans
+// WMPGMercatoData.h (WMPGPlayerProfile, WMPGClubProfile, WMPGFixture).
 
 enum class WMPGPlayerPosition
 	{
@@ -10,24 +10,4 @@ enum class WMPGPlayerPosition
 	Defender,
 	Midfielder,
 	Forward
-	};
-
-class WMPGPlayer
-	{
-	public:
-		WMPGPlayer() = default;
-		WMPGPlayer(const std::string& name, WMPGPlayerPosition position, WMPGTeam* team);
-
-		const std::string& GetName() const { return m_name; }
-		WMPGPlayerPosition GetPosition() const { return m_position; }
-		WMPGTeam* GetTeam() const { return m_team; }
-
-		void SetName(const std::string& name) { m_name = name; }
-		void SetPosition(WMPGPlayerPosition position) { m_position = position; }
-		void SetTeam(WMPGTeam* team) { m_team = team; }
-
-	private:
-		std::string m_name;
-		WMPGPlayerPosition m_position = WMPGPlayerPosition::Goalkeeper;
-		WMPGTeam* m_team = nullptr;
 	};

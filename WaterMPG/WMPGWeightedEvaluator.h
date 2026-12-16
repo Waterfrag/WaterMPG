@@ -1,6 +1,7 @@
 #pragma once
 
-// Evaluateur par defaut : somme ponderee de criteres normalises par poste.
+// Evaluateur "criteres ponderes" (l'evaluateur par defaut est WMPGMatchPointsEvaluator) : somme ponderee
+// de criteres normalises par poste. Note sans unite, propre a chaque poste (positionNeutral = false).
 //
 //   donnees -> metriques (WMPGEvaluationContext) -> criteres -> normalisation par poste
 //           -> moyenne ponderee (poids critere x poste) -> penalite d'incertitude -> note 0..100

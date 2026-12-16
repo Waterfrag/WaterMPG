@@ -9,15 +9,54 @@
 #include <string>
 #include <utility>
 
+namespace
+	{
+	// Championnats proposes pour les simulations (id MPG, nom affiche).
+	struct Championship { int id; const char* name; };
+	const Championship CHAMPIONSHIPS[] =
+		{
+			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }, { 7, "Ligue Super" }
+		};
+
+	const char* ChampionshipName(int id)
+		{
+		for (const Championship& championship : CHAMPIONSHIPS)
+			if (championship.id == id)
+				return championship.name;
+		return "?";
+		}
+
+	// Combo de choix du championnat ; index : position dans CHAMPIONSHIPS.
+	void ChampionshipCombo(const char* id, int& index)
+		{
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+		if (ImGui::BeginCombo(id, CHAMPIONSHIPS[index].name))
+			{
+			for (int i = 0; i < IM_ARRAYSIZE(CHAMPIONSHIPS); ++i)
+				if (ImGui::Selectable(CHAMPIONSHIPS[i].name, i == index))
+					index = i;
+			ImGui::EndCombo();
+			}
+		}
+
+	std::string FormatDelay(long long seconds)
+		{
+		if (seconds < 0) return "-";
+		if (seconds < 3600) return "dans " + std::to_string(seconds / 60) + " min";
+		if (seconds < 86400) return "dans " + std::to_string(seconds / 3600) + " h";
+		return "dans " + std::to_string(seconds / 86400) + " j " + std::to_string(seconds % 86400 / 3600) + " h";
+		}
+	}
+
 WMPGDashboardWindow::WMPGDashboardWindow(WMPGClient& client)
 	: Water::WUIPanel("DashboardPanel", "Mes competitions", false),
 	m_client(client)
 	{
 	}
 
+// Synchrone : bloque l'interface le temps de la requete (connexion, bouton Actualiser).
 bool WMPGDashboardWindow::Load()
 	{
-	m_loading = true;
 	m_error.clear();
 	m_competitions.clear();
 
@@ -34,72 +73,35 @@ bool WMPGDashboardWindow::Load()
 		m_error = "Une erreur inconnue est survenue lors du chargement des compétitions.";
 		}
 
-	m_loading = false;
-
 	return m_error.empty();
 	}
 
+// Simulation d'un mercato de ligue sans ligue reelle : competition fictive "simulation_<id>",
+// sans division ni token requis (donnees publiques) ; le contexte se regle dans Mercato.
 void WMPGDashboardWindow::DrawSimulation()
 	{
-	struct Championship { int id; const char* name; };
-	static const Championship championships[] =
-		{
-			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }, { 7, "Ligue Super" }
-		};
-
 	ImGui::Spacing();
 	ImGui::SeparatorText("Simulation sans ligue");
 	ImGui::TextDisabled("Donnees publiques uniquement ; contexte a regler dans Mercato.");
 
-	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-	if (ImGui::BeginCombo("##SimulationChampionship", championships[m_simulationChampionship].name))
-		{
-		for (int i = 0; i < IM_ARRAYSIZE(championships); ++i)
-			if (ImGui::Selectable(championships[i].name, i == m_simulationChampionship))
-				m_simulationChampionship = i;
-		ImGui::EndCombo();
-		}
+	ChampionshipCombo("##SimulationChampionship", m_simulationChampionship);
 
 	ImGui::SameLine();
 
 	if (ImGui::Button("Simuler") && m_competitionSelectedCallback)
 		{
+		const Championship& championship = CHAMPIONSHIPS[m_simulationChampionship];
 		WMPGCompetition competition;
 		competition.type = WMPGCompetitionType::League;
-		competition.id = "simulation_" + std::to_string(championships[m_simulationChampionship].id);
-		competition.name = std::string("Simulation ") + championships[m_simulationChampionship].name;
-		competition.championshipId = championships[m_simulationChampionship].id;
+		competition.id = "simulation_" + std::to_string(championship.id);
+		competition.name = std::string("Simulation ") + championship.name;
+		competition.championshipId = championship.id;
 
 		m_competitionSelectedCallback(competition);
 		}
 	}
 
-namespace
-	{
-	const char* ChampionshipName(int id)
-		{
-		switch (id)
-			{
-			case 1: return "Ligue 1";
-			case 2: return "Premier League";
-			case 3: return "Liga";
-			case 4: return "Ligue 2";
-			case 5: return "Serie A";
-			case 6: return "Ligue des champions";
-			case 7: return "Ligue Super";
-			default: return "?";
-			}
-		}
-
-	std::string FormatDelay(long long seconds)
-		{
-		if (seconds < 0) return "-";
-		if (seconds < 3600) return "dans " + std::to_string(seconds / 60) + " min";
-		if (seconds < 86400) return "dans " + std::to_string(seconds / 3600) + " h";
-		return "dans " + std::to_string(seconds / 86400) + " j " + std::to_string(seconds % 86400 / 3600) + " h";
-		}
-	}
-
+// Appel synchrone (bouton) : liste des tournois publics ouverts.
 void WMPGDashboardWindow::LoadPublicTournaments()
 	{
 	m_tournamentError.clear();
@@ -128,20 +130,8 @@ void WMPGDashboardWindow::DrawTournaments()
 		};
 
 	// Simulation sur un championnat : reglages d'un tournoi public type, prix = cote.
-	struct Championship { int id; const char* name; };
-	static const Championship championships[] =
-		{
-			{ 1, "Ligue 1" }, { 2, "Premier League" }, { 3, "Liga" }, { 4, "Ligue 2" }, { 5, "Serie A" }, { 6, "Ligue des champions" }, { 7, "Ligue Super" }
-		};
-
-	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-	if (ImGui::BeginCombo("##TournamentChampionship", championships[m_tournamentChampionship].name))
-		{
-		for (int i = 0; i < IM_ARRAYSIZE(championships); ++i)
-			if (ImGui::Selectable(championships[i].name, i == m_tournamentChampionship))
-				m_tournamentChampionship = i;
-		ImGui::EndCombo();
-		}
+	// L'id encode les reglages : changer budget ou limite par club donne une autre competition.
+	ChampionshipCombo("##TournamentChampionship", m_tournamentChampionship);
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
 	ImGui::InputInt("Budget##TournamentBudget", &m_tournamentBudget, 0);
@@ -154,7 +144,7 @@ void WMPGDashboardWindow::DrawTournaments()
 	ImGui::SameLine();
 	if (ImGui::Button("Simuler##Tournament"))
 		{
-		const Championship& championship = championships[m_tournamentChampionship];
+		const Championship& championship = CHAMPIONSHIPS[m_tournamentChampionship];
 		WMPGCompetition tournament;
 		tournament.type = WMPGCompetitionType::Tournament;
 		tournament.id = "simulation_tournament_" + std::to_string(championship.id) + "_" + std::to_string(m_tournamentBudget) + "_" + std::to_string(m_tournamentPlayersByClub);
@@ -231,12 +221,6 @@ void WMPGDashboardWindow::DrawContent()
 	DrawTournaments();
 	ImGui::Spacing();
 	ImGui::SeparatorText("Mes ligues et tournois");
-
-	if (m_loading)
-		{
-		ImGui::TextUnformatted("Chargement...");
-		return;
-		}
 
 	if (!m_error.empty())
 		{

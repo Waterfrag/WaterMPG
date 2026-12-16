@@ -119,38 +119,39 @@ void WMPGPlayerPanel::DrawContent()
 			ImGui::TextDisabled("Note = points de match que le joueur fait gagner par journee, meme unite pour tous les postes.");
 			}
 		else
-		{
-		double weightTotal = 0.0;
-		for (const WMPGCriterionScore& criterion : evaluation.breakdown) weightTotal += criterion.weight;
-
-		if (ImGui::BeginTable("##Breakdown", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 			{
-			ImGui::TableSetupColumn("Critere", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-			ImGui::TableSetupColumn("Valeur", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("Niveau (poste)", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-			ImGui::TableSetupColumn("Poids", ImGuiTableColumnFlags_WidthStretch, 0.8f);
-			ImGui::TableSetupColumn("Points", ImGuiTableColumnFlags_WidthStretch, 0.8f);
-			ImGui::TableHeadersRow();
+			// Note ponderee par criteres (0-100) : niveau normalise par poste x poids.
+			double weightTotal = 0.0;
+			for (const WMPGCriterionScore& criterion : evaluation.breakdown) weightTotal += criterion.weight;
 
-			for (const WMPGCriterionScore& criterion : evaluation.breakdown)
+			if (ImGui::BeginTable("##Breakdown", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 				{
-				if (criterion.weight <= 0.0) continue;
+				ImGui::TableSetupColumn("Critere", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+				ImGui::TableSetupColumn("Valeur", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				ImGui::TableSetupColumn("Niveau (poste)", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+				ImGui::TableSetupColumn("Poids", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+				ImGui::TableSetupColumn("Points", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+				ImGui::TableHeadersRow();
 
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(criterion.label.c_str());
-				ImGui::TableSetColumnIndex(1);
-				if (criterion.hasValue) ImGui::Text("%.3g", criterion.rawValue);
-				else ImGui::TextDisabled("n/d");
-				ImGui::TableSetColumnIndex(2); ImGui::ProgressBar(static_cast<float>(criterion.normalized), ImVec2(-FLT_MIN, 0.0f));
-				ImGui::TableSetColumnIndex(3); ImGui::Text("%.1f", criterion.weight);
-				ImGui::TableSetColumnIndex(4); ImGui::Text("%.1f", weightTotal > 0.0 ? 100.0 * criterion.weight * criterion.normalized / weightTotal : 0.0);
+				for (const WMPGCriterionScore& criterion : evaluation.breakdown)
+					{
+					if (criterion.weight <= 0.0) continue;
+
+					ImGui::TableNextRow();
+					ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(criterion.label.c_str());
+					ImGui::TableSetColumnIndex(1);
+					if (criterion.hasValue) ImGui::Text("%.3g", criterion.rawValue);
+					else ImGui::TextDisabled("n/d");
+					ImGui::TableSetColumnIndex(2); ImGui::ProgressBar(static_cast<float>(criterion.normalized), ImVec2(-FLT_MIN, 0.0f));
+					ImGui::TableSetColumnIndex(3); ImGui::Text("%.1f", criterion.weight);
+					ImGui::TableSetColumnIndex(4); ImGui::Text("%.1f", weightTotal > 0.0 ? 100.0 * criterion.weight * criterion.normalized / weightTotal : 0.0);
+					}
+
+				ImGui::EndTable();
 				}
 
-			ImGui::EndTable();
+			ImGui::TextDisabled("Points = contribution a la note avant penalite d'incertitude.");
 			}
-
-		ImGui::TextDisabled("Points = contribution a la note avant penalite d'incertitude.");
-		}
 		}
 
 	// --- Statistiques -------------------------------------------------------------
@@ -180,12 +181,13 @@ void WMPGPlayerPanel::DrawContent()
 			for (auto iterator = player.currentSeason.matches.rbegin(); iterator != player.currentSeason.matches.rend(); ++iterator)
 				{
 				const WMPGPlayerMatchStats& match = *iterator;
-				std::string rating = match.rating ? std::to_string(*match.rating).substr(0, 3) : "-";
+				char rating[16] = "-";
+				if (match.rating) std::snprintf(rating, sizeof(rating), "%.1f", *match.rating);
 
 				ImGui::BulletText("J%d %s %s : %s, note %s%s", match.gameweek, match.home ? "vs" : "@",
 					dataSet.GetClubName(match.opponentClubId).c_str(),
 					match.started ? "titulaire" : match.played ? "remplacant" : "absent",
-					rating.c_str(), match.goals > 0 ? (", " + std::to_string(match.goals) + " but(s)").c_str() : "");
+					rating, match.goals > 0 ? (", " + std::to_string(match.goals) + " but(s)").c_str() : "");
 				}
 			}
 		}
