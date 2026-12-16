@@ -26,13 +26,13 @@ WMPGMatchPointsEvaluator::WMPGMatchPointsEvaluator()
 
 	// Valeurs recalibrees par backtest (--modeltest evaluateur, championnat 4, 2026 : calibre sur J4-J10, valide sur J11-J15).
 	// Propres a cet evaluateur : l'evaluateur pondere garde les valeurs communes.
+	static const std::map<std::string, double> RECALIBRATED =
+		{
+		{ "club.shrinkMatches", 40.0 }, { "data.ratingShrinkMatches", 10.0 }, { "data.goalShrinkMatches", 15.0 },
+		{ "data.subAppearanceWeight", 0.5 }, { "data.recentStartWeight", 0.5 }, { "data.luckRemoval", 1.0 },
+		};
 	for (WMPGParameter& parameter : m_parameters.GetParameters())
 		{
-		static const std::map<std::string, double> RECALIBRATED =
-			{
-			{ "club.shrinkMatches", 40.0 }, { "data.ratingShrinkMatches", 10.0 }, { "data.goalShrinkMatches", 15.0 },
-			{ "data.subAppearanceWeight", 0.5 }, { "data.recentStartWeight", 0.5 }, { "data.luckRemoval", 1.0 },
-			};
 		if (const auto value = RECALIBRATED.find(parameter.id); value != RECALIBRATED.end())
 			parameter.value = parameter.defaultValue = value->second;
 		}
@@ -106,6 +106,11 @@ std::vector<WMPGPlayerEvaluation> WMPGMatchPointsEvaluator::Evaluate(const WMPGM
 
 		// Note hors buts (le but est compte a part), ajustee au calendrier defensif :
 		// des adversaires qui marquent peu font encaisser moins de buts, donc de meilleures notes.
+		//   buts encaisses evites par match = buts moyens x (1 - 1 / calendrier defensif),
+		//   note de base = note - points.ratingPerGoal x buts/match + points.conceded x buts evites.
+		// Points par journee = P(jouer) x [points.rating x (note de base - remplacant) + points.goal x buts/match x calendrier offensif].
+		// Gardien : buts ignores. Sans note connue, la note du remplacant est prise : la contribution de note
+		// se reduit alors au bonus de calendrier defensif moins la deduction des buts.
 		const double goals = keeper ? 0.0 : metrics.goalsPerMatch;
 		const double rating = metrics.rating.value_or(replacement);
 		const double calendarDefense = metrics.club.calendarDefense > 0.0 ? metrics.club.calendarDefense : 1.0;
@@ -130,7 +135,8 @@ std::vector<WMPGPlayerEvaluation> WMPGMatchPointsEvaluator::Evaluate(const WMPGM
 		evaluation.calendarFactor = metrics.calendarFactor;
 		evaluation.reliability = metrics.reliability;
 
-		// Score s'il joue, journee par journee : affiche de chaque match (neutre si inconnue).
+		// Score s'il joue (sans P(jouer)), journee par journee : affiche de chaque match (neutre si inconnue).
+		// Sert a la paire de gardiens de l'optimiseur sac a dos.
 		evaluation.firstGameweek = dataSet.league.firstGameweek;
 		for (int gameweek = dataSet.league.firstGameweek; gameweek <= dataSet.league.lastGameweek; ++gameweek)
 			{
