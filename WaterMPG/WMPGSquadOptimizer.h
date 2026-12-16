@@ -11,6 +11,7 @@
 #include "WMPGPricing.h"
 
 #include <array>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -75,6 +76,9 @@ struct WMPGOptimizerInput
 	const std::vector<WMPGPlayerEvaluation>& evaluations;  // Aligne sur dataSet.players.
 	const std::vector<WMPGBidRange>& bids;                  // Aligne sur dataSet.players.
 	const std::vector<bool>& available;                     // Aligne sur dataSet.players.
+	// Annulation demandee (fermeture de l'application) ; nullptr : jamais. Un optimiseur long la teste
+	// regulierement et leve une exception pour s'arreter ; un optimiseur rapide peut l'ignorer.
+	const std::atomic<bool>* cancelRequested = nullptr;
 	};
 
 class WMPGSquadOptimizer

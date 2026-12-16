@@ -16,6 +16,7 @@
 #include "WMPGLineupOptimizer.h"
 #include "WMPGSquadOptimizer.h"
 
+#include <atomic>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -53,6 +54,10 @@ class WMPGMercatoEngine
 	{
 	public:
 		WMPGMercatoEngine();
+		~WMPGMercatoEngine();           // Annule l'optimisation en cours et attend sa fin.
+
+		WMPGMercatoEngine(const WMPGMercatoEngine&) = delete;
+		WMPGMercatoEngine& operator=(const WMPGMercatoEngine&) = delete;
 
 		// --- Modules ---
 		WMPGModuleList<WMPGPlayerEvaluator>& GetEvaluators() { return m_evaluators; }
@@ -139,6 +144,7 @@ class WMPGMercatoEngine
 			std::vector<bool> available;
 			};
 		std::future<WMPGSquadPlan> m_optimization;
+		std::shared_ptr<std::atomic<bool>> m_optimizationCancel;   // Partage avec le calcul en cours.
 		bool m_optimizationRestart = false;     // Donnees ou reglages changes pendant le calcul : resultat perime, relancer.
 		bool m_optimizationStale = false;       // Jeu de donnees remplace pendant le calcul : resultat a jeter.
 		WMPGSquadPlan m_plan;

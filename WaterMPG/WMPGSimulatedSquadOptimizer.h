@@ -48,9 +48,13 @@ class WMPGSimulatedSquadOptimizer : public WMPGSquadOptimizer
 		const std::vector<Reference>& GetLastReferences() const { return m_lastReferences; }
 
 	private:
+		// Leve une exception si l'annulation du calcul en cours (Optimize) est demandee.
+		void ThrowIfCancelled() const;
+
 		WMPGSquadOptimizer& m_baseOptimizer;
 		WMPGKnapsackSquadOptimizer m_generator;     // Copie privee de l'optimiseur de base (calcul en arriere-plan).
 		WMPGLineupOptimizer& m_lineupOptimizer;
 		WMPGParameterSet m_parameters;
 		std::vector<Reference> m_lastReferences;
+		const std::atomic<bool>* m_cancel = nullptr;  // Annulation du calcul en cours (input.cancelRequested d'Optimize).
 	};

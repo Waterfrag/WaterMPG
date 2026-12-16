@@ -77,6 +77,18 @@ void WMPGMercatoEngine::SetDataSet(WMPGMercatoDataSet dataSet)
 		m_optimizationStale = true;
 	}
 
+WMPGMercatoEngine::~WMPGMercatoEngine()
+	{
+	// Sans cela, le destructeur du std::future attendrait la fin du calcul (plusieurs secondes,
+	// fenetre deja fermee). L'exception d'annulation est ignoree : plus personne n'attend le resultat.
+	if (m_optimizationCancel) m_optimizationCancel->store(true);
+	if (m_optimization.valid())
+		{
+		try { m_optimization.get(); }
+		catch (...) {}
+		}
+	}
+
 void WMPGMercatoEngine::ResetContextOverrides()
 	{
 	m_dataSet.league = m_loadedLeague;
@@ -365,10 +377,13 @@ void WMPGMercatoEngine::StartOptimization()
 	auto inputs = std::make_shared<OptimizationInputs>(OptimizationInputs{ m_dataSet, m_evaluations, m_bids, m_available });
 	WMPGSquadOptimizer* optimizer = &m_optimizers.Selected();
 
+	auto cancel = std::make_shared<std::atomic<bool>>(false);
+
 	m_optimizationRestart = false;
-	m_optimization = std::async(std::launch::async, [inputs, optimizer]()
+	m_optimizationCancel = cancel;
+	m_optimization = std::async(std::launch::async, [inputs, optimizer, cancel]()
 		{
-		return optimizer->Optimize({ inputs->dataSet, inputs->evaluations, inputs->bids, inputs->available });
+		return optimizer->Optimize({ inputs->dataSet, inputs->evaluations, inputs->bids, inputs->available, cancel.get() });
 		});
 	}
 

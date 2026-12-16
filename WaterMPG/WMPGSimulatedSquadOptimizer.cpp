@@ -9,6 +9,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <stdexcept>
 
 namespace
 	{
@@ -183,10 +184,12 @@ WMPGSimulatedSquadOptimizer::SimulationResult WMPGSimulatedSquadOptimizer::Simul
 			day.teams[me.id] = std::move(me);
 			day.teams[opponent.id] = std::move(opponent);
 
-			WMPGLineupInput lineupInput{ dataSet, day, nullptr };
+			ThrowIfCancelled();
+			WMPGLineupInput lineupInput{ dataSet, day, m_cancel };
 			lineupInput.quick = true;
 			lineupInput.simulations = simulations;
 			const WMPGLineupPlan lineup = m_lineupOptimizer.Optimize(lineupInput);
+			ThrowIfCancelled();   // Plan d'un calcul interrompu : incomplet.
 			if (!lineup.valid) continue;
 
 			result.points += match.weight * lineup.evaluation.expectedPoints;
@@ -201,9 +204,23 @@ std::string WMPGSimulatedSquadOptimizer::GetDescription() const
 		"en simulant des matchs contre des effectifs de reference : formation, remplacements et capitaine choisis a chaque journee.";
 	}
 
+void WMPGSimulatedSquadOptimizer::ThrowIfCancelled() const
+	{
+	if (m_cancel != nullptr && m_cancel->load())
+		throw std::runtime_error("Optimisation annulee.");
+	}
+
 WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& input)
 	{
 	const auto start = std::chrono::steady_clock::now();
+
+	// Annulation visible de Simulate pendant ce calcul seulement (le drapeau peut etre detruit ensuite).
+	struct CancelScope
+		{
+		const std::atomic<bool>*& target;
+		CancelScope(const std::atomic<bool>*& cancel, const std::atomic<bool>* value) : target(cancel) { target = value; }
+		~CancelScope() { target = nullptr; }
+		} cancelScope(m_cancel, input.cancelRequested);
 	const WMPGMercatoDataSet& dataSet = input.dataSet;
 
 	// --- 1. Candidats ---------------------------------------------------------
@@ -446,6 +463,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		for (WMPGSquadPick& pick : target.picks)
 			{
 			if (pick.owned) continue;
+			ThrowIfCancelled();
 			pick.market = pick.price;
 
 			std::vector<WMPGBidRange> without = marketBids;
@@ -837,6 +855,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			int infeasible = 0;
 			for (int d = 0; d < draws; ++d)
 				{
+				ThrowIfCancelled();
 				std::vector<double> u(dataSet.players.size());
 				for (double& value : u) value = uniform(random);
 
