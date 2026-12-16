@@ -2,7 +2,10 @@
 
 #include "WMPGCache.h"
 #include "WMPGClient.h"
+#include "WMPGCorrections.h"
+#include "WMPGMatchDay.h"
 #include "WMPGMercatoData.h"
+#include "WMPGMonteCarloLineupOptimizer.h"
 
 #include <WUJson.h>
 
@@ -217,6 +220,14 @@ namespace
 		// Equipes.
 		const Water::WUJson usersTeams = division->Get("usersTeams");
 		const std::vector<std::string> users = usersTeams.GetKeys();
+
+		// Noms de toutes les equipes en un appel : /team/{id} repond 422 hors de nos ligues,
+		// /teams/division/{id} repond aussi pour une ligue dont on n'est pas membre.
+		std::map<std::string, std::pair<std::string, std::string>> divisionTeams;
+		if (const auto json = fetcher.Get("/teams/division/" + divisionId, true, DAY, false); json && json->IsArray())
+			for (const Water::WUJson& entry : json->GetArray())
+				divisionTeams[ToString(entry.Get("id"))] = { ToString(entry.Get("name")), ToString(entry.Get("abbreviation")) };
+
 		for (std::size_t i = 0; i < users.size(); ++i)
 			{
 			const std::string teamId = ToString(usersTeams.Get(users[i]));
@@ -226,7 +237,12 @@ namespace
 
 			WMPGPostMortemTeam team;
 			team.id = teamId;
-			if (const auto json = fetcher.Get("/team/" + teamId, true, DAY, false))
+			if (const auto known = divisionTeams.find(teamId); known != divisionTeams.end() && !known->second.first.empty())
+				{
+				team.name = known->second.first;
+				team.abbreviation = known->second.second;
+				}
+			else if (const auto json = fetcher.Get("/team/" + teamId, true, DAY, false))
 				{
 				team.name = ToString(json->Get("name"));
 				team.abbreviation = ToString(json->Get("abbreviation"));
@@ -660,12 +676,142 @@ WMPGPostMortemData WMPGLoadPostMortem(const WMPGClient& client, const WMPGCache&
 	if (!data.analysedTeamId.empty())
 		LoadPerformances(fetcher, data, progress, cancel);
 
+	// Statuts MPG publies pour chaque journee jouee (optimiseur de compo).
+	std::set<int> realGameweeks;
+	for (const WMPGPostMortemGameweek& gameweek : data.gameweeks)
+		if (gameweek.realGameweek > 0) realGameweeks.insert(gameweek.realGameweek);
+	for (const int realGameweek : realGameweeks)
+		{
+		if (cancel.load()) break;
+		if (progress) progress("Statuts MPG J" + std::to_string(realGameweek), 0.97f);
+		const auto json = fetcher.Get("/championship-players-statuses/" + std::to_string(data.championshipId) + "/season/" + std::to_string(data.season)
+			+ "/game-week/" + std::to_string(realGameweek), true, DAY, false);
+		if (!json) continue;
+		const Water::WUJson statuses = json->Get("playersStatuses");
+		for (const std::string& id : statuses.GetKeys())
+			if (statuses.Get(id).IsNumber())
+				data.mpgStatuses[realGameweek][id] = ToInt(statuses.Get(id));
+		}
+
 	if (progress) progress("Termine", 1.0f);
 	return data;
 	}
 
+std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
+	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel,
+	bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle)
+	{
+	const std::string& teamId = data.analysedTeamId;
+	const WMPGDivisionMatch* match = gameweek.FindMatch(teamId);
+	if (!match || gameweek.realGameweek <= 0) return std::nullopt;
+
+	const bool home = match->match.home.teamId == teamId;
+	const WMPGTeamSheet& ourSheet = home ? match->match.home : match->match.away;
+	const std::string opponentId = home ? match->match.away.teamId : match->match.home.teamId;
+
+	// Donnees telles qu'on les connaissait la veille (notes, bilans des clubs, ClubElo).
+	WMPGMercatoDataSet truncated = WMPGTruncateSeason(fullData, gameweek.realGameweek);
+
+	// Postes de l'epoque (MPG change certains postes en cours de saison).
+	for (const auto& [id, player] : gameweek.performances)
+		for (WMPGPlayerProfile& profile : truncated.players)
+			if (profile.id == id) { profile.position = player.position; break; }
+
+	// Statuts publies par MPG pour la journee, puis corrections manuelles de la journee.
+	const auto statuses = data.mpgStatuses.find(gameweek.realGameweek);
+	for (WMPGPlayerProfile& profile : truncated.players)
+		{
+		profile.availability = WMPGPlayerAvailability::Available;
+		if (useMpgStatuses && statuses != data.mpgStatuses.end())
+			if (const auto status = statuses->second.find(profile.id); status != statuses->second.end())
+				profile.availability = WMPGAvailabilityFromMpgStatus(status->second);
+		profile.mpgAvailability = profile.availability;
+		profile.mpgPosition = profile.position;
+		}
+	if (corrections)
+		WMPGApplyCorrections(*corrections, gameweek.realGameweek, truncated.players);
+
+	WMPGMatchDay day;
+	day.phase = WMPGLeaguePhase::Preparation;
+	day.divisionId = data.divisionId;
+	day.myTeamId = teamId;
+	day.opponentTeamId = opponentId;
+	day.divisionMatchId = match->id;
+	day.home = home;
+	day.tournament = data.tournament;
+	day.divisionGameweek = gameweek.gameweek;
+	day.realGameweek = gameweek.realGameweek;
+	day.tieBreak = data.tieBreak;
+	day.captainAvailable = data.captainAvailable;
+
+	for (const std::string& id : { teamId, opponentId })
+		{
+		WMPGCoachTeam team;
+		team.id = id;
+		if (const auto info = data.teams.find(id); info != data.teams.end())
+			{
+			team.name = info->second.name;
+			team.abbreviation = info->second.abbreviation;
+			}
+		if (const auto squad = gameweek.squads.find(id); squad != gameweek.squads.end())
+			team.squad = squad->second;
+		day.teams[id] = std::move(team);
+		}
+
+	// Seul bonus disponible : celui reellement joue ce jour-la (stock de l'epoque inconnu).
+	if (ourSheet.bonus != WMPGBonus::None)
+		day.availableBonuses[ourSheet.bonus] = 1;
+
+	// Compo d'origine de l'adversaire a sa journee precedente.
+	for (const WMPGPostMortemGameweek& previous : data.gameweeks)
+		if (previous.gameweek == gameweek.gameweek - 1)
+			if (const WMPGDivisionMatch* opponentMatch = previous.FindMatch(opponentId))
+				{
+				const bool opponentHome = opponentMatch->match.home.teamId == opponentId;
+				day.opponentPreviousLineup = WMPGToLineupIds(opponentMatch->match, opponentHome ? opponentMatch->match.home : opponentMatch->match.away);
+				}
+
+	// Compo finale de l'adversaire (seule disponible ici) : un peu plus que sa compo d'origine,
+	// donc borne haute du gain a connaitre la compo adverse. Remplacants deja entres retires du banc.
+	if (opponentOracle)
+		{
+		WMPGLineupIds known = WMPGToLineupIds(match->match, home ? match->match.away : match->match.home);
+		std::erase_if(known.bench, [&](const std::string& id) { return std::find(known.starters.begin(), known.starters.end(), id) != known.starters.end(); });
+		known.tacticalSubs.clear();
+		day.opponentKnownLineup = std::move(known);
+		}
+
+	if (presenceOracle)
+		for (const std::string& id : day.teams[teamId].squad)
+			for (WMPGPlayerProfile& profile : truncated.players)
+				if (profile.id == id)
+					{
+					const auto performance = gameweek.performances.find(id);
+					const bool played = performance != gameweek.performances.end() && performance->second.state == WMPGPerformanceState::Played;
+					profile.forcedPlayProbability = played ? 1.0 : 0.0;
+					profile.availability = played ? WMPGPlayerAvailability::Available : WMPGPlayerAvailability::Absent;
+					break;
+					}
+
+	WMPGLineupInput input { truncated, day, cancel };
+	const WMPGLineupPlan plan = optimizer.Optimize(input);
+	if (!plan.valid) return std::nullopt;
+
+	WMPGPostMortemRecommendation recommendation;
+	recommendation.lineup = plan.lineup;
+	recommendation.forecast = plan.evaluation;
+	recommendation.messages = plan.messages;
+	recommendation.forecasts.assign(plan.forecasts.begin(), plan.forecasts.begin() + plan.myForecastCount);
+	recommendation.impacts = plan.impacts;
+	for (const std::string& id : day.teams[teamId].squad)
+		if (const WMPGPlayerProfile* profile = truncated.FindPlayer(id); profile && profile->availability != WMPGPlayerAvailability::Available)
+			recommendation.unavailable.push_back(profile->GetDisplayName() + " (" + WMPGAvailabilityName(profile->availability) + ")");
+	return recommendation;
+	}
+
 std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
-	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel)
+	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel,
+	const WMPGPostMortemRecommendation* recommendation)
 	{
 	const std::string& teamId = data.analysedTeamId;
 	auto cancelled = [&]() { return cancel != nullptr && cancel->load(); };
@@ -728,6 +874,37 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 	analysis.real.result = engine.Play(ourFinal, true);
 	analysis.real.score = Score(analysis.real.result, home);
 	playVersusAll(analysis.real);
+
+	// Compo de l'optimiseur : rejouee telle quelle (banc, remplacements tactiques, capitaine, bonus),
+	// les titulaires sans note etant remplaces comme dans un vrai match.
+	if (recommendation)
+		{
+		WMPGPostMortemLineup lineup;
+		lineup.recommended = true;
+		lineup.composition = recommendation->lineup.composition;
+		lineup.forecast = recommendation->forecast;
+		lineup.unavailable = recommendation->unavailable;
+		lineup.home = home;
+
+		WMPGMatch match;
+		match.tieBreak = data.tieBreak;
+		const WMPGTeamSheet opponent = CopySheet(match, ourFinal, opponentSheet, "them_");
+		for (const auto& [id, player] : gameweek.performances)
+			match.AddPlayer(player);
+
+		WMPGTeamSheet sheet = WMPGToTeamSheet(recommendation->lineup, match);
+		sheet.teamId = teamId;
+		(home ? match.home : match.away) = std::move(sheet);
+		(home ? match.away : match.home) = opponent;
+
+		lineup.result = engine.Play(match, true);
+		lineup.score = Score(lineup.result, home);
+		lineup.match = std::move(match);
+		const WMPGTeamSheet& played = home ? lineup.match.home : lineup.match.away;
+		lineup.complete = std::count(played.starters.begin(), played.starters.end(), -1) == 0;
+		playVersusAll(lineup);
+		analysis.recommended = std::move(lineup);
+		}
 
 	// Base des compos optimales : compo finale adverse + joueurs notes de notre effectif.
 	WMPGMatch base;

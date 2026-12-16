@@ -1,15 +1,22 @@
-// --postmortem <sortie> <code ligue | id division | id tournoi> [equipe analysee] [sansbonus]
+// --postmortem <sortie> <code ligue | id division | id tournoi> [equipe analysee] [sansbonus] [optimiseur] [tousdispo] [detail] [oracle] [adverse]
+// detail : optimiseur + previsions de chaque joueur et remplacements tactiques prevus.
+// param:<id>=<valeur> (apres l'equipe) : surcharge un parametre de l'optimiseur de compo.
 // Rapport texte de l'analyse post mortem (memes calculs que les fenetres).
 
 #include "WMPGPostMortem.h"
 
+#include "WMPGApiDataProvider.h"
 #include "WMPGCache.h"
 #include "WMPGClient.h"
+#include "WMPGCorrections.h"
+#include "WMPGMercatoEngine.h"
 
 #include <Windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <chrono>
+#include <optional>
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
@@ -22,7 +29,11 @@ namespace
 	{
 	std::string Narrow(const std::wstring& value)
 		{
-		return std::string(value.begin(), value.end());
+		if (value.empty()) return {};
+		const int size = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+		std::string result(static_cast<std::size_t>(size), '\0');
+		WideCharToMultiByte(CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), result.data(), size, nullptr, nullptr);
+		return result;
 		}
 
 	std::string Format(const char* format, ...)
@@ -39,6 +50,21 @@ namespace
 		{
 		const WMPGTeamSheet& sheet = lineup.home ? lineup.match.home : lineup.match.away;
 		std::string text;
+
+		// Compo de l'optimiseur : onze final, apres remplacements.
+		if (lineup.recommended)
+			{
+			for (const WMPGLineupEntry& entry : (lineup.home ? lineup.result.home : lineup.result.away).lineup)
+				{
+				if (!text.empty()) text += ", ";
+				if (entry.player < 0) { text += "Rotaldo"; continue; }
+				const WMPGMatchPlayer& player = lineup.match.players[static_cast<std::size_t>(entry.player)];
+				text += Format("%s %.1f%s%s%s", player.name.c_str(), player.rating, player.goals > 0 ? Format(" %db", player.goals).c_str() : "",
+					entry.player == sheet.captain ? " (C)" : "", entry.replaced >= 0 ? Format(" [pour %s]", lineup.match.players[static_cast<std::size_t>(entry.replaced)].name.c_str()).c_str() : "");
+				}
+			return text;
+			}
+
 		for (const int index : sheet.starters)
 			{
 			if (!text.empty()) text += ", ";
@@ -71,8 +97,21 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		source.myTeamId = args.size() > 4 ? Narrow(args[4]) : "";
 
 		WMPGPostMortemOptions options;
-		for (std::size_t i = 5; i < args.size(); ++i)
+		bool withOptimizer = false;
+		bool useMpgStatuses = true;
+		bool detail = false;
+		bool oracle = false;
+		bool opponentOracle = false;
+		for (std::size_t i = 4; i < args.size(); ++i)
+			{
 			if (args[i] == L"sansbonus") options.keepBonus = false;
+			if (args[i] == L"optimiseur") withOptimizer = true;
+			if (args[i] == L"tousdispo") useMpgStatuses = false;
+			if (args[i] == L"detail") detail = withOptimizer = true;
+			if (args[i] == L"oracle") oracle = withOptimizer = true;
+			if (args[i] == L"adverse") opponentOracle = withOptimizer = true;
+			}
+		if (source.myTeamId == "sansbonus" || source.myTeamId == "optimiseur" || source.myTeamId == "tousdispo" || source.myTeamId == "detail" || source.myTeamId == "oracle" || source.myTeamId == "adverse") source.myTeamId.clear();
 
 		const std::atomic<bool> cancel = false;
 		const auto start = std::chrono::steady_clock::now();
@@ -83,12 +122,51 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 			static_cast<int>(data.gameweeks.size()), data.TeamName(data.analysedTeamId).c_str(), data.analysedTeamId.c_str(), data.championshipId, data.season);
 		for (const std::string& warning : data.warnings) report << "  ! " << warning << "\n";
 
+		// Optimiseur de compo : reglages de l'application (settings.json) et donnees completes du championnat.
+		WMPGMercatoEngine mercato;
+		mercato.LoadSettings(WMPGGetDataDirectory() / "settings.json");
+		for (std::size_t i = 4; i < args.size(); ++i)
+			if (args[i].rfind(L"param:", 0) == 0)
+				{
+				const std::string text = Narrow(args[i].substr(6));
+				const std::size_t equal = text.find('=');
+				if (equal == std::string::npos) continue;
+				mercato.GetLineupOptimizers().Selected().GetParameters().Set(text.substr(0, equal), std::stod(text.substr(equal + 1)));
+				report << "Parametre " << text << "\n";
+				}
+		std::optional<WMPGMercatoDataSet> full;
+		if (withOptimizer)
+			{
+			WMPGCompetition competition;
+			competition.type = WMPGCompetitionType::League;
+			competition.id = "postmortem";
+			competition.name = data.name;
+			competition.championshipId = data.championshipId;
+			WMPGLoadOptions loadOptions;
+			loadOptions.loadPlayerDetails = true;
+			loadOptions.clubEloHistory = true;
+			const auto before = std::chrono::steady_clock::now();
+			full = WMPGApiDataProvider(client, WMPGCache(WMPGGetDataDirectory() / "cache")).Load(competition, loadOptions, {});
+			report << Format("Donnees du championnat : %d joueurs, %.1f s\n", static_cast<int>(full->players.size()),
+				std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count());
+			}
+		WMPGCorrectionSet corrections;
+		corrections.Load(data.championshipId);
+		report << Format("Statuts : %s, %d correction(s) manuelle(s)\n", useMpgStatuses ? "MPG de l'epoque" : "tous disponibles", static_cast<int>(corrections.GetCorrections().size()));
+		int realPoints = 0, optimizerPoints = 0, bestPoints = 0, compared = 0;
+		double realVersus = 0.0, optimizerVersus = 0.0, bestVersus = 0.0;
+		int optimizerDifference = 0;
+		auto versusAverage = [](const WMPGPostMortemLineup& lineup) { double sum = 0.0; for (const auto& [team, score] : lineup.versus) sum += score.points; return lineup.versus.empty() ? 0.0 : sum / static_cast<double>(lineup.versus.size()); };
+
 		const WMPGMatchEngine engine;
 		for (const WMPGPostMortemGameweek& gameweek : data.gameweeks)
 			{
 			const auto before = std::chrono::steady_clock::now();
-			const auto analysis = WMPGAnalysePostMortem(data, gameweek, engine, options);
-			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+			std::optional<WMPGPostMortemRecommendation> recommendation;
+			if (full) recommendation = WMPGRecommendPostMortem(data, gameweek, *full, mercato.GetLineupOptimizers().Selected(), nullptr, useMpgStatuses, &corrections, oracle, opponentOracle);
+			const double optimizerSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+			const auto analysis = WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr, recommendation ? &*recommendation : nullptr);
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count() - optimizerSeconds;
 			if (!analysis) { report << Format("\nJ%d : pas de match\n", gameweek.gameweek); continue; }
 
 			int played = 0;
@@ -105,14 +183,82 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 				{
 				double versusPoints = 0.0;
 				for (const auto& [team, score] : lineup.versus) versusPoints += score.points;
-				report << Format("  %-10s %d - %d (%+d) moy %.2f pts %d | vs tous %.2f pts/match%s\n", (lineup.real ? "reelle " + lineup.composition : lineup.composition).c_str(),
+				report << Format("  %-10s %d - %d (%+d) moy %.2f pts %d | vs tous %.2f pts/match%s\n", (lineup.real ? "reelle " + lineup.composition : lineup.recommended ? "optim. " + lineup.composition : lineup.composition).c_str(),
 					lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.goalsFor - lineup.score.goalsAgainst, lineup.score.average, lineup.score.points,
 					lineup.versus.empty() ? 0.0 : versusPoints / static_cast<double>(lineup.versus.size()), lineup.complete ? "" : " (Rotaldo)");
 				report << "             " << Starters(lineup) << "\n";
 				};
 
 			line(analysis->real);
+			if (analysis->recommended)
+				{
+				const WMPGLineupEvaluation& forecast = *analysis->recommended->forecast;
+				report << Format("  optimiseur (prevu %.2f pts, V %.0f%% N %.0f%% D %.0f%%, buts %.1f - %.1f ; calcul %.1f s)\n", forecast.expectedPoints,
+					forecast.win * 100.0, forecast.draw * 100.0, forecast.loss * 100.0, forecast.goalsFor, forecast.goalsAgainst, optimizerSeconds);
+				const WMPGTeamSheet& sheet = analysis->recommended->home ? analysis->recommended->match.home : analysis->recommended->match.away;
+				std::string bench;
+				for (const int index : sheet.bench) bench += (bench.empty() ? "" : ", ") + analysis->recommended->match.players[static_cast<std::size_t>(index)].name;
+				line(*analysis->recommended);
+				std::string unavailable;
+				for (const std::string& name : analysis->recommended->unavailable) unavailable += (unavailable.empty() ? "" : ", ") + name;
+				report << "             indisponibles : " << (unavailable.empty() ? "aucun" : unavailable) << "\n";
+				report << "             banc : " << bench << (sheet.bonus != WMPGBonus::None ? std::string(" ; bonus ") + WMPGBonusName(sheet.bonus) : std::string()) << "\n";
+
+				auto name = [&](const std::string& id)
+					{
+					for (const WMPGLineupForecast& forecast : recommendation->forecasts)
+						if (forecast.id == id) return forecast.name;
+					return id;
+					};
+				std::string subs;
+				for (const WMPGLineupIds::Sub& sub : recommendation->lineup.tacticalSubs)
+					subs += (subs.empty() ? "" : ", ") + Format("%s -> %s si < %.1f", name(sub.starter).c_str(), name(sub.sub).c_str(), sub.threshold);
+				report << "             rempl. tactiques : " << (subs.empty() ? "aucun" : subs) << "\n";
+
+				if (detail)
+					{
+					std::vector<WMPGLineupForecast> forecasts = recommendation->forecasts;
+					std::stable_sort(forecasts.begin(), forecasts.end(), [](const WMPGLineupForecast& a, const WMPGLineupForecast& b) { return a.position < b.position; });
+					for (const WMPGLineupForecast& forecast : forecasts)
+						{
+						const auto& d = forecast.breakdown;
+						std::string impact;
+						for (const WMPGLineupPlayerImpact& entry : recommendation->impacts)
+							if (entry.id == forecast.id)
+								impact = Format(" impact %+.2f (%s)", entry.deltaPoints, name(entry.comparedWith).c_str());
+						const auto performance = gameweek.performances.find(forecast.id);
+						const std::string real = performance == gameweek.performances.end() || performance->second.state != WMPGPerformanceState::Played
+							? std::string("-") : Format("%.1f", performance->second.rating);
+						report << Format("               %c %-18s P %.2f note %.2f (+-%.2f) buts %.2f | saison %.2f recent %.2f (%d/%d) joues %d/%d N-1 %d/%d echantillon %.1f statut %.2f%s | reel %s\n",
+							"GDMA"[static_cast<int>(forecast.position)], forecast.name.c_str(), forecast.playProbability, forecast.meanRating, forecast.ratingDeviation,
+							forecast.goalRate, d.seasonRating, d.recentRating, d.recentPlayed, d.recentCount, d.seasonPlayed, d.seasonClubMatches,
+							d.previousPlayed, d.previousClubMatches, d.ratingSample, d.statusFactor, impact.c_str(), real.c_str());
+						}
+					}
+				}
 			for (const WMPGPostMortemLineup& lineup : analysis->optimal) line(lineup);
+
+			if (analysis->recommended && !analysis->optimal.empty())
+				{
+				int best = 0;
+				for (const WMPGPostMortemLineup& lineup : analysis->optimal) best = (std::max)(best, lineup.score.points);
+				realPoints += analysis->real.score.points;
+				optimizerPoints += analysis->recommended->score.points;
+				bestPoints += best;
+				realVersus += versusAverage(analysis->real);
+				optimizerVersus += versusAverage(*analysis->recommended);
+				optimizerDifference += analysis->recommended->score.goalsFor - analysis->recommended->score.goalsAgainst;
+				double bestAverage = 0.0;
+				for (const WMPGPostMortemLineup& lineup : analysis->optimal) bestAverage = (std::max)(bestAverage, versusAverage(lineup));
+				bestVersus += bestAverage;
+				compared++;
+				}
+			}
+
+		if (compared > 0)
+			{
+			report << Format("\nSur %d journee(s) : compo reelle %d pts, optimiseur %d pts, optimal a posteriori %d pts\n", compared, realPoints, optimizerPoints, bestPoints);
+			report << Format("VS;%d;%d;%d;%d;%.3f;%.3f;%.3f;%d\n", compared, realPoints, optimizerPoints, bestPoints, realVersus, optimizerVersus, bestVersus, optimizerDifference);
 			}
 
 		report << Format("\nChargement %.1f s\n", std::chrono::duration<double>(loaded - start).count());

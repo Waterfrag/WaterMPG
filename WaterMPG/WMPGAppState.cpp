@@ -2,6 +2,7 @@
 
 #include "WMPGApiDataProvider.h"
 
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 
@@ -49,10 +50,33 @@ void WMPGAppState::Update()
 	if (auto dataSet = m_loadTask.TakeResult())
 		{
 		engine.SetDataSet(std::move(*dataSet));
+		ApplyCorrections();
 		Recalculate();
 		forceRefresh = false;
 		dataGeneration++;
+		inputGeneration++;
 		}
+	}
+
+void WMPGAppState::ApplyCorrections()
+	{
+	if (!engine.HasData()) return;
+
+	WMPGMercatoDataSet& dataSet = engine.GetDataSet();
+	const int championshipId = std::atoi(dataSet.league.championshipId.c_str());
+	if (corrections.GetChampionshipId() != championshipId)
+		corrections.Load(championshipId);
+
+	correctionMessages = WMPGApplyCorrections(corrections, WMPGCorrectionGameweek(dataSet), dataSet.players).contradicted;
+	}
+
+void WMPGAppState::OnCorrectionsEdited()
+	{
+	corrections.Save();
+	ApplyCorrections();
+	Recalculate();
+	inputGeneration++;
+	correctionsGeneration++;
 	}
 
 void WMPGAppState::OnParametersEdited()

@@ -4,6 +4,7 @@
 
 #include "WMPGClient.h"
 #include "WMPGCompetition.h"
+#include "WMPGCorrections.h"
 #include "WMPGLoadTask.h"
 #include "WMPGMercatoEngine.h"
 
@@ -30,6 +31,16 @@ class WMPGAppState
 
 		// Incremente a chaque nouveau jeu de donnees (les panneaux relancent leurs calculs).
 		int dataGeneration = 0;
+		// Incremente a chaque nouveau jeu de donnees et a chaque correction manuelle (calculs a refaire).
+		int inputGeneration = 0;
+		int correctionsGeneration = 0;
+
+		// Corrections manuelles du championnat charge (statut, poste), reappliquees apres chaque chargement.
+		WMPGCorrectionSet corrections;
+		std::vector<std::string> correctionMessages;   // Corrections ignorees (contredites par MPG).
+
+		// Sauvegarde les corrections, les reapplique et relance les calculs.
+		void OnCorrectionsEdited();
 
 		// Etape de la competition chargee (Mercato pour une simulation).
 		WMPGLeaguePhase GetPhase() const;
@@ -49,6 +60,8 @@ class WMPGAppState
 		// Recalcule le pipeline (si le recalcul automatique est actif, ou si force).
 		void OnParametersEdited();
 		void Recalculate();
+
+		void ApplyCorrections();
 
 		void SaveSettings();
 		void LoadSettings();

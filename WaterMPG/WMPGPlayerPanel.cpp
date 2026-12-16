@@ -1,9 +1,14 @@
 #include "WMPGPlayerPanel.h"
 
 #include "WMPGAppState.h"
+#include "WMPGCorrections.h"
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstdio>
+#include <optional>
+#include <vector>
 #include <string>
 
 namespace
@@ -40,6 +45,14 @@ WMPGPlayerPanel::WMPGPlayerPanel(WMPGAppState& state)
 
 void WMPGPlayerPanel::DrawContent()
 	{
+	// Correction saisie a l'image precedente : reappliquee avant tout affichage (le recalcul
+	// remplace les evaluations).
+	if (m_correctionsEdited)
+		{
+		m_correctionsEdited = false;
+		m_state.OnCorrectionsEdited();
+		}
+
 	const WMPGMercatoEngine& engine = m_state.engine;
 
 	if (!engine.HasResults() || !m_state.selectedPlayer || *m_state.selectedPlayer >= engine.GetDataSet().players.size())
@@ -59,8 +72,13 @@ void WMPGPlayerPanel::DrawContent()
 	ImGui::TextDisabled("%s - %s (%s) - cote %d", dataSet.GetClubName(player.clubId).c_str(),
 		WMPGPositionName(player.position), WMPGUltraPositionShortName(player.ultraPosition), player.quotation);
 
+	const bool availabilityCorrected = player.mpgAvailability && *player.mpgAvailability != player.availability;
 	if (const char* status = WMPGAvailabilityName(player.availability); *status != '\0')
-		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "Statut MPG : %s", status);
+		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), availabilityCorrected ? "Statut corrige : %s" : "Statut MPG : %s", status);
+	else if (availabilityCorrected)
+		ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Statut corrige : Disponible");
+	if (player.mpgPosition && *player.mpgPosition != player.position)
+		ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Poste corrige : %s (MPG : %s)", WMPGPositionName(player.position), WMPGPositionName(*player.mpgPosition));
 
 	if (engine.IsOwned(index)) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Deja dans l'effectif");
 	else if (!engine.GetAvailability()[index]) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "Achete par un autre coach");
@@ -68,6 +86,8 @@ void WMPGPlayerPanel::DrawContent()
 
 	for (const std::string& note : evaluation.notes)
 		ImGui::BulletText("%s", note.c_str());
+
+	DrawCorrections(player);
 
 	ImGui::Separator();
 
@@ -189,5 +209,182 @@ void WMPGPlayerPanel::DrawContent()
 
 		if (known < league.GameweekCount())
 			ImGui::TextDisabled("%d journee(s) sur %d sans adversaire connu (comptees comme neutres).", league.GameweekCount() - known, league.GameweekCount());
+		}
+	}
+
+void WMPGPlayerPanel::DrawCorrections(const WMPGPlayerProfile& player)
+	{
+	WMPGCorrectionSet& corrections = m_state.corrections;
+	const WMPGMercatoDataSet& dataSet = m_state.engine.GetDataSet();
+	const int gameweek = WMPGCorrectionGameweek(dataSet);
+
+	std::vector<std::size_t> own;
+	for (std::size_t i = 0; i < corrections.GetCorrections().size(); ++i)
+		if (corrections.GetCorrections()[i].playerId == player.id) own.push_back(i);
+
+	char header[96];
+	std::snprintf(header, sizeof(header), "Corrections manuelles (%d)###Corrections", static_cast<int>(own.size()));
+	if (!ImGui::CollapsingHeader(header, own.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
+		return;
+
+	ImGui::TextDisabled("Championnat %d, journee de reference J%d. Les corrections sont gardees a part et reappliquees a chaque chargement.",
+		corrections.GetChampionshipId(), gameweek);
+
+	const int mpgAvailability = static_cast<int>(player.mpgAvailability.value_or(player.availability));
+	const int mpgPosition = static_cast<int>(player.mpgPosition.value_or(player.position));
+	ImGui::Text("MPG : %s, %s", WMPGCorrectionValueName(WMPGCorrectionKind::Availability, mpgAvailability).c_str(),
+		WMPGPositionName(static_cast<WMPGPlayerPosition>(mpgPosition)));
+
+	// --- Corrections du joueur ----------------------------------------------------
+	if (!own.empty() && ImGui::BeginTable("##Corrections", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit))
+		{
+		ImGui::TableSetupColumn("Info");
+		ImGui::TableSetupColumn("Valeur");
+		ImGui::TableSetupColumn("Journees");
+		ImGui::TableSetupColumn("Forcee");
+		ImGui::TableSetupColumn("Etat", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("");
+		ImGui::TableHeadersRow();
+
+		std::optional<std::size_t> removed;
+		for (const std::size_t index : own)
+			{
+			const WMPGCorrection& correction = corrections.GetCorrections()[index];
+			const int source = correction.kind == WMPGCorrectionKind::Availability ? mpgAvailability : mpgPosition;
+
+			ImGui::PushID(static_cast<int>(index));
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(WMPGCorrectionKindName(correction.kind));
+			ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(WMPGCorrectionValueName(correction.kind, correction.value).c_str());
+			ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(correction.RangeText().c_str());
+			ImGui::TableSetColumnIndex(3);
+			bool forced = correction.forced;
+			if (ImGui::Checkbox("##forced", &forced))
+				{
+				corrections.SetForced(index, forced);
+				m_correctionsEdited = true;
+				}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Forcee : toujours appliquee.\nNon forcee : ignoree si MPG change d'avis depuis la saisie (MPG avait \"%s\").",
+					correction.sourceValue >= 0 ? WMPGCorrectionValueName(correction.kind, correction.sourceValue).c_str() : "inconnu");
+
+			ImGui::TableSetColumnIndex(4);
+			const WMPGCorrectionState state = WMPGCorrectionSet::StateOf(correction, gameweek, source);
+			const WMPGCorrection* winner = corrections.Find(player.id, correction.kind, gameweek, source);
+			if (state == WMPGCorrectionState::Contradicted)
+				ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "Ignoree : MPG dit %s", WMPGCorrectionValueName(correction.kind, source).c_str());
+			else if (state == WMPGCorrectionState::Outside)
+				ImGui::TextDisabled("Hors J%d", gameweek);
+			else if (winner != &correction)
+				ImGui::TextDisabled("Remplacee par une plus recente");
+			else
+				ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Appliquee");
+			if (!correction.createdAt.empty() && ImGui::IsItemHovered())
+				ImGui::SetTooltip("Saisie le %s", correction.createdAt.c_str());
+
+			ImGui::TableSetColumnIndex(5);
+			if (ImGui::SmallButton("Supprimer")) removed = index;
+			ImGui::PopID();
+			}
+
+		ImGui::EndTable();
+
+		if (removed)
+			{
+			corrections.Remove(*removed);
+			m_correctionsEdited = true;
+			}
+		}
+
+	// --- Nouvelle correction ------------------------------------------------------
+	if (m_formPlayerId != player.id)
+		{
+		m_formPlayerId = player.id;
+		m_formKind = 0;
+		m_formValue = static_cast<int>(WMPGPlayerAvailability::Injured);
+		m_formFrom = gameweek;
+		m_formTo = 0;
+		m_formForced = false;
+		}
+
+	ImGui::Spacing();
+	ImGui::TextUnformatted("Nouvelle correction");
+
+	static const char* KINDS[] = { "Statut", "Poste" };
+	ImGui::SetNextItemWidth(90.0f);
+	if (ImGui::Combo("##kind", &m_formKind, KINDS, 2))
+		m_formValue = m_formKind == 0 ? static_cast<int>(WMPGPlayerAvailability::Injured) : mpgPosition;
+
+	const WMPGCorrectionKind kind = m_formKind == 0 ? WMPGCorrectionKind::Availability : WMPGCorrectionKind::Position;
+	const int valueCount = kind == WMPGCorrectionKind::Availability ? static_cast<int>(WMPGPlayerAvailability::Unknown) : static_cast<int>(WMPG_POSITION_COUNT);
+	m_formValue = std::clamp(m_formValue, 0, valueCount - 1);
+
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(130.0f);
+	if (ImGui::BeginCombo("##value", WMPGCorrectionValueName(kind, m_formValue).c_str()))
+		{
+		for (int value = 0; value < valueCount; ++value)
+			if (ImGui::Selectable(WMPGCorrectionValueName(kind, value).c_str(), value == m_formValue))
+				m_formValue = value;
+		ImGui::EndCombo();
+		}
+
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(80.0f);
+	ImGui::InputInt("de J", &m_formFrom);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(80.0f);
+	ImGui::InputInt("a J", &m_formTo);
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 : jusqu'a nouvel ordre.");
+	m_formFrom = (std::max)(1, m_formFrom);
+	m_formTo = m_formTo <= 0 ? 0 : (std::max)(m_formFrom, m_formTo);
+
+	ImGui::SameLine();
+	ImGui::Checkbox("Forcee", &m_formForced);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("Non forcee : ignoree des que MPG change d'avis sur ce joueur (tu es prevenu).\nForcee : toujours appliquee.");
+
+	ImGui::SameLine();
+	if (ImGui::Button("Ajouter"))
+		{
+		WMPGCorrection correction;
+		correction.playerId = player.id;
+		correction.playerName = player.GetDisplayName();
+		correction.kind = kind;
+		correction.value = m_formValue;
+		correction.fromGameweek = m_formFrom;
+		correction.toGameweek = m_formTo;
+		correction.forced = m_formForced;
+		// Valeur MPG connue seulement pour la journee de reference.
+		const WMPGCorrection range { .fromGameweek = m_formFrom, .toGameweek = m_formTo };
+		if (range.Covers(gameweek))
+			correction.sourceValue = kind == WMPGCorrectionKind::Availability ? mpgAvailability : mpgPosition;
+		corrections.Add(std::move(correction));
+		m_correctionsEdited = true;
+		}
+
+	ImGui::TextDisabled("Journees du championnat reel (Ligue Super : journees de la competition). Utilisees aussi par le post mortem.");
+
+	// --- Corrections ignorees et liste du championnat ------------------------------
+	for (const std::string& message : m_state.correctionMessages)
+		ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", message.c_str());
+
+	const auto& all = corrections.GetCorrections();
+	char listHeader[96];
+	std::snprintf(listHeader, sizeof(listHeader), "Toutes les corrections du championnat (%d)###AllCorrections", static_cast<int>(all.size()));
+	if (!all.empty() && ImGui::TreeNode(listHeader))
+		{
+		for (std::size_t i = 0; i < all.size(); ++i)
+			{
+			const WMPGCorrection& correction = all[i];
+			ImGui::PushID(static_cast<int>(i));
+			const std::string label = correction.playerName + " : " + WMPGCorrectionKindName(correction.kind) + " " + WMPGCorrectionValueName(correction.kind, correction.value)
+				+ ", " + correction.RangeText() + (correction.forced ? " (forcee)" : "");
+			if (ImGui::Selectable(label.c_str(), correction.playerId == player.id))
+				if (const auto index = m_state.FindPlayerIndex(correction.playerId))
+					m_state.selectedPlayer = index;
+			ImGui::PopID();
+			}
+		ImGui::TreePop();
 		}
 	}

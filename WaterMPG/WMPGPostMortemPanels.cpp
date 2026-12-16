@@ -1,13 +1,16 @@
 #include "WMPGPostMortemPanels.h"
 
+#include "WMPGApiDataProvider.h"
 #include "WMPGAppState.h"
 #include "WMPGCache.h"
 #include "WMPGMatchView.h"
+#include "WMPGMonteCarloLineupOptimizer.h"
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 namespace
@@ -42,15 +45,37 @@ namespace
 		return best;
 		}
 
+	constexpr int REAL_LINEUP = -1;
+	constexpr int RECOMMENDED_LINEUP = -2;
+
 	const WMPGPostMortemLineup* SelectedLineup(const WMPGPostMortemAnalysis& analysis, int index)
 		{
+		if (index == RECOMMENDED_LINEUP && analysis.recommended) return &*analysis.recommended;
 		if (index < 0 || index >= static_cast<int>(analysis.optimal.size())) return &analysis.real;
 		return &analysis.optimal[static_cast<std::size_t>(index)];
 		}
 
 	std::string LineupLabel(const WMPGPostMortemLineup& lineup)
 		{
-		return lineup.real ? "Compo reelle (" + lineup.composition + ")" : "Optimale " + lineup.composition;
+		if (lineup.real) return "Compo reelle (" + lineup.composition + ")";
+		if (lineup.recommended) return "Optimiseur (" + lineup.composition + ")";
+		return "Optimale " + lineup.composition;
+		}
+
+	std::string ShortLabel(const WMPGPostMortemLineup& lineup)
+		{
+		if (lineup.real) return "Reelle " + lineup.composition;
+		if (lineup.recommended) return "Optimiseur " + lineup.composition;
+		return lineup.composition;
+		}
+
+	// Lignes des tableaux : compo reelle, compo de l'optimiseur, puis les optimales (code de selectedLineup).
+	std::vector<std::pair<const WMPGPostMortemLineup*, int>> Lineups(const WMPGPostMortemAnalysis& analysis)
+		{
+		std::vector<std::pair<const WMPGPostMortemLineup*, int>> lineups = { { &analysis.real, REAL_LINEUP } };
+		if (analysis.recommended) lineups.push_back({ &*analysis.recommended, RECOMMENDED_LINEUP });
+		for (std::size_t i = 0; i < analysis.optimal.size(); ++i) lineups.push_back({ &analysis.optimal[i], static_cast<int>(i) });
+		return lineups;
 		}
 
 	// Titulaires par ligne ; (C) capitaine, (+1) cible du McDo+.
@@ -145,6 +170,52 @@ namespace
 			for (const std::string& event : lineup.result.home.events) ImGui::BulletText("[%s] %s", home.c_str(), event.c_str());
 			for (const std::string& event : lineup.result.away.events) ImGui::BulletText("[%s] %s", away.c_str(), event.c_str());
 			}
+		}
+
+	// Detail d'une compo rejouee (score, explication, equipes, deroulement) : Post mortem - Match
+	// et le detail sous le tableau des journees.
+	void DrawLineupDetail(const WMPGPostMortemLineup& lineup, const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
+		WMPGAppState& app, float scoreScale)
+		{
+		const WMPGMatch& match = lineup.match;
+		ImGui::SetWindowFontScale(scoreScale);
+		ImGui::TextWrapped("%s  %d - %d  %s", data.TeamName(match.home.teamId).c_str(), lineup.result.home.score, lineup.result.away.score, data.TeamName(match.away.teamId).c_str());
+		ImGui::SetWindowFontScale(1.0f);
+
+		if (lineup.real)
+			{
+			const WMPGDivisionMatch* source = gameweek.FindMatch(data.analysedTeamId);
+			if (source && source->serverHomeScore && source->serverAwayScore)
+				{
+				const bool same = *source->serverHomeScore == lineup.result.home.score && *source->serverAwayScore == lineup.result.away.score;
+				if (same) ImGui::TextDisabled("Score MPG officiel : %d - %d", *source->serverHomeScore, *source->serverAwayScore);
+				else ImGui::TextColored(COLOR_WARNING, "Score MPG officiel : %d - %d (different du calcul)", *source->serverHomeScore, *source->serverAwayScore);
+				}
+			}
+		else if (lineup.recommended)
+			{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+			ImGui::TextWrapped("Compo que l'optimiseur aurait recommandee la veille (donnees de l'epoque, tous les joueurs disponibles), rejouee avec les notes reelles :"
+				" les titulaires sans note sont remplaces par le banc comme dans un vrai match.");
+			if (lineup.forecast)
+				ImGui::TextWrapped("Prevision de l'optimiseur : %.2f pts attendus (V %.0f %% / N %.0f %% / D %.0f %%), buts %.1f - %.1f.", lineup.forecast->expectedPoints,
+					lineup.forecast->win * 100.0, lineup.forecast->draw * 100.0, lineup.forecast->loss * 100.0, lineup.forecast->goalsFor, lineup.forecast->goalsAgainst);
+			std::string unavailable;
+			for (const std::string& name : lineup.unavailable) unavailable += (unavailable.empty() ? "" : ", ") + name;
+			ImGui::TextWrapped("Indisponibles pour l'optimiseur : %s", unavailable.empty() ? "aucun" : unavailable.c_str());
+			ImGui::PopStyleColor();
+			}
+		else
+			{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+			ImGui::TextWrapped("Compo rejouee avec les notes reelles de la journee, contre la compo finale de l'adversaire.");
+			ImGui::PopStyleColor();
+			if (!lineup.complete)
+				ImGui::TextColored(COLOR_WARNING, "Pas assez de joueurs notes a un poste : Rotaldo(s) dans cette formation.");
+			}
+
+		ImGui::Separator();
+		DrawTeams(lineup, data, app);
 		}
 
 	// Journee selectionnee et son analyse ; affiche un message et renvoie nullptr sinon.
@@ -265,10 +336,18 @@ void WMPGPostMortemState::Update()
 		for (auto& [index, analysis] : m_analysisJob->done)
 			if (index < m_analyses.size())
 				{
+				if (!m_analyses[index]) m_analysedCount++;
 				m_analyses[index] = std::move(analysis);
-				m_analysedCount++;
 				}
 		m_analysisJob->done.clear();
+		m_recommendedCount = m_analysisJob->recommended;
+		if (!m_analysisJob->error.empty()) m_recommendationError = m_analysisJob->error;
+		if (m_analysisJob->fullData && m_data)
+			{
+			m_fullData = m_analysisJob->fullData;
+			m_fullDataChampionship = m_data->championshipId;
+			m_analysisJob->fullData.reset();
+			}
 		}
 	}
 
@@ -279,6 +358,13 @@ void WMPGPostMortemState::SetOptions(const WMPGPostMortemOptions& options)
 	StartAnalysis();
 	}
 
+std::string WMPGPostMortemState::GetAnalysisStep() const
+	{
+	if (!m_analysisJob) return {};
+	std::lock_guard lock(m_analysisJob->mutex);
+	return m_analysisJob->step;
+	}
+
 void WMPGPostMortemState::StartAnalysis()
 	{
 	StopAnalysis();
@@ -286,16 +372,34 @@ void WMPGPostMortemState::StartAnalysis()
 
 	m_analyses.assign(m_data->gameweeks.size(), std::nullopt);
 	m_analysedCount = 0;
+	m_recommendedCount = 0;
+	m_recommendationError.clear();
 
 	auto job = std::make_shared<AnalysisJob>();
 	m_analysisJob = job;
 
 	const std::shared_ptr<const WMPGPostMortemData> data = m_data;
 	const WMPGPostMortemOptions options = m_options;
+	const std::shared_ptr<const WMPGMercatoDataSet> fullData = m_fullDataChampionship == data->championshipId ? m_fullData : nullptr;
+	const WMPGClient& client = app.client;
 
-	// Journees les plus recentes d'abord (la derniere est selectionnee).
-	m_analysisFuture = std::async(std::launch::async, [job, data, options]()
+	// Corrections manuelles du championnat (copie lue maintenant).
+	WMPGCorrectionSet corrections;
+	corrections.Load(data->championshipId);
+	m_correctionsStamp = app.correctionsGeneration;
+
+	// Reglages de l'optimiseur de compo de l'application (copie : le calcul tourne dans un autre thread).
+	std::map<std::string, double> parameters;
+	WMPGLineupOptimizer& selected = app.engine.GetLineupOptimizers().Selected();
+	if (selected.GetId() == "montecarlo")
+		for (const WMPGParameter& parameter : selected.GetParameters().GetParameters())
+			parameters[parameter.id] = parameter.value;
+
+	m_analysisFuture = std::async(std::launch::async, [job, data, options, fullData, parameters, corrections, &client]()
 		{
+		auto setStep = [&](const std::string& step) { std::lock_guard lock(job->mutex); job->step = step; };
+
+		// 1. Compos reelles et optimales (rapide), journees les plus recentes d'abord.
 		const WMPGMatchEngine engine;
 		for (std::size_t i = data->gameweeks.size(); i-- > 0;)
 			{
@@ -306,7 +410,74 @@ void WMPGPostMortemState::StartAnalysis()
 			std::lock_guard lock(job->mutex);
 			job->done.emplace_back(i, std::move(analysis));
 			}
+
+		if (!options.compareOptimizer || data->analysedTeamId.empty()) return;
+
+		// 2. Donnees completes du championnat (detail de chaque joueur, ClubElo de la veille de chaque journee).
+		std::shared_ptr<const WMPGMercatoDataSet> full = fullData;
+		if (!full)
+			{
+			try
+				{
+				WMPGCompetition competition;
+				competition.type = WMPGCompetitionType::League;
+				competition.id = "postmortem";
+				competition.name = data->name;
+				competition.championshipId = data->championshipId;
+
+				WMPGLoadOptions loadOptions;
+				loadOptions.loadPlayerDetails = true;
+				loadOptions.clubEloHistory = true;
+				loadOptions.cancelRequested = &job->cancel;
+
+				WMPGApiDataProvider provider(client, WMPGCache(WMPGGetDataDirectory() / "cache"));
+				full = std::make_shared<const WMPGMercatoDataSet>(provider.Load(competition, loadOptions, [&](const std::string& step, float progress)
+					{
+					setStep("Donnees du championnat pour l'optimiseur : " + step + " (" + std::to_string(static_cast<int>(progress * 100.0f)) + " %)");
+					}));
+				}
+			catch (const std::exception& exception)
+				{
+				if (job->cancel) return;
+				std::lock_guard lock(job->mutex);
+				job->error = std::string("Compo de l'optimiseur indisponible : ") + exception.what();
+				return;
+				}
+
+			std::lock_guard lock(job->mutex);
+			job->fullData = full;
+			}
+
+		// 3. Compo recommandee la veille de chaque journee, rejouee avec les notes reelles.
+		WMPGMonteCarloLineupOptimizer optimizer;
+		for (const auto& [id, value] : parameters) optimizer.GetParameters().Set(id, value);
+
+		int done = 0;
+		for (std::size_t i = data->gameweeks.size(); i-- > 0;)
+			{
+			if (job->cancel) return;
+			const WMPGPostMortemGameweek& gameweek = data->gameweeks[i];
+			setStep("Optimiseur de compo : " + std::string(data->tournament ? "tour " : "journee ") + std::to_string(gameweek.gameweek)
+				+ " (" + std::to_string(++done) + " / " + std::to_string(data->gameweeks.size()) + ")");
+
+			const auto recommendation = WMPGRecommendPostMortem(*data, gameweek, *full, optimizer, &job->cancel, options.useMpgStatuses, &corrections);
+			if (job->cancel) return;
+			if (!recommendation) continue;
+
+			std::optional<WMPGPostMortemAnalysis> analysis = WMPGAnalysePostMortem(*data, gameweek, engine, options, &job->cancel, &*recommendation);
+			if (job->cancel) return;
+
+			std::lock_guard lock(job->mutex);
+			job->done.emplace_back(i, std::move(analysis));
+			job->recommended++;
+			}
+		setStep({});
 		});
+	}
+
+bool WMPGPostMortemState::AreCorrectionsOutdated() const
+	{
+	return m_data && m_options.compareOptimizer && m_correctionsStamp >= 0 && m_correctionsStamp != app.correctionsGeneration;
 	}
 
 void WMPGPostMortemState::StopAnalysis()
@@ -421,15 +592,57 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Coche : la compo optimale garde le bonus reellement utilise (McDo+ re-cible sur le meilleur titulaire).\nDecoche : compos optimales sans bonus.");
 
+	ImGui::SameLine();
+	if (ImGui::Checkbox("Comparer a l'optimiseur de compo", &options.compareOptimizer))
+		m_state.SetOptions(options);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("Compo que l'optimiseur de compo (reglages actuels) aurait recommandee la veille de chaque journee :\n"
+			"donnees de l'epoque, effectifs de l'epoque, tous les joueurs disponibles (statuts de l'epoque inconnus),\n"
+			"seul bonus disponible : celui reellement joue. Elle est rejouee avec les notes reelles (banc et remplacements compris).\n"
+			"Le premier calcul charge le detail de tous les joueurs du championnat (en cache ensuite).");
+
+	if (options.compareOptimizer)
+		{
+		ImGui::SameLine();
+		if (ImGui::Checkbox("Statuts MPG de l'epoque", &options.useMpgStatuses))
+			m_state.SetOptions(options);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Coche : l'optimiseur tient compte des blessures, suspensions et absences publiees par MPG pour chaque journee\n"
+				"(listes parfois incompletes : a completer par des corrections dans la fenetre Joueur).\nDecoche : tous les joueurs disponibles.\n"
+				"Les corrections manuelles du championnat s'appliquent dans les deux cas.");
+		}
+
+	if (m_state.AreCorrectionsOutdated())
+		{
+		ImGui::TextColored(COLOR_WARNING, "Corrections modifiees depuis l'analyse.");
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Relancer l'analyse")) m_state.RestartAnalysis();
+		}
+
 	const int total = static_cast<int>(data.gameweeks.size());
 	if (m_state.IsAnalysing())
-		ImGui::TextDisabled("Recherche des compos optimales : %d / %d journee(s)", m_state.GetAnalysedCount(), total);
+		{
+		const std::string step = m_state.GetAnalysisStep();
+		if (!step.empty()) ImGui::TextDisabled("%s", step.c_str());
+		else ImGui::TextDisabled("Recherche des compos optimales : %d / %d journee(s)", m_state.GetAnalysedCount(), total);
+		}
+	if (!m_state.GetRecommendationError().empty())
+		ImGui::TextColored(COLOR_WARNING, "%s", m_state.GetRecommendationError().c_str());
 
 	const auto& analyses = m_state.GetAnalyses();
 	const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY;
-	const float height = std::max(200.0f, ImGui::GetContentRegionAvail().y - (data.warnings.empty() ? 0.0f : ImGui::GetFrameHeightWithSpacing()));
+	const WMPGPostMortemAnalysis* selectedAnalysis = m_state.selectedGameweek >= 0 && m_state.selectedGameweek < static_cast<int>(analyses.size())
+		&& analyses[static_cast<std::size_t>(m_state.selectedGameweek)] ? &*analyses[static_cast<std::size_t>(m_state.selectedGameweek)] : nullptr;
+	const float available = ImGui::GetContentRegionAvail().y - (data.warnings.empty() ? 0.0f : ImGui::GetFrameHeightWithSpacing());
+	float height = std::max(200.0f, available);
+	if (selectedAnalysis)
+		{
+		// Place pour le detail des compos sous le tableau : le tableau defile au-dela de 35 % de la hauteur.
+		const float rows = (static_cast<float>(total) + 1.0f) * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y) + 4.0f;
+		height = std::max(120.0f, std::min(rows, available * 0.35f));
+		}
 
-	if (ImGui::BeginTable("##Gameweeks", 8, flags, ImVec2(0.0f, height)))
+	if (ImGui::BeginTable("##Gameweeks", 10, flags, ImVec2(0.0f, height)))
 		{
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Journee");
@@ -438,6 +651,8 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 		ImGui::TableSetupColumn("Score");
 		ImGui::TableSetupColumn("Pts");
 		ImGui::TableSetupColumn("Moyenne");
+		ImGui::TableSetupColumn("Optimiseur");
+		ImGui::TableSetupColumn("Pts optim.");
 		ImGui::TableSetupColumn("Meilleure compo");
 		ImGui::TableSetupColumn("Pts possibles");
 		ImGui::TableHeadersRow();
@@ -476,12 +691,23 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 				ImGui::TableSetColumnIndex(4); ImGui::TextColored(PointsColor(real.points), "%d", real.points);
 				ImGui::TableSetColumnIndex(5); ImGui::Text("%.2f", real.average);
 
+				if (analysis->recommended)
+					{
+					const WMPGPostMortemLineup& lineup = *analysis->recommended;
+					ImGui::TableSetColumnIndex(6); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
+					ImGui::TableSetColumnIndex(7); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					}
+				else if (m_state.GetOptions().compareOptimizer && m_state.IsAnalysing())
+					{
+					ImGui::TableSetColumnIndex(6); ImGui::TextDisabled("...");
+					}
+
 				const int best = BestOptimal(*analysis);
 				if (best >= 0)
 					{
 					const WMPGPostMortemLineup& lineup = analysis->optimal[static_cast<std::size_t>(best)];
-					ImGui::TableSetColumnIndex(6); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
-					ImGui::TableSetColumnIndex(7); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					ImGui::TableSetColumnIndex(8); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
+					ImGui::TableSetColumnIndex(9); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
 					}
 				}
 			else if (match->serverHomeScore && match->serverAwayScore)
@@ -489,7 +715,7 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 				const int goalsFor = home ? *match->serverHomeScore : *match->serverAwayScore;
 				const int goalsAgainst = home ? *match->serverAwayScore : *match->serverHomeScore;
 				ImGui::TableSetColumnIndex(3); ImGui::Text("%d - %d", goalsFor, goalsAgainst);
-				ImGui::TableSetColumnIndex(6); ImGui::TextDisabled("...");
+				ImGui::TableSetColumnIndex(8); ImGui::TextDisabled("...");
 				}
 
 			ImGui::PopID();
@@ -501,6 +727,73 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 	if (!data.warnings.empty() && ImGui::CollapsingHeader(("Avertissements (" + std::to_string(data.warnings.size()) + ")").c_str()))
 		for (const std::string& warning : data.warnings)
 			ImGui::BulletText("%s", warning.c_str());
+
+	if (selectedAnalysis)
+		DrawSelectedLineups(data, *selectedAnalysis);
+	}
+
+// Sous le tableau : compo reelle, meilleure compo optimale et compo de l'optimiseur de la journee
+// selectionnee, cote a cote si la place le permet (meme affichage que Post mortem - Match).
+void WMPGPostMortemPanel::DrawSelectedLineups(const WMPGPostMortemData& data, const WMPGPostMortemAnalysis& analysis)
+	{
+	const WMPGPostMortemGameweek& gameweek = data.gameweeks[static_cast<std::size_t>(m_state.selectedGameweek)];
+	const int best = BestOptimal(analysis);
+
+	struct Column { const char* title; const WMPGPostMortemLineup* lineup; const char* missing; };
+	const Column columns[] = {
+		{ "Compo reelle", &analysis.real, nullptr },
+		{ "Compo optimale", best >= 0 ? &analysis.optimal[static_cast<std::size_t>(best)] : nullptr, "Aucune compo optimale." },
+		{ "Compo de l'optimiseur", analysis.recommended ? &*analysis.recommended : nullptr,
+			!m_state.GetOptions().compareOptimizer ? "Coche \"Comparer a l'optimiseur de compo\" pour la calculer."
+			: m_state.IsAnalysing() ? "Calcul en cours..." : "Indisponible pour cette journee." },
+	};
+
+	ImGui::Separator();
+	ImGui::Text("%s %d (J%d du championnat) contre %s", data.tournament ? "Tour" : "Journee", gameweek.gameweek, gameweek.realGameweek,
+		data.TeamName(analysis.opponentId).c_str());
+
+	if (!ImGui::BeginChild("##SelectedLineups", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None))
+		{
+		ImGui::EndChild();
+		return;
+		}
+
+	auto drawColumn = [&](int index)
+		{
+		const Column& column = columns[index];
+		ImGui::PushID(index);
+		if (column.lineup)
+			{
+			ImGui::TextColored(PointsColor(column.lineup->score.points), "%s (%s) : %d pt(s)", column.title, column.lineup->composition.c_str(), column.lineup->score.points);
+			DrawLineupDetail(*column.lineup, data, gameweek, m_state.app, 1.3f);
+			}
+		else
+			{
+			ImGui::TextUnformatted(column.title);
+			ImGui::TextDisabled("%s", column.missing);
+			}
+		ImGui::PopID();
+		};
+
+	if (ImGui::GetContentRegionAvail().x >= 3.0f * 420.0f
+		&& ImGui::BeginTable("##SelectedLineupsColumns", 3, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV))
+		{
+		ImGui::TableNextRow();
+		for (int i = 0; i < 3; ++i)
+			{
+			ImGui::TableSetColumnIndex(i);
+			drawColumn(i);
+			}
+		ImGui::EndTable();
+		}
+	else
+		for (int i = 0; i < 3; ++i)
+			{
+			if (i > 0) ImGui::Separator();
+			drawColumn(i);
+			}
+
+	ImGui::EndChild();
 	}
 
 // --- Detail d'un match passe -------------------------------------------------------------
@@ -523,7 +816,8 @@ void WMPGPostMortemMatchPanel::DrawContent()
 	ImGui::SetNextItemWidth(260.0f);
 	if (ImGui::BeginCombo("Compo", LineupLabel(lineup).c_str()))
 		{
-		if (ImGui::Selectable(LineupLabel(analysis->real).c_str(), lineup.real)) m_state.selectedLineup = -1;
+		if (ImGui::Selectable(LineupLabel(analysis->real).c_str(), lineup.real)) m_state.selectedLineup = REAL_LINEUP;
+		if (analysis->recommended && ImGui::Selectable(LineupLabel(*analysis->recommended).c_str(), lineup.recommended)) m_state.selectedLineup = RECOMMENDED_LINEUP;
 		for (std::size_t i = 0; i < analysis->optimal.size(); ++i)
 			if (ImGui::Selectable(LineupLabel(analysis->optimal[i]).c_str(), &lineup == &analysis->optimal[i]))
 				m_state.selectedLineup = static_cast<int>(i);
@@ -531,31 +825,7 @@ void WMPGPostMortemMatchPanel::DrawContent()
 		}
 
 	ImGui::Text("%s %d (J%d du championnat)", data.tournament ? "Tour" : "Journee", gameweek.gameweek, gameweek.realGameweek);
-
-	const WMPGMatch& match = lineup.match;
-	ImGui::SetWindowFontScale(1.6f);
-	ImGui::Text("%s  %d - %d  %s", data.TeamName(match.home.teamId).c_str(), lineup.result.home.score, lineup.result.away.score, data.TeamName(match.away.teamId).c_str());
-	ImGui::SetWindowFontScale(1.0f);
-
-	if (lineup.real)
-		{
-		const WMPGDivisionMatch* source = gameweek.FindMatch(data.analysedTeamId);
-		if (source && source->serverHomeScore && source->serverAwayScore)
-			{
-			const bool same = *source->serverHomeScore == lineup.result.home.score && *source->serverAwayScore == lineup.result.away.score;
-			if (same) ImGui::TextDisabled("Score MPG officiel : %d - %d", *source->serverHomeScore, *source->serverAwayScore);
-			else ImGui::TextColored(COLOR_WARNING, "Score MPG officiel : %d - %d (different du calcul)", *source->serverHomeScore, *source->serverAwayScore);
-			}
-		}
-	else
-		{
-		ImGui::TextDisabled("Compo rejouee avec les notes reelles de la journee, contre la compo finale de l'adversaire.");
-		if (!lineup.complete)
-			ImGui::TextColored(COLOR_WARNING, "Pas assez de joueurs notes a un poste : Rotaldo(s) dans cette formation.");
-		}
-
-	ImGui::Separator();
-	DrawTeams(lineup, data, m_state.app);
+	DrawLineupDetail(lineup, data, gameweek, m_state.app, 1.6f);
 	}
 
 // --- Compos optimales --------------------------------------------------------------------
@@ -577,13 +847,22 @@ void WMPGPostMortemLineupsPanel::DrawContent()
 
 	ImGui::Text("%s %d - %s contre %s", data.tournament ? "Tour" : "Journee", gameweek.gameweek,
 		data.TeamName(data.analysedTeamId).c_str(), data.TeamName(analysis->opponentId).c_str());
-	ImGui::TextDisabled("Compo optimale : meilleur differentiel de buts contre l'adversaire reel, puis meilleure moyenne d'equipe. Clic : detail dans Post mortem - Match.");
+	ImGui::TextDisabled("Compo optimale : meilleur differentiel de buts contre l'adversaire reel, puis meilleure moyenne d'equipe. * : la meilleure. Clic : detail dans Post mortem - Match.");
 
-	std::vector<const WMPGPostMortemLineup*> lineups = { &analysis->real };
-	for (const WMPGPostMortemLineup& lineup : analysis->optimal) lineups.push_back(&lineup);
+	const auto lineups = Lineups(*analysis);
+	const WMPGPostMortemLineup* shown = SelectedLineup(*analysis, m_state.selectedLineup);
+	const WMPGPostMortemLineup* bestLineup = best >= 0 ? &analysis->optimal[static_cast<std::size_t>(best)] : nullptr;
 
-	auto select = [&](std::size_t row) { m_state.selectedLineup = static_cast<int>(row) - 1; };
-	auto selected = [&](std::size_t row) { return m_state.selectedLineup == static_cast<int>(row) - 1 || (row == 0 && m_state.selectedLineup >= static_cast<int>(analysis->optimal.size())); };
+	auto select = [&](std::size_t row) { m_state.selectedLineup = lineups[row].second; };
+	auto selected = [&](std::size_t row) { return lineups[row].first == shown; };
+
+	if (analysis->recommended)
+		{
+		const WMPGPostMortemLineup& recommended = *analysis->recommended;
+		const int gap = bestLineup ? bestLineup->score.points - recommended.score.points : 0;
+		ImGui::Text("Optimiseur : %d pt(s) sur %d possible(s)%s, compo reelle : %d pt(s).", recommended.score.points, bestLineup ? bestLineup->score.points : 0,
+			gap > 0 ? (" (" + std::to_string(gap) + " de moins que l'optimal)").c_str() : "", analysis->real.score.points);
+		}
 
 	const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit;
 
@@ -599,13 +878,13 @@ void WMPGPostMortemLineupsPanel::DrawContent()
 
 		for (std::size_t row = 0; row < lineups.size(); ++row)
 			{
-			const WMPGPostMortemLineup& lineup = *lineups[row];
+			const WMPGPostMortemLineup& lineup = *lineups[row].first;
 			ImGui::TableNextRow();
 			ImGui::PushID(static_cast<int>(row));
 
 			ImGui::TableSetColumnIndex(0);
-			std::string label = lineup.real ? "Reelle " + lineup.composition : lineup.composition;
-			if (!lineup.real && static_cast<int>(row) - 1 == best) label += " *";
+			std::string label = ShortLabel(lineup);
+			if (&lineup == bestLineup) label += " *";
 			if (!lineup.complete) label += " (Rotaldo)";
 			if (ImGui::Selectable(label.c_str(), selected(row), ImGuiSelectableFlags_SpanAllColumns)) select(row);
 
@@ -641,12 +920,12 @@ void WMPGPostMortemLineupsPanel::DrawContent()
 
 		for (std::size_t row = 0; row < lineups.size(); ++row)
 			{
-			const WMPGPostMortemLineup& lineup = *lineups[row];
+			const WMPGPostMortemLineup& lineup = *lineups[row].first;
 			ImGui::TableNextRow();
 			ImGui::PushID(static_cast<int>(row));
 
 			ImGui::TableSetColumnIndex(0);
-			if (ImGui::Selectable(lineup.real ? ("Reelle " + lineup.composition).c_str() : lineup.composition.c_str(), selected(row), ImGuiSelectableFlags_SpanAllColumns)) select(row);
+			if (ImGui::Selectable(ShortLabel(lineup).c_str(), selected(row), ImGuiSelectableFlags_SpanAllColumns)) select(row);
 
 			int points = 0, wins = 0, draws = 0, losses = 0;
 			for (std::size_t c = 0; c < opponents.size(); ++c)
@@ -696,10 +975,12 @@ void WMPGPostMortemStatsPanel::DrawContent()
 	// Lignes : compo reelle, meilleure formation a posteriori, puis chaque formation.
 	std::vector<std::string> compositions;
 	int analysed = 0;
+	bool withOptimizer = false;
 	for (const auto& analysis : m_state.GetAnalyses())
 		{
 		if (!analysis) continue;
 		analysed++;
+		withOptimizer |= analysis->recommended.has_value();
 		for (const WMPGPostMortemLineup& lineup : analysis->optimal)
 			if (std::find(compositions.begin(), compositions.end(), lineup.composition) == compositions.end())
 				compositions.push_back(lineup.composition);
@@ -710,11 +991,18 @@ void WMPGPostMortemStatsPanel::DrawContent()
 	if (analysed == 0) return;
 
 	const bool all = m_state.compareWithAll;
-	struct Row { std::string label; Totals totals; std::vector<std::optional<double>> points; };
+	struct Row { std::string label; bool formation = false; Totals totals; std::vector<std::optional<double>> points; };
 	std::vector<Row> rows;
 	rows.push_back({ "Compo reelle" });
+	const std::size_t optimizerRow = withOptimizer ? rows.size() : SIZE_MAX;
+	if (withOptimizer) rows.push_back({ "Compo de l'optimiseur" });
+	const std::size_t bestOfRow = rows.size();
 	rows.push_back({ "Meilleure formation (a posteriori)" });
-	for (const std::string& composition : compositions) rows.push_back({ composition });
+	const std::size_t firstFormation = rows.size();
+	for (const std::string& composition : compositions) rows.push_back({ "Optimale " + composition, true });
+
+	// Comparaison sur les journees ou l'optimiseur a ete calcule.
+	Totals realWithOptimizer, optimizerTotals, bestWithOptimizer;
 
 	std::vector<int> gameweekNumbers;
 	const auto& analyses = m_state.GetAnalyses();
@@ -736,20 +1024,41 @@ void WMPGPostMortemStatsPanel::DrawContent()
 
 		add(rows[0], &analysis->real);
 		const int best = BestOptimal(*analysis);
-		add(rows[1], best >= 0 ? &analysis->optimal[static_cast<std::size_t>(best)] : nullptr);
+		const WMPGPostMortemLineup* bestLineup = best >= 0 ? &analysis->optimal[static_cast<std::size_t>(best)] : nullptr;
+		if (withOptimizer) add(rows[optimizerRow], analysis->recommended ? &*analysis->recommended : nullptr);
+		add(rows[bestOfRow], bestLineup);
 
 		for (std::size_t c = 0; c < compositions.size(); ++c)
 			{
 			const WMPGPostMortemLineup* found = nullptr;
 			for (const WMPGPostMortemLineup& lineup : analysis->optimal)
 				if (lineup.composition == compositions[c]) found = &lineup;
-			add(rows[c + 2], found);
+			add(rows[firstFormation + c], found);
+			}
+
+		if (analysis->recommended && bestLineup)
+			{
+			realWithOptimizer.Add(Scores(analysis->real, all));
+			optimizerTotals.Add(Scores(*analysis->recommended, all));
+			bestWithOptimizer.Add(Scores(*bestLineup, all));
 			}
 		}
 
+	if (optimizerTotals.gameweeks > 0)
+		{
+		const double possible = bestWithOptimizer.points;
+		auto share = [&](double points) { return possible > 0.0 ? 100.0 * points / possible : 0.0; };
+		ImGui::Text("Sur %d journee(s) : optimiseur %.1f pts (%.0f %% de l'optimal), compo reelle %.1f pts (%.0f %%), optimal a posteriori %.1f pts.",
+			optimizerTotals.gameweeks, optimizerTotals.points, share(optimizerTotals.points), realWithOptimizer.points, share(realWithOptimizer.points), possible);
+		ImGui::TextDisabled("Ecart a l'optimal par match : optimiseur %.2f pt, compo reelle %.2f pt.",
+			optimizerTotals.PerMatch(possible - optimizerTotals.points), realWithOptimizer.PerMatch(possible - realWithOptimizer.points));
+		}
+	else if (m_state.GetOptions().compareOptimizer && m_state.IsAnalysing())
+		ImGui::TextDisabled("Compo de l'optimiseur en cours de calcul...");
+
 	// Meilleure formation fixe (points par match).
-	std::size_t bestRow = 2;
-	for (std::size_t r = 2; r < rows.size(); ++r)
+	std::size_t bestRow = firstFormation;
+	for (std::size_t r = firstFormation; r < rows.size(); ++r)
 		if (rows[r].totals.PerMatch(rows[r].totals.points) > rows[bestRow].totals.PerMatch(rows[bestRow].totals.points))
 			bestRow = r;
 
@@ -775,9 +1084,8 @@ void WMPGPostMortemStatsPanel::DrawContent()
 			ImGui::TableNextRow();
 
 			ImGui::TableSetColumnIndex(0);
-			if (r == bestRow) ImGui::TextColored(COLOR_GOOD, "%s *", rows[r].label.c_str());
-			else if (r < 2) ImGui::Text("%s", rows[r].label.c_str());
-			else ImGui::Text("Optimale %s", rows[r].label.c_str());
+			if (r == bestRow && rows[r].formation) ImGui::TextColored(COLOR_GOOD, "%s *", rows[r].label.c_str());
+			else ImGui::Text("%s", rows[r].label.c_str());
 
 			ImGui::TableSetColumnIndex(1); ImGui::Text("%d", t.gameweeks);
 			ImGui::TableSetColumnIndex(2); ImGui::TextColored(PointsColor(t.PerMatch(t.points)), "%.2f", t.PerMatch(t.points));
@@ -810,7 +1118,7 @@ void WMPGPostMortemStatsPanel::DrawContent()
 				{
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
-				ImGui::Text("%s", r < 2 ? rows[r].label.c_str() : ("Optimale " + rows[r].label).c_str());
+				ImGui::Text("%s", rows[r].label.c_str());
 				for (std::size_t g = 0; g < rows[r].points.size(); ++g)
 					{
 					ImGui::TableSetColumnIndex(static_cast<int>(g) + 1);

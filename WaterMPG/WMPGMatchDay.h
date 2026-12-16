@@ -88,6 +88,7 @@ struct WMPGMatchDay
 	std::optional<WMPGLineupIds> savedLineup;           // Compo enregistree sur MPG pour cette journee.
 	std::map<WMPGBonus, int> availableBonuses;          // Stock restant (compo ou equipe).
 	std::optional<WMPGLineupIds> opponentPreviousLineup; // Compo de l'adversaire a la journee precedente.
+	std::optional<WMPGLineupIds> opponentKnownLineup;    // Diagnostic (post mortem "oracle adverse") : vraie compo d'origine de l'adversaire.
 
 	// Matchs suivants de la ligue (valeur des bonus gardes pour plus tard).
 	struct FutureMatch { int divisionGameweek = 0; int realGameweek = 0; std::string opponentTeamId; bool home = true; };

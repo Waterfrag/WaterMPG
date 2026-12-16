@@ -139,6 +139,11 @@ struct WMPGPlayerProfile
 	std::optional<WMPGPlayerSeasonStats> previousSeason;
 
 	WMPGPlayerAvailability availability = WMPGPlayerAvailability::Available;
+	std::optional<double> forcedPlayProbability;     // Diagnostic (post mortem "oracle") : remplace la probabilite d'avoir une note.
+
+	// Valeurs MPG avant corrections manuelles (gardees par WMPGApplyCorrections).
+	std::optional<WMPGPlayerAvailability> mpgAvailability;
+	std::optional<WMPGPlayerPosition> mpgPosition;
 
 	std::optional<WMPGAuctionMarket> auctionMarket;  // Encheres MPGStats (ligues), si connues.
 

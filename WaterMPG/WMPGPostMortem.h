@@ -9,6 +9,7 @@
 // postes) et /championship-player-stats (note des joueurs de l'effectif non alignes).
 // Tournoi : /tournament/{id}/round/{r}/my-match puis /tournament-match/{id}.
 
+#include "WMPGLineupOptimizer.h"
 #include "WMPGMatchEngine.h"
 #include "WMPGMatchParser.h"
 
@@ -21,6 +22,8 @@
 
 class WMPGClient;
 class WMPGCache;
+class WMPGCorrectionSet;
+struct WMPGMercatoDataSet;
 
 struct WMPGPostMortemTeam
 	{
@@ -60,6 +63,9 @@ struct WMPGPostMortemData
 
 	std::map<std::string, WMPGPostMortemTeam> teams;
 	std::vector<WMPGPostMortemGameweek> gameweeks;     // Journees terminees, dans l'ordre.
+
+	// Statuts MPG (blessures, suspensions...) publies pour chaque journee reelle : journee -> joueur -> statut.
+	std::map<int, std::map<std::string, int>> mpgStatuses;
 	std::vector<std::string> warnings;
 
 	std::string TeamName(const std::string& teamId) const;
@@ -96,6 +102,9 @@ struct WMPGPostMortemLineup
 	{
 	std::string composition;
 	bool real = false;              // Compo reellement jouee.
+	bool recommended = false;       // Compo que l'optimiseur de compo aurait recommandee avant la journee.
+	std::optional<WMPGLineupEvaluation> forecast;     // Recommandee : ce que l'optimiseur en attendait.
+	std::vector<std::string> unavailable;             // Recommandee : joueurs de l'effectif tenus pour indisponibles.
 	bool complete = true;           // 11 titulaires notes (sinon Rotaldos).
 
 	WMPGMatch match;                // Match rejoue contre l'adversaire reel (compo finale adverse).
@@ -112,17 +121,43 @@ struct WMPGPostMortemAnalysis
 	int gameweek = 0;
 	std::string opponentId;
 	WMPGPostMortemLineup real;
+	std::optional<WMPGPostMortemLineup> recommended;     // Optimiseur de compo (si calcule).
 	std::vector<WMPGPostMortemLineup> optimal;     // Une par formation.
 	};
 
 struct WMPGPostMortemOptions
 	{
 	bool keepBonus = true;          // Les compos optimales gardent le bonus joue (McDo+ re-cible).
+	bool compareOptimizer = true;   // Calcule aussi la compo que l'optimiseur de compo aurait recommandee.
+	bool useMpgStatuses = true;     // Optimiseur : statuts MPG publies pour la journee (sinon tous disponibles).
 	int maxCombinations = 30000;    // Par formation, apres elimination des joueurs domines.
 
 	bool operator==(const WMPGPostMortemOptions&) const = default;
 	};
 
-// Renvoie nullopt si l'equipe n'a pas de match termine cette journee.
+// Compo que l'optimiseur de compo aurait recommandee la veille de la journee.
+struct WMPGPostMortemRecommendation
+	{
+	WMPGLineupIds lineup;
+	WMPGLineupEvaluation forecast;
+	std::vector<std::string> messages;
+	std::vector<std::string> unavailable;     // Joueurs de notre effectif tenus pour indisponibles (statut).
+	std::vector<WMPGLineupForecast> forecasts;     // Previsions de nos joueurs (diagnostic).
+	std::vector<WMPGLineupPlayerImpact> impacts;
+	};
+
+// fullData : donnees completes du championnat (detail de chaque joueur), tronquees ici a la veille
+// de la journee. Equipe analysee contre son adversaire reel, effectifs de l'epoque, seul bonus
+// disponible : celui reellement joue ce jour-la. Statuts : ceux publies par MPG pour la journee
+// (useMpgStatuses, sinon tous disponibles), puis les corrections manuelles du championnat.
+std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
+	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel = nullptr,
+	bool useMpgStatuses = true, const WMPGCorrectionSet* corrections = nullptr, bool presenceOracle = false, bool opponentOracle = false);
+// presenceOracle (diagnostic) : l'optimiseur sait lesquels de nos joueurs auront une note (probabilite 1 ou 0).
+// opponentOracle (diagnostic) : l'optimiseur connait la compo d'origine de l'adversaire (banc, remplacements, bonus).
+
+// Renvoie nullopt si l'equipe n'a pas de match termine cette journee. recommendation : compo de
+// l'optimiseur a rejouer avec les notes reelles (banc et remplacements tactiques compris).
 std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
-	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel = nullptr);
+	const WMPGMatchEngine& engine, const WMPGPostMortemOptions& options, const std::atomic<bool>* cancel = nullptr,
+	const WMPGPostMortemRecommendation* recommendation = nullptr);

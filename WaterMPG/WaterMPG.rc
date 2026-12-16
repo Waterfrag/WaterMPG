@@ -1,0 +1,4 @@
+#include "resource.h"
+
+// Icone de l'application (la premiere du fichier sert aussi d'icone a l'executable).
+IDI_WATERMPG ICON "WaterMPG.ico"

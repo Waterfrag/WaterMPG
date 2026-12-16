@@ -149,9 +149,9 @@ void WMPGPreparationPanel::DrawContent()
 	const WMPGMatchDay& day = *matchDay;
 
 	// Nouveau chargement : nouveau calcul.
-	if (m_generation != m_state.dataGeneration)
+	if (m_generation != m_state.inputGeneration)
 		{
-		m_generation = m_state.dataGeneration;
+		m_generation = m_state.inputGeneration;
 		m_plan.reset();
 		if (!day.divisionMatchId.empty())
 			StartComputation();

@@ -108,6 +108,9 @@
     <ClCompile Include="WMPGMatchView.cpp">
       <Filter>Match</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGCorrections.cpp">
+      <Filter>Mercato\Donnees</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGPostMortem.cpp">
       <Filter>Match</Filter>
     </ClCompile>
@@ -260,6 +263,12 @@
     <ClInclude Include="WMPGMatchView.h">
       <Filter>Match</Filter>
     </ClInclude>
+    <ClInclude Include="WMPGCorrections.h">
+      <Filter>Mercato\Donnees</Filter>
+    </ClInclude>
+    <ClInclude Include="resource.h">
+      <Filter>Resource Files</Filter>
+    </ClInclude>
     <ClInclude Include="WMPGPostMortem.h">
       <Filter>Match</Filter>
     </ClInclude>
@@ -326,5 +335,15 @@
     <ClInclude Include="WMPGClient.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="WaterMPG.rc">
+      <Filter>Resource Files</Filter>
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="WaterMPG.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
   </ItemGroup>
 </Project>

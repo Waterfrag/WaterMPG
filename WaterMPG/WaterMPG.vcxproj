@@ -143,6 +143,7 @@
     <ClCompile Include="WMPGPreparationPanel.cpp" />
     <ClCompile Include="WMPGLivePanel.cpp" />
     <ClCompile Include="WMPGMatchView.cpp" />
+    <ClCompile Include="WMPGCorrections.cpp" />
     <ClCompile Include="WMPGPostMortem.cpp" />
     <ClCompile Include="WMPGPostMortemPanels.cpp" />
     <ClCompile Include="WMPGPostMortemTest.cpp" />
@@ -191,7 +192,9 @@
     <ClInclude Include="WMPGPreparationPanel.h" />
     <ClInclude Include="WMPGLivePanel.h" />
     <ClInclude Include="WMPGMatchView.h" />
+    <ClInclude Include="WMPGCorrections.h" />
     <ClInclude Include="WMPGPostMortem.h" />
+    <ClInclude Include="resource.h" />
     <ClInclude Include="WMPGPostMortemPanels.h" />
     <ClInclude Include="WMPGMatchPointsEvaluator.h" />
     <ClInclude Include="WMPGSimulatedSquadOptimizer.h" />
@@ -231,6 +234,12 @@
     <ProjectReference Include="..\..\WaterTools\WaterUtils\WaterUtils.vcxproj">
       <Project>{8a1f1852-c1d2-45e3-8d52-63c2662910f9}</Project>
     </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="WaterMPG.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="WaterMPG.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

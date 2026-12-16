@@ -44,6 +44,7 @@ namespace
 		double recentPlayWeight = 0.4;
 		double uncertainFactor = 0.6;
 		double unknownPlayProbability = 0.3;
+		double maxPlayProbability = 1.0;
 
 		double defaultRating = 5.0;
 		double recentRatingWeight = 0.15;
@@ -93,6 +94,7 @@ namespace
 		s.recentPlayWeight = p.Get("recentPlayWeight");
 		s.uncertainFactor = p.Get("uncertainFactor");
 		s.unknownPlayProbability = p.Get("unknownPlayProbability");
+		s.maxPlayProbability = p.Get("maxPlayProbability");
 		s.defaultRating = p.Get("defaultRating");
 		s.recentRatingWeight = p.Get("recentRatingWeight");
 		s.defaultDeviation = p.Get("defaultDeviation");
@@ -330,6 +332,9 @@ namespace
 				if (recentCount > 0)
 					play = (1.0 - m_settings.recentPlayWeight) * play + m_settings.recentPlayWeight * recentPlayed / recentCount;
 
+				// Meme un titulaire indiscutable manque des matchs sans statut prealable (blessure de la veille, rotation...).
+				play = std::min(play, m_settings.maxPlayProbability);
+
 				switch (player.availability)
 					{
 					case WMPGPlayerAvailability::Injured:
@@ -345,6 +350,7 @@ namespace
 					}
 
 				forecast.playProbability = plays ? play * detail.statusFactor : 0.0;
+				if (player.forcedPlayProbability) forecast.playProbability = plays ? *player.forcedPlayProbability : 0.0;
 
 				// Note et buts : saison en cours + saison precedente (comptee pour previousSeasonMatches
 				// matchs au plus), lisses vers une valeur typique du poste tant que l'echantillon est petit
@@ -946,6 +952,7 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.AddFloat("recentPlayWeight", "Poids du temps de jeu recent", 0.4, 0.0, 1.0, "Part des derniers matchs dans la probabilite d'avoir une note (le reste : toute la saison).");
 	p.AddFloat("uncertainFactor", "Facteur joueur incertain", 0.6, 0.0, 1.0, "Probabilite de jouer multipliee par ce facteur pour un joueur au statut incertain.");
 	p.AddFloat("unknownPlayProbability", "Probabilite sans historique", 0.3, 0.0, 1.0, "Probabilite d'avoir une note pour un joueur sans aucune donnee de temps de jeu.");
+	p.AddFloat("maxPlayProbability", "Probabilite de jouer maximale", 1.0, 0.5, 1.0, "Plafond de la probabilite d.avoir une note. Backtest --modeltest (championnat 4, J4-J15) : les joueurs prevus a 100 % n.ont eu une note que dans 90 % des cas (85 % en comptant les blesses du jour). Mais en post mortem (112 matchs, MPG Battle div. 1 et 4) : plafond 1 -> 201 pts, 0,92 -> 197, 0,88 -> 195 : laisse a 1.");
 
 	p.SetCurrentGroup("Notes");
 	p.AddFloat("defaultRating", "Note par defaut", 5.0, 2.0, 8.0, "Note attendue d'un joueur sans historique.");
@@ -1099,7 +1106,13 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 			}
 		}
 
-	const WMPGTeamSheet opponentSheet = builder.BuildBest(opponentSquad, opponentComposition);
+	WMPGTeamSheet opponentSheet = builder.BuildBest(opponentSquad, opponentComposition);
+	if (day.opponentKnownLineup)
+		{
+		WMPGTeamSheet known = WMPGToTeamSheet(*day.opponentKnownLineup, match);
+		known.teamId = opponentSheet.teamId;
+		if (std::count(known.starters.begin(), known.starters.end(), -1) == 0) opponentSheet = std::move(known);
+		}
 	plan.opponentLineup = WMPGToLineupIds(match, opponentSheet);
 
 	// --- Simulation ---
@@ -1948,7 +1961,7 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 	const double fixtureMean = fixturePoints.empty() ? 0.0 : fixtureTotal / fixturePoints.size();
 	double fixtureSq = 0, constantSq = 0;
 	for (const auto& [p, a] : fixturePoints) { fixtureSq += (a - p) * (a - p); constantSq += (a - fixtureMean) * (a - fixtureMean); }
-	const double fixtureN = std::max<std::size_t>(1, fixturePoints.size());
+	const double fixtureN = static_cast<double>(std::max<std::size_t>(1, fixturePoints.size()));
 
 	// Joueurs : tous, et titulaires choisis dans les ligues MPG.
 	std::set<std::size_t> fieldedIndices;
@@ -2067,18 +2080,22 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 
 		// Probabilite d'avoir une note (joueurs disponibles).
 		{
-		const double edges[] = { 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.01 };
-		report << "  Probabilite d'avoir une note (dispo) : [prevu -> reel (n)]\n   ";
+		const double edges[] = { 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 0.95, 0.999, 1.01 };
 		int unavailable = 0;
 		for (const auto* r : set) unavailable += r->unavailable ? 1 : 0;
-		for (int b = 0; b + 1 < static_cast<int>(std::size(edges)); ++b)
+		for (const bool all : { false, true })
 			{
-			double p = 0, a = 0; int n = 0;
-			for (const auto* r : set)
-				if (!r->unavailable && r->play >= edges[b] && r->play < edges[b + 1]) { p += r->play; a += r->played ? 1 : 0; n++; }
-			if (n > 0) report << Format(" [%.2f -> %.2f (%d)]", p / n, a / n, n);
+			report << (all ? "  Probabilite d'avoir une note (tous, blesses/suspendus du jour compris) :\n   " : "  Probabilite d'avoir une note (dispo) : [prevu -> reel (n)]\n   ");
+			for (int b = 0; b + 1 < static_cast<int>(std::size(edges)); ++b)
+				{
+				double p = 0, a = 0; int n = 0;
+				for (const auto* r : set)
+					if ((all || !r->unavailable) && r->play >= edges[b] && r->play < edges[b + 1]) { p += r->play; a += r->played ? 1 : 0; n++; }
+				if (n > 0) report << Format(" [%.3f -> %.3f (%d)]", p / n, a / n, n);
+				}
+			report << "\n";
 			}
-		report << Format("\n   (%d joueur-matchs blesses/suspendus exclus)\n", unavailable);
+		report << Format("   (%d joueur-matchs blesses/suspendus)\n", unavailable);
 		}
 
 		// Note quand il joue, par ligne.

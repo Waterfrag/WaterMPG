@@ -1,6 +1,7 @@
 #include "WMPGApplication.h"
 #include <imgui.h>
 #include "WMPGCache.h"
+#include "resource.h"
 
 WMPGApplication::WMPGApplication():
 	m_layout("Main"),
@@ -47,7 +48,7 @@ bool WMPGApplication::Create()
 	// Fenetre rouverte sur le meme ecran, maximisee si elle l'etait a la fermeture.
 	SetWindowPlacementFile((WMPGGetDataDirectory() / "window.ini").wstring());
 
-	if (!WUIApplication::Create(L"WaterMPG", 1280, 720))
+	if (!WUIApplication::Create(L"WaterMPG", 1280, 720, Water::WUIWindowState::Normal, IDI_WATERMPG))
 		return false;
 
 	return true;
