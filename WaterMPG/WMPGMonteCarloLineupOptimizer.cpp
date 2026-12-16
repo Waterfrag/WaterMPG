@@ -857,6 +857,22 @@ namespace
 				}
 
 			bool Cancelled() const { return m_cancel != nullptr && m_cancel->load(); }
+
+			// Notes simulees d'un joueur (index des previsions) : tirages ou il joue, les autres comptes a part.
+			WMPGDistribution PlayerRatings(std::size_t index) const
+				{
+				std::vector<float> ratings;
+				ratings.reserve(m_scenarios.size());
+				int missing = 0;
+				for (const Scenario& scenario : m_scenarios)
+					{
+					if (scenario.ratings[index] < 0.0f) missing++;
+					else ratings.push_back(scenario.ratings[index]);
+					}
+				WMPGDistribution distribution;
+				distribution.Set(std::move(ratings), missing);
+				return distribution;
+				}
 			// Valeur d'un nul (1 en ligue ; 1,5 en elimination directe = une chance sur deux de se qualifier, sur 3).
 			void SetDrawPoints(double points) { m_drawPoints = points; }
 			void SetRules(const WMPGMatchRules& rules) { m_engine.SetRules(rules); }
@@ -876,6 +892,8 @@ namespace
 
 				WMPGLineupEvaluation evaluation;
 				if (m_scenarios.empty()) return evaluation;
+				std::vector<float> notes;
+				notes.reserve(m_scenarios.size());
 
 				for (const Scenario& scenario : m_scenarios)
 					{
@@ -912,6 +930,7 @@ namespace
 					evaluation.mpgGoalsFor += my.mpgGoals;
 					evaluation.realGoalsAgainst += their.realGoals;
 					evaluation.mpgGoalsAgainst += their.mpgGoals;
+					notes.push_back(static_cast<float>(WMPGMatchNote(my.score, their.score, my.average, their.average)));
 					}
 
 				const double n = static_cast<double>(m_scenarios.size());
@@ -925,6 +944,7 @@ namespace
 				evaluation.mpgGoalsFor /= n;
 				evaluation.realGoalsAgainst /= n;
 				evaluation.mpgGoalsAgainst /= n;
+				evaluation.distribution.Set(std::move(notes));
 				return evaluation;
 				}
 
@@ -1119,6 +1139,9 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	plan.simulations = settings.simulations;
 	Simulator simulator(match, day.home, settings.simulations, plan.forecasts, forecaster.GetFixtures(), settings, input.cancelRequested);
 	if (day.tournament) simulator.SetDrawPoints(1.5);
+	if (!input.quick && !input.bonusGainsOnly)
+		for (std::size_t i = 0; i < plan.forecasts.size(); ++i)
+			plan.forecasts[i].ratingDistribution = simulator.PlayerRatings(i);
 
 	// Formations.
 	std::map<std::string, WMPGTeamSheet> sheets;

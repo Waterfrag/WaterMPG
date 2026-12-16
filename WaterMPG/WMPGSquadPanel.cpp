@@ -1,9 +1,11 @@
 #include "WMPGSquadPanel.h"
 
 #include "WMPGAppState.h"
+#include "WMPGDistributionView.h"
 
 #include <imgui.h>
 
+#include <cstdio>
 #include <string>
 
 WMPGSquadPanel::WMPGSquadPanel(WMPGAppState& state)
@@ -106,7 +108,19 @@ void WMPGSquadPanel::DrawContent()
 
 				ImGui::TableSetColumnIndex(1);
 				ImGui::Text("%.3f", entry.points);
-				if (entry.targets > 0 && entry.idealPoints != entry.points && ImGui::IsItemHovered())
+				if (!entry.distribution.Empty())
+					{
+					WMPGDistributionStyle style;
+					style.title = "Issues des encheres : " + entry.label;
+					style.valueLabel = "Points de match par journee";
+					style.decimals = 3;
+					char buffer[256];
+					std::snprintf(buffer, sizeof(buffer), "%.3f pts si toutes les encheres sont remportees ; %.1f encheres sur %d remportees en moyenne, effectif complete "
+						"ensuite avec les credits rendus. Chaque tirage : encheres gagnees ou perdues, autres joueurs partis chez les adversaires.", entry.idealPoints, entry.expectedWins, entry.targets);
+					style.explanation = buffer;
+					WMPGDistributionTooltip(entry.distribution, style);
+					}
+				else if (entry.targets > 0 && entry.idealPoints != entry.points && ImGui::IsItemHovered())
 					ImGui::SetTooltip("%.3f pts si toutes les encheres sont remportees ; %.1f encheres sur %d remportees en moyenne, effectif complete ensuite avec les credits rendus.",
 						entry.idealPoints, entry.expectedWins, entry.targets);
 				ImGui::TableSetColumnIndex(2);

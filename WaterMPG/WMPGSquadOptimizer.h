@@ -4,6 +4,7 @@
 //
 //   joueurs + evaluations + fourchettes de mise --(WMPGSquadOptimizer)--> WMPGSquadPlan
 
+#include "WMPGDistribution.h"
 #include "WMPGEvaluation.h"
 #include "WMPGMercatoData.h"
 #include "WMPGParameters.h"
@@ -39,6 +40,7 @@ struct WMPGSquadAlternative
 	int targets = 0;
 	double lossShare = 0.0;         // Note perdue en moyenne (encheres perdues), en part de la note de l'effectif complet.
 	bool tie = false;               // A egalite avec le premier (bruit de simulation).
+	WMPGDistribution distribution;  // Points par journee selon l'issue des encheres (vide sans risque evalue).
 
 	std::vector<WMPGSquadPick> picks;
 	std::array<int, WMPG_POSITION_COUNT> counts = {};

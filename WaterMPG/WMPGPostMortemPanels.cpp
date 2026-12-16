@@ -3,6 +3,7 @@
 #include "WMPGApiDataProvider.h"
 #include "WMPGAppState.h"
 #include "WMPGCache.h"
+#include "WMPGDistributionView.h"
 #include "WMPGMatchView.h"
 #include "WMPGMonteCarloLineupOptimizer.h"
 
@@ -172,6 +173,65 @@ namespace
 			}
 		}
 
+	// Infobulle de l'element precedent : matchs simules par l'optimiseur la veille, resultat reel marque.
+	void ForecastTooltip(const WMPGPostMortemLineup& lineup)
+		{
+		if (!lineup.forecast) return;
+		const WMPGTeamResult& mine = lineup.home ? lineup.result.home : lineup.result.away;
+		const WMPGTeamResult& theirs = lineup.home ? lineup.result.away : lineup.result.home;
+		WMPGDistributionStyle style = WMPGMatchNoteStyle("Prevision de l'optimiseur pour sa compo (" + lineup.composition + ")");
+		style.actual = WMPGMatchNote(mine.score, theirs.score, mine.average, theirs.average);
+		WMPGDistributionTooltip(lineup.forecast->distribution, style);
+		}
+
+	// Remplacements tactiques prevus par l'optimiseur et ce qu'ils ont donne avec les notes reelles.
+	void DrawPlannedSubs(const WMPGPostMortemLineup& lineup)
+		{
+		const WMPGMatch& match = lineup.match;
+		const WMPGTeamSheet& sheet = lineup.home ? match.home : match.away;
+		const WMPGTeamResult& result = lineup.home ? lineup.result.home : lineup.result.away;
+
+		if (sheet.tacticalSubs.empty())
+			{
+			ImGui::TextDisabled("Remplacements tactiques prevus : aucun.");
+			return;
+			}
+
+		ImGui::TextUnformatted("Remplacements tactiques prevus :");
+		auto player = [&](int index) -> const WMPGMatchPlayer& { return match.players[static_cast<std::size_t>(index)]; };
+		auto played = [&](int index) { return player(index).state == WMPGPerformanceState::Played; };
+
+		for (const WMPGTacticalSub& sub : sheet.tacticalSubs)
+			{
+			const WMPGMatchPlayer& starter = player(sub.starter);
+			const WMPGMatchPlayer& substitute = player(sub.sub);
+			ImGui::Bullet();
+			ImGui::Text("%s -> %s si note < %.1f :", starter.name.c_str(), substitute.name.c_str(), sub.threshold);
+			ImGui::SameLine();
+
+			const WMPGLineupEntry* applied = nullptr;
+			const WMPGLineupEntry* subUsed = nullptr;
+			for (const WMPGLineupEntry& entry : result.lineup)
+				{
+				if (entry.player == sub.sub && entry.replaced == sub.starter && entry.origin == WMPGLineupOrigin::TacticalSub) applied = &entry;
+				else if (entry.player == sub.sub) subUsed = &entry;
+				}
+
+			if (applied)
+				ImGui::TextColored(COLOR_GOOD, "effectue (%.1f remplace par %.1f)", starter.rating, substitute.rating);
+			else if (!played(sub.starter))
+				ImGui::TextDisabled("titulaire sans note (remplace par le banc)");
+			else if (starter.rating >= sub.threshold)
+				ImGui::TextDisabled("non declenche (%.1f)", starter.rating);
+			else if (!played(sub.sub))
+				ImGui::TextColored(COLOR_BAD, "non effectue : %s sans note (titulaire %.1f)", substitute.name.c_str(), starter.rating);
+			else if (subUsed && subUsed->replaced >= 0)
+				ImGui::TextColored(COLOR_WARNING, "non effectue : %s deja entre pour %s", substitute.name.c_str(), player(subUsed->replaced).name.c_str());
+			else
+				ImGui::TextColored(COLOR_WARNING, "non effectue (titulaire %.1f, remplacant %.1f)", starter.rating, substitute.rating);
+			}
+		}
+
 	// Detail d'une compo rejouee (score, explication, equipes, deroulement) : Post mortem - Match
 	// et le detail sous le tableau des journees.
 	void DrawLineupDetail(const WMPGPostMortemLineup& lineup, const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
@@ -195,15 +255,19 @@ namespace
 		else if (lineup.recommended)
 			{
 			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-			ImGui::TextWrapped("Compo que l'optimiseur aurait recommandee la veille (donnees de l'epoque, tous les joueurs disponibles), rejouee avec les notes reelles :"
+			ImGui::TextWrapped("Compo que l'optimiseur aurait recommandee la veille (donnees et statuts MPG de l'epoque, corrections manuelles), rejouee avec les notes reelles :"
 				" les titulaires sans note sont remplaces par le banc comme dans un vrai match.");
 			if (lineup.forecast)
+				{
 				ImGui::TextWrapped("Prevision de l'optimiseur : %.2f pts attendus (V %.0f %% / N %.0f %% / D %.0f %%), buts %.1f - %.1f.", lineup.forecast->expectedPoints,
 					lineup.forecast->win * 100.0, lineup.forecast->draw * 100.0, lineup.forecast->loss * 100.0, lineup.forecast->goalsFor, lineup.forecast->goalsAgainst);
+				ForecastTooltip(lineup);
+				}
 			std::string unavailable;
 			for (const std::string& name : lineup.unavailable) unavailable += (unavailable.empty() ? "" : ", ") + name;
 			ImGui::TextWrapped("Indisponibles pour l'optimiseur : %s", unavailable.empty() ? "aucun" : unavailable.c_str());
 			ImGui::PopStyleColor();
+			DrawPlannedSubs(lineup);
 			}
 		else
 			{
@@ -695,6 +759,7 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 					{
 					const WMPGPostMortemLineup& lineup = *analysis->recommended;
 					ImGui::TableSetColumnIndex(6); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
+					ForecastTooltip(lineup);
 					ImGui::TableSetColumnIndex(7); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
 					}
 				else if (m_state.GetOptions().compareOptimizer && m_state.IsAnalysing())

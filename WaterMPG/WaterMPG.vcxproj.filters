@@ -108,6 +108,9 @@
     <ClCompile Include="WMPGMatchView.cpp">
       <Filter>Match</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGDistributionView.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGCorrections.cpp">
       <Filter>Mercato\Donnees</Filter>
     </ClCompile>
@@ -261,6 +264,12 @@
       <Filter>Match</Filter>
     </ClInclude>
     <ClInclude Include="WMPGMatchView.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGDistribution.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGDistributionView.h">
       <Filter>Match</Filter>
     </ClInclude>
     <ClInclude Include="WMPGCorrections.h">

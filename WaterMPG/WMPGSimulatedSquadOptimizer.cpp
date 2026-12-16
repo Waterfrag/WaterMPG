@@ -53,6 +53,8 @@ namespace
 		double tailLoss = 0.0;       // Moyenne des 10 % pires tirages.
 		double penalty = 0.0;        // En points de match par journee.
 		double lossShare = 0.0;      // expectedLoss en part de la note de l'effectif complet.
+		std::vector<double> outcomeLosses;   // Perte de chaque issue des encheres (objectif).
+		double lossScale = 0.0;              // Objectif perdu -> points de match par journee.
 
 		double Average() const { return matches > 0 ? points / matches : 0.0; }
 		double Score() const { return Average() - penalty; }
@@ -870,6 +872,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				}
 			candidate.expectedLoss = outcomes[c].empty() ? 0.0 : sum / outcomes[c].size();
 			candidate.tailLoss = outcomes[c].empty() ? 0.0 : tail / tailCount;
+			for (const Outcome& outcome : outcomes[c]) candidate.outcomeLosses.push_back(outcome.loss);
 			if (infeasible > 0)
 				candidate.notes.push_back(Format("%d issue(s) sur %d sans effectif complet possible (comptees comme la pire).", infeasible, draws));
 			}
@@ -905,6 +908,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			Candidate& candidate = candidates[c];
 			const double scale = pointsPerShare / std::max(1.0, complete[c].objective);
 			candidate.lossShare = candidate.expectedLoss / std::max(1.0, complete[c].objective);
+			candidate.lossScale = scale;
 			candidate.penalty = scale * (candidate.expectedLoss + aversion * std::max(0.0, candidate.tailLoss - candidate.expectedLoss));
 			}
 
@@ -943,6 +947,12 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		alternative.idealPoints = candidate.Average();
 		alternative.expectedWins = candidate.expectedWins;
 		alternative.lossShare = candidate.lossShare;
+		if (!candidate.outcomeLosses.empty() && candidate.lossScale > 0.0)
+			{
+			std::vector<float> values;
+			for (const double loss : candidate.outcomeLosses) values.push_back(static_cast<float>(candidate.Average() - candidate.lossScale * loss));
+			alternative.distribution.Set(std::move(values));
+			}
 		for (const WMPGSquadPick& pick : candidate.plan.picks) alternative.targets += pick.owned ? 0 : 1;
 		alternative.tie = candidates.front().Score() - candidate.Score() < noise;
 		alternative.picks = candidate.plan.picks;

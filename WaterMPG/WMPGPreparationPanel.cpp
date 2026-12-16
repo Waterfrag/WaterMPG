@@ -1,6 +1,7 @@
 #include "WMPGPreparationPanel.h"
 
 #include "WMPGAppState.h"
+#include "WMPGDistributionView.h"
 
 #include <imgui.h>
 
@@ -30,6 +31,7 @@ namespace
 		// Elimination directe : un nul = une chance sur deux de se qualifier.
 		if (knockout) ImGui::Text("Qualification %.0f %%", 100.0 * (evaluation.win + 0.5 * evaluation.draw));
 		else ImGui::Text("%.2f pts attendus", evaluation.expectedPoints);
+		WMPGDistributionTooltip(evaluation.distribution, WMPGMatchNoteStyle("Matchs simules de cette compo"));
 		ImGui::SameLine();
 		ImGui::TextDisabled("(V %.0f%%  N %.0f%%  D %.0f%%, buts %.1f - %.1f)", evaluation.win * 100.0, evaluation.draw * 100.0, evaluation.loss * 100.0,
 			evaluation.goalsFor, evaluation.goalsAgainst);
@@ -496,6 +498,7 @@ void WMPGPreparationPanel::DrawBonuses()
 
 		ImGui::TableSetColumnIndex(3);
 		ImGui::Text("%.2f", option.evaluation.expectedPoints);
+		WMPGDistributionTooltip(option.evaluation.distribution, WMPGMatchNoteStyle(std::string("Matchs simules avec ") + WMPGBonusName(option.bonus)));
 
 		ImGui::TableSetColumnIndex(4);
 		ImGui::TextColored(option.gain > 0.0 ? COLOR_GOOD : COLOR_BAD, "%+.2f", option.gain);
@@ -589,6 +592,7 @@ void WMPGPreparationPanel::DrawCompositions()
 			ImGui::TextUnformatted(option.composition.c_str());
 		ImGui::TableSetColumnIndex(1);
 		ImGui::Text("%.2f", option.evaluation.expectedPoints);
+		WMPGDistributionTooltip(option.evaluation.distribution, WMPGMatchNoteStyle("Matchs simules en " + option.composition));
 		ImGui::TableSetColumnIndex(2);
 		ImGui::Text("%.0f / %.0f / %.0f %%", option.evaluation.win * 100.0, option.evaluation.draw * 100.0, option.evaluation.loss * 100.0);
 		ImGui::TableSetColumnIndex(3);
@@ -685,6 +689,16 @@ void WMPGPreparationPanel::DrawForecasts(const char* id, int first, int last, bo
 
 		ImGui::TableSetColumnIndex(6);
 		ImGui::Text("%.1f", forecast.meanRating);
+		{
+		WMPGDistributionStyle style;
+		style.title = "Notes simulees de " + forecast.name;
+		style.valueLabel = "Note MPG";
+		style.binWidth = 0.5;
+		style.decimals = 1;
+		style.missingLabel = "sans note";
+		style.explanation = "Note s'il joue : forme, adversaire et score simule de son match (buts du joueur compris).";
+		WMPGDistributionTooltip(forecast.ratingDistribution, style);
+		}
 
 		ImGui::TableSetColumnIndex(7);
 		ImGui::Text("%.2f", forecast.goalRate * forecast.playProbability);

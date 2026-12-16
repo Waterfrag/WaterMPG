@@ -143,6 +143,7 @@
     <ClCompile Include="WMPGPreparationPanel.cpp" />
     <ClCompile Include="WMPGLivePanel.cpp" />
     <ClCompile Include="WMPGMatchView.cpp" />
+    <ClCompile Include="WMPGDistributionView.cpp" />
     <ClCompile Include="WMPGCorrections.cpp" />
     <ClCompile Include="WMPGPostMortem.cpp" />
     <ClCompile Include="WMPGPostMortemPanels.cpp" />
@@ -192,6 +193,8 @@
     <ClInclude Include="WMPGPreparationPanel.h" />
     <ClInclude Include="WMPGLivePanel.h" />
     <ClInclude Include="WMPGMatchView.h" />
+    <ClInclude Include="WMPGDistribution.h" />
+    <ClInclude Include="WMPGDistributionView.h" />
     <ClInclude Include="WMPGCorrections.h" />
     <ClInclude Include="WMPGPostMortem.h" />
     <ClInclude Include="resource.h" />

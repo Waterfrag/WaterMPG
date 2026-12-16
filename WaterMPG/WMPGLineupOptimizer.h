@@ -9,6 +9,7 @@
 
 #include "WMPGMatchDay.h"
 #include "WMPGMercatoData.h"
+#include "WMPGDistribution.h"
 #include "WMPGParameters.h"
 
 #include <atomic>
@@ -73,6 +74,8 @@ struct WMPGLineupForecast
 
 	// Valeur pour le choix des titulaires : s'il ne joue pas, il est remplace par le banc (note replacementRating).
 	double replacementRating = 0.0;
+	WMPGDistribution ratingDistribution;   // Note simulee (tirages ou il joue ; missing = sans note).
+
 	double Score() const { return playProbability * meanRating + (1.0 - playProbability) * replacementRating; }
 	};
 
@@ -101,6 +104,7 @@ struct WMPGLineupEvaluation
 	double mpgGoalsFor = 0.0;
 	double realGoalsAgainst = 0.0;
 	double mpgGoalsAgainst = 0.0;
+	WMPGDistribution distribution;  // Note de chaque match simule (WMPGMatchNote).
 	};
 
 struct WMPGLineupCompositionOption
