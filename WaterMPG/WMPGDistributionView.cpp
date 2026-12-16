@@ -81,7 +81,8 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 	const ImVec2 origin = ImGui::GetCursorScreenPos();
 	const float left = origin.x + 34.0f;
 	const float right = origin.x + size.x - 8.0f;
-	const float top = origin.y + 4.0f;
+	const float zoneTop = origin.y + 4.0f;
+	const float top = zoneTop + (style.resultZones ? fontHeight + 4.0f : 0.0f);     // Bandeau des % victoire / nul / defaite.
 	const float bottom = origin.y + size.y - fontHeight - 6.0f;
 	ImDrawList* draw = ImGui::GetWindowDrawList();
 
@@ -94,8 +95,33 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 		{
 		const float lossEdge = std::clamp(toX(-0.5), left, right);
 		const float winEdge = std::clamp(toX(0.5), left, right);
-		if (lossEdge > left) draw->AddRectFilled(ImVec2(left, top), ImVec2(lossEdge, bottom), COLOR_LOSS);
-		if (winEdge < right) draw->AddRectFilled(ImVec2(winEdge, top), ImVec2(right, bottom), COLOR_WIN);
+		if (lossEdge > left) draw->AddRectFilled(ImVec2(left, zoneTop), ImVec2(lossEdge, bottom), COLOR_LOSS);
+		if (winEdge < right) draw->AddRectFilled(ImVec2(winEdge, zoneTop), ImVec2(right, bottom), COLOR_WIN);
+
+		// Part des simulations dans chaque zone (note < -0,5 : defaite, > 0,5 : victoire), au centre de sa zone.
+		const auto lossEnd = std::lower_bound(distribution.samples.begin(), distribution.samples.end(), -0.5f);
+		const auto winBegin = std::upper_bound(distribution.samples.begin(), distribution.samples.end(), 0.5f);
+		const double total = static_cast<double>(distribution.samples.size());
+		const double loss = static_cast<double>(lossEnd - distribution.samples.begin()) / total;
+		const double win = static_cast<double>(distribution.samples.end() - winBegin) / total;
+		const double drawShare = (std::max)(0.0, 1.0 - loss - win);
+
+		struct Label { std::string text; float center; ImU32 color; };
+		const Label labels[] = {
+			{ "D " + FormatValue(100.0 * loss, 0) + " %", (left + lossEdge) * 0.5f, IM_COL32(255, 130, 130, 255) },
+			{ "N " + FormatValue(100.0 * drawShare, 0) + " %", (lossEdge + winEdge) * 0.5f, IM_COL32(210, 210, 210, 255) },
+			{ "V " + FormatValue(100.0 * win, 0) + " %", (winEdge + right) * 0.5f, IM_COL32(130, 235, 130, 255) } };
+
+		// De gauche a droite sans chevauchement, dans le cadre.
+		float previousRight = left - 6.0f;
+		for (const Label& label : labels)
+			{
+			const float textWidth = ImGui::CalcTextSize(label.text.c_str()).x;
+			float x = std::clamp(label.center - textWidth * 0.5f, left, right - textWidth);
+			x = (std::max)(x, previousRight + 6.0f);
+			draw->AddText(ImVec2(x, zoneTop + 1.0f), label.color, label.text.c_str());
+			previousRight = x + textWidth;
+			}
 		}
 
 	// Graduations en abscisse.
