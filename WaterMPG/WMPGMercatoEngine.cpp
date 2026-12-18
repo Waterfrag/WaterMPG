@@ -275,7 +275,7 @@ int WMPGMercatoEngine::GetPendingBid(std::size_t playerIndex) const
 	return playerIndex < m_pendingBids.size() ? m_pendingBids[playerIndex] : 0;
 	}
 
-bool WMPGMercatoEngine::SaveSettings(const std::filesystem::path& path) const
+bool WMPGMercatoEngine::SaveSettings(const std::filesystem::path& path, const WMPGInterfaceSettings& interfaceSettings) const
 	{
 	auto& self = const_cast<WMPGMercatoEngine&>(*this);
 
@@ -294,6 +294,10 @@ bool WMPGMercatoEngine::SaveSettings(const std::filesystem::path& path) const
 	WriteModules(writer, "lineup", self.m_lineupOptimizers);
 	writer.EndObject();
 
+	writer.Key("interface").BeginObject();
+	writer.Key("autoRecalculate").Bool(interfaceSettings.autoRecalculate);
+	writer.EndObject();
+
 	writer.EndObject();
 
 	std::ofstream stream(path, std::ios::binary | std::ios::trunc);
@@ -303,7 +307,7 @@ bool WMPGMercatoEngine::SaveSettings(const std::filesystem::path& path) const
 	return static_cast<bool>(stream);
 	}
 
-bool WMPGMercatoEngine::LoadSettings(const std::filesystem::path& path)
+bool WMPGMercatoEngine::LoadSettings(const std::filesystem::path& path, WMPGInterfaceSettings* interfaceSettings)
 	{
 	std::ifstream stream(path, std::ios::binary);
 	if (!stream) return false;
@@ -328,6 +332,9 @@ bool WMPGMercatoEngine::LoadSettings(const std::filesystem::path& path)
 		ReadModules(modules, "pricing", m_pricingModels);
 		ReadModules(modules, "optimizer", m_optimizers);
 		ReadModules(modules, "lineup", m_lineupOptimizers);
+
+		if (interfaceSettings)
+			interfaceSettings->autoRecalculate = root.Get("interface").Get("autoRecalculate").GetBool(interfaceSettings->autoRecalculate);
 
 		// Reglages anterieurs a la version 4 : les parametres de prevision recalibres reprennent leur nouvelle valeur par defaut.
 		if (root.Get("version").GetInteger(0) < 4)

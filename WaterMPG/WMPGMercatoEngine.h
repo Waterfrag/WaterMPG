@@ -50,6 +50,12 @@ class WMPGModuleList
 		std::size_t m_selected = 0;
 	};
 
+// Options de l'interface enregistrees avec les reglages (section "interface" de settings.json).
+struct WMPGInterfaceSettings
+	{
+	bool autoRecalculate = false;   // Recalcul a chaque modification de reglage.
+	};
+
 class WMPGMercatoEngine
 	{
 	public:
@@ -106,8 +112,9 @@ class WMPGMercatoEngine
 		double GetLastRunMilliseconds() const { return m_lastRunMilliseconds; }
 
 		// --- Configuration ---
-		bool SaveSettings(const std::filesystem::path& path) const;
-		bool LoadSettings(const std::filesystem::path& path);
+		bool SaveSettings(const std::filesystem::path& path, const WMPGInterfaceSettings& interfaceSettings = {}) const;
+		// interfaceSettings : options de l'interface lues si presentes (sinon inchangees).
+		bool LoadSettings(const std::filesystem::path& path, WMPGInterfaceSettings* interfaceSettings = nullptr);
 
 	private:
 		void ComputeAvailability();

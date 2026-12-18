@@ -104,12 +104,14 @@ void WMPGAppState::Recalculate()
 
 void WMPGAppState::SaveSettings()
 	{
-	engine.SaveSettings(m_settingsPath);
+	engine.SaveSettings(m_settingsPath, WMPGInterfaceSettings{ autoRecalculate });
 	}
 
 void WMPGAppState::LoadSettings()
 	{
-	engine.LoadSettings(m_settingsPath);
+	WMPGInterfaceSettings interfaceSettings{ autoRecalculate };
+	engine.LoadSettings(m_settingsPath, &interfaceSettings);
+	autoRecalculate = interfaceSettings.autoRecalculate;
 	}
 
 void WMPGAppState::ResetAllSettings()

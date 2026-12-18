@@ -357,7 +357,7 @@ Match réel : identifiant, journée de la compétition, date ISO, championnat r�
 
 | Identifiant                          | Défaut                          | Effet                                                                         |
 | ------------------------------------ | ------------------------------- | ----------------------------------------------------------------------------- |
-| `autoRecalculate`                    | faux                            | Recalcul du pipeline à chaque modification de paramètre ; sinon à la demande. |
+| `autoRecalculate`                    | faux                            | Recalcul du pipeline à chaque modification de paramètre ; sinon à la demande. Enregistré dans `settings.json` (section `interface`). |
 | Simulation de tournoi : budget       | 250 (borné 18…2000)             | Budget du tournoi fictif.                                                     |
 | Simulation de tournoi : max par club | 3 (borné 0…18, 0 = sans limite) | Limite de joueurs par club du tournoi fictif.                                 |
 

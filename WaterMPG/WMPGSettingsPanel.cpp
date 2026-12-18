@@ -68,7 +68,8 @@ void WMPGSettingsPanel::DrawContent()
 	{
 	WMPGMercatoEngine& engine = m_state.engine;
 
-	ImGui::Checkbox("Recalcul automatique", &m_state.autoRecalculate);
+	if (ImGui::Checkbox("Recalcul automatique", &m_state.autoRecalculate))
+		m_state.SaveSettings();
 	ImGui::SameLine();
 
 	ImGui::BeginDisabled(!engine.HasData());

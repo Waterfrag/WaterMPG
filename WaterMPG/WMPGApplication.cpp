@@ -245,7 +245,8 @@ void WMPGApplication::DrawMenu()
 
 	if (ImGui::BeginMenu("Paramètres"))
 		{
-		ImGui::MenuItem("Recalcul automatique", nullptr, &m_state.autoRecalculate);
+		if (ImGui::MenuItem("Recalcul automatique", nullptr, &m_state.autoRecalculate))
+			m_state.SaveSettings();
 
 		if (ImGui::MenuItem("Recalculer", nullptr, false, m_state.engine.HasData()))
 			m_state.Recalculate();
