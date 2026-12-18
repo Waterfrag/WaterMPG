@@ -11,6 +11,9 @@
 
 namespace
 	{
+	// Competition chargee (Mes competitions, liste des tournois).
+	const ImVec4 ACTIVE_COLOR(0.26f, 0.59f, 0.98f, 1.0f);
+
 	// Championnats proposes pour les simulations (id MPG, nom affiche).
 	struct Championship { int id; const char* name; };
 	const Championship CHAMPIONSHIPS[] =
@@ -201,6 +204,8 @@ void WMPGDashboardWindow::DrawTournaments()
 			ImGui::PushID(tournament.id.c_str());
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
+			if (tournament.id == m_selectedCompetitionId)
+				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(ACTIVE_COLOR.x, ACTIVE_COLOR.y, ACTIVE_COLOR.z, 0.35f)));
 			if (ImGui::Selectable(tournament.name.c_str(), tournament.id == m_selectedCompetitionId, ImGuiSelectableFlags_SpanAllColumns))
 				open(tournament);
 			if (ImGui::IsItemHovered())
@@ -279,14 +284,26 @@ void WMPGDashboardWindow::DrawCompetitionWidget(const WMPGCompetition& competiti
 	const ImVec2 min = ImGui::GetItemRectMin();
 	const ImVec2 max = ImGui::GetItemRectMax();
 
+	// Competition chargee : fond teinte de la couleur d'accent, bordure epaisse, barre a gauche et badge "Active".
 	const bool selected = competition.id == m_selectedCompetitionId;
-	const ImU32 backgroundColor = ImGui::GetColorU32(hovered ? ImGuiCol_HeaderHovered : selected ? ImGuiCol_Header : ImGuiCol_FrameBg);
-	const ImU32 borderColor = ImGui::GetColorU32(ImGuiCol_Border);
+	const ImU32 backgroundColor = selected ? ImGui::GetColorU32(ImVec4(ACTIVE_COLOR.x, ACTIVE_COLOR.y, ACTIVE_COLOR.z, hovered ? 0.45f : 0.32f))
+		: ImGui::GetColorU32(hovered ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg);
+	const ImU32 borderColor = selected ? ImGui::GetColorU32(ACTIVE_COLOR) : ImGui::GetColorU32(ImGuiCol_Border);
 	const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
 	const ImU32 secondaryTextColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
 
 	drawList->AddRectFilled(min, max, backgroundColor, WIDGET_ROUNDING);
-	drawList->AddRect(min, max, borderColor, WIDGET_ROUNDING);
+	drawList->AddRect(min, max, borderColor, WIDGET_ROUNDING, 0, selected ? 2.5f : 1.0f);
+	if (selected)
+		{
+		drawList->AddRectFilled(min, ImVec2(min.x + 6.0f, max.y), ImGui::GetColorU32(ACTIVE_COLOR), WIDGET_ROUNDING, ImDrawFlags_RoundCornersLeft);
+		const char* badge = "Active";
+		const ImVec2 badgeSize = ImGui::CalcTextSize(badge);
+		const ImVec2 badgeMin(max.x - WIDGET_PADDING - badgeSize.x - 12.0f, min.y + 10.0f);
+		const ImVec2 badgeMax(max.x - WIDGET_PADDING, badgeMin.y + badgeSize.y + 6.0f);
+		drawList->AddRectFilled(badgeMin, badgeMax, ImGui::GetColorU32(ACTIVE_COLOR), 4.0f);
+		drawList->AddText(ImVec2(badgeMin.x + 6.0f, badgeMin.y + 3.0f), IM_COL32(255, 255, 255, 255), badge);
+		}
 
 	const ImVec2 namePosition(cursorPosition.x + WIDGET_PADDING, cursorPosition.y + 10.0f);
 	const ImVec2 typePosition(cursorPosition.x + WIDGET_PADDING, cursorPosition.y + 40.0f);
