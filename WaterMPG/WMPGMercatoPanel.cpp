@@ -27,6 +27,7 @@ namespace
 		ColumnMinimum,
 		ColumnTarget,
 		ColumnMaximum,
+		ColumnPendingBid,
 		ColumnFairValue,
 		ColumnMarket,
 		ColumnComment,
@@ -37,6 +38,19 @@ namespace
 		{
 		std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		return value;
+		}
+
+	// Incertain au sens large : tout statut MPG autre que disponible (incertain, blesse, suspendu, absent).
+	bool IsUncertain(const WMPGPlayerProfile& player)
+		{
+		return player.availability != WMPGPlayerAvailability::Available && player.availability != WMPGPlayerAvailability::Unknown;
+		}
+
+	// Commentaire "Surcote" du module de prix : valeur estimee sous la cote, joueur dans le budget du tour
+	// (hors budget, le commentaire est "Hors budget a ce tour").
+	bool IsOverrated(const WMPGBidRange& bid)
+		{
+		return bid.comment == "Surcote";
 		}
 
 	// Champ entier du contexte. Renvoie true en fin de saisie.
@@ -115,6 +129,15 @@ void WMPGMercatoPanel::DrawContext()
 	ImGui::Text("%s", league.competitionName.c_str());
 	ImGui::SameLine();
 	ImGui::TextDisabled("%s", dataSet.sourceDescription.c_str());
+
+	// Offres envoyees sur MPG pour le tour en cours (lues au chargement : "Recharger" pour les mettre a jour).
+	if (!mercato.pendingBids.empty())
+		{
+		const int committed = mercato.PendingBidsTotal();
+		ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), "Offres en cours (tour %d) : %d joueurs, %d engages, reste %d sur %d.",
+			mercato.turn, static_cast<int>(mercato.pendingBids.size()), committed, mercato.remainingBudget - committed, mercato.remainingBudget);
+		ImGui::SetItemTooltip("Lues sur MPG au chargement (colonne 'Ma mise', filtre 'Mes offres'). Rechargez apres les avoir modifiees sur MPG.");
+		}
 
 	// Tournoi : prix fixes, contraintes de l'organisateur.
 	if (dataSet.tournament)
@@ -213,6 +236,24 @@ void WMPGMercatoPanel::DrawFilters()
 	ImGui::SameLine();
 	m_rowsDirty |= ImGui::Checkbox("Effectif optimal", &m_onlyPlan);
 
+	const WMPGMercatoState& mercato = m_state.engine.GetDataSet().mercato;
+	if (!mercato.pendingBids.empty())
+		{
+		ImGui::SameLine();
+		m_rowsDirty |= ImGui::Checkbox("Mes offres", &m_onlyPendingBids);
+		ImGui::SetItemTooltip("Seulement les joueurs sur lesquels vous avez une offre en cours sur MPG (quels que soient les filtres Incertains et Surcotes).");
+		}
+
+	ImGui::SameLine();
+	m_rowsDirty |= ImGui::Checkbox("Incertains", &m_showUncertain);
+	ImGui::SetItemTooltip("Affiche les joueurs incertains, blesses, suspendus ou absents (statut MPG ou correction manuelle).\n"
+		"Affichage seulement : l'effectif propose les ecarte selon les parametres de l'optimiseur.");
+
+	ImGui::SameLine();
+	m_rowsDirty |= ImGui::Checkbox("Surcotes", &m_showOverrated);
+	ImGui::SetItemTooltip("Affiche les joueurs commentes 'Surcote' : valeur estimee inferieure a la cote, dans le budget du tour.\n"
+		"Decoche, ils sont masques (affichage seulement). 'Recommandes' masque en plus les surcotes hors budget.");
+
 	ImGui::SameLine();
 	ImGui::TextDisabled("%d joueurs", static_cast<int>(m_rows.size()));
 	}
@@ -237,6 +278,15 @@ void WMPGMercatoPanel::RebuildRows()
 		const WMPGPlayerProfile& player = dataSet.players[p];
 
 		if (m_positionFilter > 0 && WMPGPositionIndex(player.position) != static_cast<std::size_t>(m_positionFilter - 1)) continue;
+		if (m_onlyPendingBids)
+			{
+			if (engine.GetPendingBid(p) <= 0) continue;
+			}
+		else
+			{
+			if (!m_showOverrated && IsOverrated(bids[p])) continue;
+			if (!m_showUncertain && IsUncertain(player)) continue;
+			}
 		if (m_onlyAvailable && !available[p] && !engine.IsOwned(p)) continue;
 		if (m_onlyRecommended && !bids[p].recommended) continue;
 		if (m_onlyPlan && !engine.IsInPlan(p)) continue;
@@ -258,7 +308,8 @@ void WMPGMercatoPanel::RebuildRows()
 
 		switch (m_sortColumn)
 			{
-			case ColumnStatus: return engine.IsOwned(p) ? 2.0 : engine.IsInPlan(p) ? 1.0 : 0.0;
+			case ColumnStatus: return engine.IsOwned(p) ? 3.0 : engine.GetPendingBid(p) > 0 ? 2.0 : engine.IsInPlan(p) ? 1.0 : 0.0;
+			case ColumnPendingBid: return engine.GetPendingBid(p);
 			case ColumnPosition: return static_cast<double>(WMPGPositionIndex(player.position)) * 100.0 + static_cast<int>(player.ultraPosition);
 			case ColumnAvailability: return static_cast<double>(player.availability == WMPGPlayerAvailability::Unknown ? 0 : static_cast<int>(player.availability));
 			case ColumnQuotation: return player.quotation;
@@ -328,6 +379,7 @@ void WMPGMercatoPanel::DrawPlayerTable()
 	ImGui::TableSetupColumn("Min", numeric, 0.0f, ColumnMinimum);
 	ImGui::TableSetupColumn("Cible", numeric, 0.0f, ColumnTarget);
 	ImGui::TableSetupColumn("Max", numeric, 0.0f, ColumnMaximum);
+	ImGui::TableSetupColumn("Ma mise", numeric, 0.0f, ColumnPendingBid);
 	ImGui::TableSetupColumn("Valeur", numeric, 0.0f, ColumnFairValue);
 	ImGui::TableSetupColumn("Marche", numeric, 0.0f, ColumnMarket);
 	ImGui::TableSetupColumn("Commentaire", 0, 0.0f, ColumnComment);
@@ -367,15 +419,18 @@ void WMPGMercatoPanel::DrawPlayerTable()
 			const bool owned = engine.IsOwned(p);
 			const bool inPlan = engine.IsInPlan(p);
 			const bool unavailable = !available[p] && !owned;
+			const int pendingBid = engine.GetPendingBid(p);
+			const bool dimmed = unavailable || !bid.affordable;
 
 			ImGui::TableNextRow();
 			ImGui::PushID(static_cast<int>(p));
 
-			if (unavailable || !bid.affordable)
+			if (dimmed)
 				ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
 			ImGui::TableSetColumnIndex(ColumnStatus);
 			if (owned) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Possede");
+			else if (pendingBid > 0) ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), inPlan ? "Offre+Cible" : "Offre");
 			else if (inPlan) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Cible");
 			else if (unavailable) ImGui::TextUnformatted("Pris");
 
@@ -436,6 +491,27 @@ void WMPGMercatoPanel::DrawPlayerTable()
 			ImGui::TableSetColumnIndex(ColumnMaximum);
 			ImGui::Text("%d", bid.maximum);
 
+			// Notre offre en cours, situee par rapport a la fourchette calculee.
+			ImGui::TableSetColumnIndex(ColumnPendingBid);
+			if (pendingBid > 0)
+				{
+				if (pendingBid > bid.maximum)
+					{
+					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%d", pendingBid);
+					ImGui::SetItemTooltip("%d au-dessus du max calcule (%d).", pendingBid - bid.maximum, bid.maximum);
+					}
+				else if (pendingBid < bid.minimum)
+					{
+					ImGui::TextColored(ImVec4(0.6f, 0.75f, 1.0f, 1.0f), "%d", pendingBid);
+					ImGui::SetItemTooltip("%d sous le min calcule (%d) : risque de perdre le joueur.", bid.minimum - pendingBid, bid.minimum);
+					}
+				else
+					{
+					ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "%d", pendingBid);
+					ImGui::SetItemTooltip("Dans la fourchette calculee (%d - %d, cible %d).", bid.minimum, bid.maximum, bid.target);
+					}
+				}
+
 			ImGui::TableSetColumnIndex(ColumnFairValue);
 			ImGui::Text("%.0f", bid.fairValue);
 
@@ -445,7 +521,7 @@ void WMPGMercatoPanel::DrawPlayerTable()
 			ImGui::TableSetColumnIndex(ColumnComment);
 			ImGui::TextUnformatted(bid.comment.c_str());
 
-			if (unavailable || !bid.affordable)
+			if (dimmed)
 				ImGui::PopStyleColor();
 
 			ImGui::PopID();

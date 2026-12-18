@@ -10,8 +10,8 @@
 //
 // Ligues : une shortlist par poste (joueurs jouables proches de la meilleure note pour leur prix de marche
 // estime) est faite d'abord ; les effectifs sont pioches dedans au prix de marche, avec une reserve. Les mises
-// de l'effectif retenu ajoutent ensuite une part de ce qu'on perd si chaque cible nous echappe (effectif
-// reconstruit sans elle, converti en credits par la valeur mesuree d'un credit).
+// individuelles initialisent la recherche conjointe. Les vecteurs sont compares sur les memes marches
+// apres reconstruction de l'effectif au tour suivant, puis valides sur un lot independant.
 //
 // Les effets non additifs (seuil du bonus de defense, remplacants qui entrent, choix de la formation
 // selon les affiches) sont ainsi mesures au lieu d'etre modelises joueur par joueur.
@@ -41,8 +41,9 @@ class WMPGSimulatedSquadOptimizer : public WMPGSquadOptimizer
 
 		// Joue un effectif contre des effectifs de reference sur les premieres journees de la periode.
 		// Schedule : calendrier MPG connu, sinon domicile/exterieur alternes (journee impaire jouee des deux cotes, poids 1/2).
+		// Les matchs (reference, journee) sont joues sur `threads` threads ; le resultat n'en depend pas.
 		SimulationResult Simulate(const WMPGMercatoDataSet& dataSet, const std::vector<std::string>& squad, const std::vector<Reference>& references,
-			Side side, int gameweeks, int simulations);
+			Side side, int gameweeks, int simulations, int threads = 1, bool validationLot = false) const;
 
 		// Effectifs de reference du dernier Optimize (diagnostic --mercatotest).
 		const std::vector<Reference>& GetLastReferences() const { return m_lastReferences; }

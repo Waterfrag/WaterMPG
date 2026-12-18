@@ -1,5 +1,7 @@
 # WaterMPG — Couche données : documentation fonctionnelle
 
+[Ajouts du 17 décembre 2026 — simulation, validation et post mortem](decision.md)
+
 Ce document décrit comment WaterMPG obtient ses données : les sources (API MPG, MPGStats, ClubElo), le cache disque, les fichiers locaux (token, corrections manuelles), la séquence de chargement d'une compétition, les règles métier appliquées pendant la lecture, les structures de données produites et toutes les options qui influencent le chargement.
 
 Code concerné : `WMPGClient`, `WMPGCache`, `WMPGDataProvider` / `WMPGApiDataProvider`, `WMPGStatsSource`, `WMPGClubEloSource`, `WMPGMatchParser`, `WMPGCorrections`, `WMPGJsonWriter`, `WMPGLoadTask`, `WMPGAppState`, `WMPGCompetition`, `WMPGMatchDay`.
@@ -40,14 +42,14 @@ API non officielle, celle de l'application web MPG. Les formats ne sont pas docu
 
 **Requêtes.** `WMPGClient` exécute de simples GET (libcurl via `Water::WUcURL`) avec les en-têtes de l'application web :
 
-| En-tête | Valeur |
-|---|---|
-| `Accept` | `application/json` |
-| `application` | `mpg` |
-| `client-language` | `fr-FR` |
-| `client-version` | `13.7.0` (à mettre à jour si MPG rejette une ancienne version) |
-| `platform` | `web` |
-| `Authorization` | `Bearer <token>` (routes authentifiées seulement) |
+| En-tête           | Valeur                                                         |
+| ----------------- | -------------------------------------------------------------- |
+| `Accept`          | `application/json`                                             |
+| `application`     | `mpg`                                                          |
+| `client-language` | `fr-FR`                                                        |
+| `client-version`  | `13.7.0` (à mettre à jour si MPG rejette une ancienne version) |
+| `platform`        | `web`                                                          |
+| `Authorization`   | `Bearer <token>` (routes authentifiées seulement)              |
 
 - Données publiques (sans token) : `https://api.mpg.football/api/data{chemin}`.
 - Données authentifiées : `https://api.mpg.football{chemin}`.
@@ -58,31 +60,33 @@ API non officielle, celle de l'application web MPG. Les formats ne sont pas docu
 
 **Endpoints utilisés** (A = authentifié, P = public ; durée = validité du cache, voir 2.4) :
 
-| Endpoint | Accès | Cache | Usage |
-|---|---|---|---|
-| `/dashboard` | A | aucun | Ligues et tournois de l'utilisateur (tuiles `league` / `tournament`) |
-| `/contest/first-public-contests`, `/contest/mixed-public-contests?offset=N` | A | aucun | Tournois publics ouverts (20 pages au plus) |
-| `/division/{divisionId}` | A | toujours relu | Règles de la ligue, équipes, état de la saison |
-| `/tournament/{id}` | A | toujours relu | Règles du tournoi |
-| `/championships/active` | P | 1 jour | Saison en cours et nombre de journées du championnat |
-| `/rules` | A | 7 jours | Effectif minimal par poste |
-| `/team/{teamId}` | A | toujours relu | Budget, effectif, bonus restants de chaque coach |
-| `/championship-clubs` | P | 7 jours | Noms des clubs |
-| `/championship-players-pool/{championnat}` | P | 6 h | Pool de joueurs de la saison (**indispensable**) |
-| `/championship-players-pool/{championnat}?season=N-1` | P | 30 jours | Saison précédente |
-| `/championship-calendar/{championnat}?season=S` | A | 6 h | Calendrier ; numérotation des journées de la Ligue Super |
-| `/championship-player-stats/{joueur}/{saison}` | P | 12 h | Détail match par match d'un joueur |
-| `/championship-matches/{championnat}/season/{S}/game-week/{n}` | A | 30 jours (journées passées), 6 h sinon | Résultats et affiches journée par journée |
-| `/championship-players-statuses/{championnat}/season/{S}/game-week/{n}` | A | 1 h | Blessures, suspensions… (journée à venir et précédente) |
-| `/championship-players-statuses/{championnat}/current-game-week/matches` | A | 1 h | Repli si la liste précédente est vide |
-| `/tournament/{id}/available-players` | A | 30 min | Joueurs éligibles d'un tournoi (**indispensable** pour un tournoi) |
-| `/division/{d}/game-week/{n}/matches` | A | 12 h (calendrier), toujours relu (journée en cours / à préparer) | Matchs entre coachs d'une journée |
-| `/division-match/{id}` | A | toujours relu | Détail d'un match en cours (notes en direct, avancement des matchs réels) |
-| `/division/{d}/match/{m}/team/{t}/match-team-formation` | A | toujours relu | Compo enregistrée et bonus restants |
-| `/match-team-formations/division-match/{id}/previous-formations-by-teams` | A | toujours relu | Compo d'origine de l'adversaire à la journée précédente |
-| `/tournament/{id}/team`, `/tournament/{id}/coach`, `/tournament/{id}/round/{r}/my-match` | A | toujours relu | Match du tour en cours d'un tournoi rejoint |
-| `/tournament-match/{id}` | A | toujours relu | Détail d'un match de tournoi en cours |
-| `/tournament/{id}/match/{m}/team/{t}/match-team-formation` | A | toujours relu | Compo enregistrée pour le match de tournoi |
+| Endpoint                                                                                 | Accès | Cache                                                            | Usage                                                                     |
+| ---------------------------------------------------------------------------------------- | ----- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `/dashboard`                                                                             | A     | aucun                                                            | Ligues et tournois de l'utilisateur (tuiles `league` / `tournament`)      |
+| `/contest/first-public-contests`, `/contest/mixed-public-contests?offset=N`              | A     | aucun                                                            | Tournois publics ouverts (20 pages au plus)                               |
+| `/division/{divisionId}`                                                                 | A     | toujours relu                                                    | Règles de la ligue, équipes, état de la saison                            |
+| `/tournament/{id}`                                                                       | A     | toujours relu                                                    | Règles du tournoi                                                         |
+| `/championships/active`                                                                  | P     | 1 jour                                                           | Saison en cours et nombre de journées du championnat                      |
+| `/rules`                                                                                 | A     | 7 jours                                                          | Effectif minimal par poste                                                |
+| `/team/{teamId}`                                                                         | A     | toujours relu                                                    | Budget, effectif, bonus restants de chaque coach                          |
+| `/teams/division/{d}` | A | toujours relu (mercato, ou secours) | Effectif et budget restant de chaque équipe pendant le mercato |
+| `/division/{d}/available-players` | A | toujours relu (mercato) | Joueurs encore libres de la ligue |
+| `/championship-clubs`                                                                    | P     | 7 jours                                                          | Noms des clubs                                                            |
+| `/championship-players-pool/{championnat}`                                               | P     | 6 h                                                              | Pool de joueurs de la saison (**indispensable**)                          |
+| `/championship-players-pool/{championnat}?season=N-1`                                    | P     | 30 jours                                                         | Saison précédente                                                         |
+| `/championship-calendar/{championnat}?season=S`                                          | A     | 6 h                                                              | Calendrier ; numérotation des journées de la Ligue Super                  |
+| `/championship-player-stats/{joueur}/{saison}`                                           | P     | 12 h                                                             | Détail match par match d'un joueur                                        |
+| `/championship-matches/{championnat}/season/{S}/game-week/{n}`                           | A     | 30 jours (journées passées), 6 h sinon                           | Résultats et affiches journée par journée                                 |
+| `/championship-players-statuses/{championnat}/season/{S}/game-week/{n}`                  | A     | 1 h                                                              | Blessures, suspensions… (journée à venir et précédente)                   |
+| `/championship-players-statuses/{championnat}/current-game-week/matches`                 | A     | 1 h                                                              | Repli si la liste précédente est vide                                     |
+| `/tournament/{id}/available-players`                                                     | A     | 30 min                                                           | Joueurs éligibles d'un tournoi (**indispensable** pour un tournoi)        |
+| `/division/{d}/game-week/{n}/matches`                                                    | A     | 12 h (calendrier), toujours relu (journée en cours / à préparer) | Matchs entre coachs d'une journée                                         |
+| `/division-match/{id}`                                                                   | A     | toujours relu                                                    | Détail d'un match en cours (notes en direct, avancement des matchs réels) |
+| `/division/{d}/match/{m}/team/{t}/match-team-formation`                                  | A     | toujours relu                                                    | Compo enregistrée et bonus restants                                       |
+| `/match-team-formations/division-match/{id}/previous-formations-by-teams`                | A     | toujours relu                                                    | Compo d'origine de l'adversaire à la journée précédente                   |
+| `/tournament/{id}/team`, `/tournament/{id}/coach`, `/tournament/{id}/round/{r}/my-match` | A     | toujours relu                                                    | Match du tour en cours d'un tournoi rejoint                               |
+| `/tournament-match/{id}`                                                                 | A     | toujours relu                                                    | Détail d'un match de tournoi en cours                                     |
+| `/tournament/{id}/match/{m}/team/{t}/match-team-formation`                               | A     | toujours relu                                                    | Compo enregistrée pour le match de tournoi                                |
 
 **Énumérations MPG utilisées.**
 
@@ -103,13 +107,13 @@ Site communautaire gratuit qui agrège les enchères observées dans les ligues 
 
 Dans le tableau `p`, chaque joueur porte `k` (numéro MPG : `mpg_championship_player_<k>`) et un bloc `a` (période par défaut, prix payé **au premier tour**) :
 
-| Clé | Signification |
-|---|---|
-| `n` | ventes observées |
+| Clé                 | Signification                                                  |
+| ------------------- | -------------------------------------------------------------- |
+| `n`                 | ventes observées                                               |
 | `BR1`, `BR2`, `BR3` | part des ligues (en %) où le joueur est acheté au tour 1, 2, 3 |
-| `m`, `M` | prix minimum, maximum |
-| `D1a`, `D9a` | 1er et 9e déciles |
-| `Q1a`, `Q2a`, `Q3a` | quartiles (Q2 = médiane) |
+| `m`, `M`            | prix minimum, maximum                                          |
+| `D1a`, `D9a`        | 1er et 9e déciles                                              |
+| `Q1a`, `Q2a`, `Q3a` | quartiles (Q2 = médiane)                                       |
 
 Les mêmes clés suffixées `6`, `8`, `10` (`n8`, `BR18`, `Q28`, `D98`, `M8`…) donnent l'échantillon des ligues de 6, 8 ou 10 coachs (pas de `D1` par taille). Le résultat est rangé dans `WMPGPlayerProfile::auctionMarket` (index 0 : toutes tailles, 1/2/3 : 6/8/10 coachs). Un échantillon de moins de 3 quantiles exploitables est vidé ; un joueur dont l'échantillon toutes tailles est vide n'a pas de marché. Ces données alimentent le prix de marché et la probabilité de remporter une enchère (voir la documentation du mercato).
 
@@ -138,12 +142,12 @@ Pays par championnat : 1 et 4 → FRA, 2 → ENG, 3 → ESP, 5 → ITA. En Ligue
 
 **Emplacement.** Toutes les données locales sont dans `WaterMPGData`, **à côté de l'exécutable** (ex. `x64/Release/WaterMPGData`), créé au besoin :
 
-| Chemin | Contenu |
-|---|---|
-| `WaterMPGData/cache/` | Réponses brutes de l'API MPG, de MPGStats et de ClubElo |
-| `WaterMPGData/token.txt` | Token MPG (en clair, à ne pas partager) |
-| `WaterMPGData/settings.json` | Paramètres des modules (évaluation, cotation, optimisation) |
-| `WaterMPGData/corrections/championnat_<id>.json` | Corrections manuelles |
+| Chemin                                           | Contenu                                                     |
+| ------------------------------------------------ | ----------------------------------------------------------- |
+| `WaterMPGData/cache/`                            | Réponses brutes de l'API MPG, de MPGStats et de ClubElo     |
+| `WaterMPGData/token.txt`                         | Token MPG (en clair, à ne pas partager)                     |
+| `WaterMPGData/settings.json`                     | Paramètres des modules (évaluation, cotation, optimisation) |
+| `WaterMPGData/corrections/championnat_<id>.json` | Corrections manuelles                                       |
 
 **Fichiers.** Un fichier `<clé>.json` par ressource. La clé est `public` ou `auth` suivie du chemin de l'endpoint ; tout caractère hors `[A-Za-z0-9-_]` devient `_` (ex. `/championship-players-pool/1?season=2025` → `public_championship-players-pool_1_season_2025.json`). L'écriture est atomique (fichier temporaire puis renommage). Le cache n'est jamais purgé automatiquement : il sert aussi d'historique et permet d'inspecter les réponses brutes.
 
@@ -199,7 +203,7 @@ Le chargement tourne sur un thread dédié (`WMPGLoadTask`) ; l'interface affich
 1. **Compétition MPG** (2 %) — ligue : `/division/{id}` ; tournoi : `/tournament/{id}` ; simulation de tournoi : réglages fabriqués sans requête (budget et limite par club choisis, 128 coachs). Lus : championnat, budget, mode, aller simple, playoffs, tour de mercato, équipes des coachs, `liveState` (première journée réelle, nombre de journées avec et sans playoffs, journée en cours). Sans championnat connu : Ligue 1 par défaut (avertissement).
 2. **Championnat** (8 %) — saison et nombre de journées (`/championships/active`). Par défaut : saison d'après la date (une saison AAAA commence en juillet AAAA), 38 journées.
 3. **Règles** — effectif minimal par poste (`/rules`, avec token).
-4. **Équipes** (12 %) — `/team/{id}` de chaque coach : notre effectif (prix payés) et budget restant, les joueurs déjà pris par les autres, les bonus restants.
+4. **Équipes** (12 %) — `/team/{id}` de chaque coach : notre effectif (prix payés) et budget restant, les joueurs déjà pris par les autres, les bonus restants. Pendant un tour de mercato, notre équipe porte aussi `bids` (`[{ id, price, bidDate }]`, nos offres envoyées) et `availableBudget` = budget − offres en cours : le budget restant du calcul réintègre ces offres, qui ne sont pas encore payées. Les équipes adverses ne sont pas lisibles par `/team/{id}` pendant le mercato (403 « divisionIsNotLive », ou 500 tant qu'elles ne sont pas créées ; `usersTeams` ne donne alors que leur numéro). Pendant le mercato (statut de division 3), leur effectif (joueurs remportés aux tours précédents) et leur budget restant viennent donc de `/teams/division/{d}`, qui sert aussi de secours si `/team/{id}` échoue en saison. Les budgets adverses alimentent la simulation des enchères (sinon, notre propre budget est supposé). Enfin, `/division/{d}/available-players` fait foi : tout joueur du pool absent de cette liste, et qui n'est pas à nous, est marqué indisponible (avertissement avec leur nombre).
 5. **Clubs** (20 %) — noms de tous les clubs MPG.
 6. **Pool de joueurs** (30 % puis 40 %) — saison en cours (**indispensable** : sans lui, le chargement échoue) et saison précédente (totaux seulement).
 7. **Calendrier** (50 %) — `/championship-calendar` (avec token) + matchs récents et prochains présents dans le pool.
@@ -290,33 +294,33 @@ Chargée pour une ligue avec token et une équipe.
 
 ### `WMPGCompetition` — compétition sélectionnée
 
-| Champ | Signification |
-|---|---|
-| `type` | `League` ou `Tournament` |
-| `id` | identifiant MPG (`leagueId` / `tournamentId`), ou `simulation_…` |
-| `name` | nom affiché |
-| `divisionId` | division de la ligue (`/division/{id}`) |
-| `teamId` | notre équipe ; vide si on n'est pas inscrit |
-| `championshipId` | 0 si inconnu (lu ensuite dans la compétition) |
-| `divisionStatus`, `isLive` | état de la ligue selon le dashboard |
-| `usersQuantity`, `startInSeconds` | tournois publics : inscrits, délai avant le début |
-| `simulatedBudget` (250), `simulatedPlayersByClub` (3, 0 = sans limite) | simulation de tournoi |
+| Champ                                                                  | Signification                                                    |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `type`                                                                 | `League` ou `Tournament`                                         |
+| `id`                                                                   | identifiant MPG (`leagueId` / `tournamentId`), ou `simulation_…` |
+| `name`                                                                 | nom affiché                                                      |
+| `divisionId`                                                           | division de la ligue (`/division/{id}`)                          |
+| `teamId`                                                               | notre équipe ; vide si on n'est pas inscrit                      |
+| `championshipId`                                                       | 0 si inconnu (lu ensuite dans la compétition)                    |
+| `divisionStatus`, `isLive`                                             | état de la ligue selon le dashboard                              |
+| `usersQuantity`, `startInSeconds`                                      | tournois publics : inscrits, délai avant le début                |
+| `simulatedBudget` (250), `simulatedPlayersByClub` (3, 0 = sans limite) | simulation de tournoi                                            |
 
 Une **simulation de ligue** (`simulation_<championnat>`) n'a ni division ni équipe : seules les données publiques sont lues (et les données authentifiées du championnat si un token est présent) ; le contexte de la ligue (coachs, budget…) garde ses valeurs par défaut et se règle dans l'onglet Mercato.
 
 ### `WMPGMercatoDataSet` — jeu de données neutre
 
-| Champ | Contenu |
-|---|---|
-| `league` (`WMPGLeagueContext`) | compétition, championnat, saison, coachs (8 par défaut), budget (500), effectif minimal par poste (2/6/6/4), effectif maximal (30), période (`firstGameweek`, `lastGameweek`, `playoffGameweeks`), aller simple, calendrier domicile / extérieur connu |
-| `mercato` (`WMPGMercatoState`) | tour de mercato, budget restant, joueurs possédés (avec prix payé), joueurs déjà pris par d'autres coachs |
-| `players` (`WMPGPlayerProfile`) | tous les joueurs du championnat |
-| `clubs` (`WMPGClubProfile`) | clubs du championnat, par identifiant |
-| `fixtures` (`WMPGFixture`) | matchs réels connus (joués ou à venir), triés par journée puis date |
-| `matchDay` (`WMPGMatchDay`) | journée en cours (ligue avec token) |
-| `tournament` (`WMPGTournamentRules`) | tournoi : prix fixes par joueur éligible, limite par club, coachs, tours, journée de départ, contraintes lisibles |
-| `warnings` | données manquantes ou déduites pendant le chargement |
-| `sourceDescription` | résumé de la source (championnat, saison, nombre de joueurs et de matchs) |
+| Champ                                | Contenu                                                                                                                                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `league` (`WMPGLeagueContext`)       | compétition, championnat, saison, coachs (8 par défaut), budget (500), effectif minimal par poste (2/6/6/4), effectif maximal (30), période (`firstGameweek`, `lastGameweek`, `playoffGameweeks`), aller simple, calendrier domicile / extérieur connu |
+| `mercato` (`WMPGMercatoState`)       | tour de mercato, budget restant, joueurs possédés (avec prix payé), joueurs déjà pris par d'autres coachs, budget restant de chaque adversaire, nos offres du tour en cours                                                                                                                                              |
+| `players` (`WMPGPlayerProfile`)      | tous les joueurs du championnat                                                                                                                                                                                                                        |
+| `clubs` (`WMPGClubProfile`)          | clubs du championnat, par identifiant                                                                                                                                                                                                                  |
+| `fixtures` (`WMPGFixture`)           | matchs réels connus (joués ou à venir), triés par journée puis date                                                                                                                                                                                    |
+| `matchDay` (`WMPGMatchDay`)          | journée en cours (ligue avec token)                                                                                                                                                                                                                    |
+| `tournament` (`WMPGTournamentRules`) | tournoi : prix fixes par joueur éligible, limite par club, coachs, tours, journée de départ, contraintes lisibles                                                                                                                                      |
+| `warnings`                           | données manquantes ou déduites pendant le chargement                                                                                                                                                                                                   |
+| `sourceDescription`                  | résumé de la source (championnat, saison, nombre de joueurs et de matchs)                                                                                                                                                                              |
 
 ### `WMPGPlayerProfile`
 
@@ -342,41 +346,41 @@ Match réel : identifiant, journée de la compétition, date ISO, championnat r�
 
 ### 6.1 Options de chargement (`WMPGLoadOptions`)
 
-| Identifiant | Défaut | Où | Effet |
-|---|---|---|---|
-| `forceRefresh` | faux | case « Forcer le rafraîchissement » (onglet Mercato) | Ignore le cache frais et relit toutes les ressources ; le cache périmé reste un secours si le réseau échoue. MPGStats : relu ; ClubElo : seul le classement du jour est relu. Retombe à faux après un chargement réussi. |
-| `loadPlayerDetails` | faux | case « Détail match par match » (onglet Mercato) | Détail complet de chaque joueur ayant joué (plusieurs centaines de requêtes, long au premier chargement, cache 12 h). Sinon détail ciblé (4.3). |
-| `clubEloHistory` | faux | post mortem, self-tests | Charge aussi le classement ClubElo de la veille de chaque journée jouée (un téléchargement par journée la première fois). |
-| `cancelRequested` | aucun | bouton d'annulation | Arrête le chargement entre deux requêtes (erreur « Chargement annulé »). |
+| Identifiant         | Défaut | Où                                                   | Effet                                                                                                                                                                                                                    |
+| ------------------- | ------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `forceRefresh`      | faux   | case « Forcer le rafraîchissement » (onglet Mercato) | Ignore le cache frais et relit toutes les ressources ; le cache périmé reste un secours si le réseau échoue. MPGStats : relu ; ClubElo : seul le classement du jour est relu. Retombe à faux après un chargement réussi. |
+| `loadPlayerDetails` | faux   | case « Détail match par match » (onglet Mercato)     | Détail complet de chaque joueur ayant joué (plusieurs centaines de requêtes, long au premier chargement, cache 12 h). Sinon détail ciblé (4.3).                                                                          |
+| `clubEloHistory`    | faux   | post mortem, self-tests                              | Charge aussi le classement ClubElo de la veille de chaque journée jouée (un téléchargement par journée la première fois).                                                                                                |
+| `cancelRequested`   | aucun  | bouton d'annulation                                  | Arrête le chargement entre deux requêtes (erreur « Chargement annulé »).                                                                                                                                                 |
 
 ### 6.2 Options de l'interface (`WMPGAppState`)
 
-| Identifiant | Défaut | Effet |
-|---|---|---|
-| `autoRecalculate` | vrai | Recalcul du pipeline à chaque modification de paramètre ; sinon à la demande. |
-| Simulation de tournoi : budget | 250 (borné 18…2000) | Budget du tournoi fictif. |
-| Simulation de tournoi : max par club | 3 (borné 0…18, 0 = sans limite) | Limite de joueurs par club du tournoi fictif. |
+| Identifiant                          | Défaut                          | Effet                                                                         |
+| ------------------------------------ | ------------------------------- | ----------------------------------------------------------------------------- |
+| `autoRecalculate`                    | vrai                            | Recalcul du pipeline à chaque modification de paramètre ; sinon à la demande. |
+| Simulation de tournoi : budget       | 250 (borné 18…2000)             | Budget du tournoi fictif.                                                     |
+| Simulation de tournoi : max par club | 3 (borné 0…18, 0 = sans limite) | Limite de joueurs par club du tournoi fictif.                                 |
 
 ### 6.3 Constantes internes (non réglables dans l'interface)
 
-| Constante | Valeur | Rôle |
-|---|---|---|
-| Durées de cache API MPG | voir tableau 2.1 | Fraîcheur de chaque ressource |
-| Cache MPGStats | 7 jours (liste), 24 h (fichier de championnat) | |
-| Cache ClubElo | 24 h (jour même), illimité (dates passées) | |
-| `MAX_TARGETED_DETAILS` | 150 | Détails ciblés au plus en mercato |
-| Seuil « titulaire habituel » (détail ciblé) | ≥ 60 % de titularisations parmi les matchs joués | Sélection du détail ciblé |
-| Seuil « titulaire habituel » (statut de secours) | titulaire dans ≥ 50 % des matchs du club | « Hors du groupe » → absent |
-| Match sans score considéré terminé | commencé depuis plus de 4 h | Détermination de la prochaine journée |
-| Couverture des résultats pour les bilans | ≥ 80 % des matchs attendus | Résultats réels plutôt que reconstruction depuis le pool |
-| `EVALUATED_ROUNDS` (tournoi) | 4 | Tours évalués dans le calendrier |
-| Affiches lues pour domicile / extérieur | 10 journées | `league.homeByGameweek` |
-| Pages de tournois publics | 20 au plus | Garde-fou de pagination |
-| ClubElo : clubs minimum par classement | 200 | Rejet des réponses invalides |
-| ClubElo : pause entre téléchargements | 1 s | Ménager le site bénévole |
-| Saison par défaut | année courante si mois ≥ juillet, sinon année − 1 | Si `/championships/active` ne répond pas |
-| Journées par défaut | 38 | Idem |
-| `client-version` | 13.7.0 | En-tête attendu par l'API MPG |
+| Constante                                        | Valeur                                            | Rôle                                                     |
+| ------------------------------------------------ | ------------------------------------------------- | -------------------------------------------------------- |
+| Durées de cache API MPG                          | voir tableau 2.1                                  | Fraîcheur de chaque ressource                            |
+| Cache MPGStats                                   | 7 jours (liste), 24 h (fichier de championnat)    |                                                          |
+| Cache ClubElo                                    | 24 h (jour même), illimité (dates passées)        |                                                          |
+| `MAX_TARGETED_DETAILS`                           | 150                                               | Détails ciblés au plus en mercato                        |
+| Seuil « titulaire habituel » (détail ciblé)      | ≥ 60 % de titularisations parmi les matchs joués  | Sélection du détail ciblé                                |
+| Seuil « titulaire habituel » (statut de secours) | titulaire dans ≥ 50 % des matchs du club          | « Hors du groupe » → absent                              |
+| Match sans score considéré terminé               | commencé depuis plus de 4 h                       | Détermination de la prochaine journée                    |
+| Couverture des résultats pour les bilans         | ≥ 80 % des matchs attendus                        | Résultats réels plutôt que reconstruction depuis le pool |
+| `EVALUATED_ROUNDS` (tournoi)                     | 4                                                 | Tours évalués dans le calendrier                         |
+| Affiches lues pour domicile / extérieur          | 10 journées                                       | `league.homeByGameweek`                                  |
+| Pages de tournois publics                        | 20 au plus                                        | Garde-fou de pagination                                  |
+| ClubElo : clubs minimum par classement           | 200                                               | Rejet des réponses invalides                             |
+| ClubElo : pause entre téléchargements            | 1 s                                               | Ménager le site bénévole                                 |
+| Saison par défaut                                | année courante si mois ≥ juillet, sinon année − 1 | Si `/championships/active` ne répond pas                 |
+| Journées par défaut                              | 38                                                | Idem                                                     |
+| `client-version`                                 | 13.7.0                                            | En-tête attendu par l'API MPG                            |
 
 ---
 

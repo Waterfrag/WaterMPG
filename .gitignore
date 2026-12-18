@@ -15,3 +15,8 @@ x64/
 x86/
 bin/
 obj/
+
+WaterMPGData/
+*.db-wal
+*.db-shm
+redist/

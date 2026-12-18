@@ -32,7 +32,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
 #include <iterator>
+#include <random>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -174,6 +177,7 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		int realPoints = 0, optimizerPoints = 0, bestPoints = 0, compared = 0;
 		double realVersus = 0.0, optimizerVersus = 0.0, bestVersus = 0.0;
 		int optimizerDifference = 0;
+		std::map<std::pair<std::string,std::string>,std::vector<double>> pairedDays;
 		auto versusAverage = [](const WMPGPostMortemLineup& lineup)
 			{
 			double sum = 0.0;
@@ -260,6 +264,14 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 						}
 					}
 				}
+			// Unite statistique : une journee, meme si tous les adversaires sont rejoues.
+			for (const auto& a : analysis->beforeKickoff)
+				for (const auto& b : analysis->beforeKickoff)
+					if (a.composition < b.composition)
+						pairedDays[{a.composition,b.composition}].push_back(versusAverage(a)-versusAverage(b));
+			for (const auto& prior : analysis->beforeKickoff)
+				report << Format("AVANT;%d;%s;%.4f;%d;%.4f\n", analysis->gameweek, prior.composition.c_str(),
+					prior.forecast->expectedPoints, prior.score.points, versusAverage(prior));
 			for (const WMPGPostMortemLineup& lineup : analysis->optimal) line(lineup);
 
 			if (analysis->recommended && !analysis->optimal.empty())
@@ -279,6 +291,21 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 				}
 			}
 
+		for (const auto& [pair,days] : pairedDays)
+			{
+			if (days.size() < 2) continue;
+			std::mt19937 rng(1543);
+			std::uniform_int_distribution<std::size_t> pick(0,days.size()-1);
+			std::vector<double> samples(4000);
+			const double n = static_cast<double>(days.size());
+			double mean = 0;
+			for (double d : days) mean += d/n;
+			for (auto& sample : samples)
+				for (std::size_t j=0; j<days.size(); ++j) sample += days[pick(rng)]/n;
+			std::sort(samples.begin(),samples.end());
+			report << Format("BOOT;%s;%s;%zu;%.4f;%.4f;%.4f\n",pair.first.c_str(),pair.second.c_str(),
+				days.size(),mean,samples[99],samples[3899]);
+			}
 		if (compared > 0)
 			{
 			report << Format("\nSur %d journee(s) : compo reelle %d pts, optimiseur %d pts, optimal a posteriori %d pts\n", compared, realPoints, optimizerPoints, bestPoints);
@@ -293,6 +320,6 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		report << "ERREUR : " << exception.what() << "\n";
 		}
 
-	std::ofstream(output, std::ios::binary) << report.str();
+	std::ofstream(std::filesystem::path(output), std::ios::binary) << report.str();
 	return 0;
 	}

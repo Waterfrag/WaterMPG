@@ -105,6 +105,12 @@
     <ClCompile Include="WMPGPreparationPanel.cpp">
       <Filter>Match</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGChampionshipPanel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
+    <ClCompile Include="WMPGLeagueAnalysisPanel.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGMatchView.cpp">
       <Filter>Match</Filter>
     </ClCompile>
@@ -153,6 +159,8 @@
     <ClCompile Include="WMPGSettingsPanel.cpp">
       <Filter>Interface</Filter>
     </ClCompile>
+    <ClCompile Include="ThirdParty/sqlite3.c" />
+    <ClCompile Include="ThirdParty/lz4.c" />
     <ClCompile Include="main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -245,7 +253,46 @@
     <ClInclude Include="WMPGMonteCarloLineupOptimizer.h">
       <Filter>Match</Filter>
     </ClInclude>
+    <ClInclude Include="WMPGScenario.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGScenarioBank.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGScenarioCLI.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGScenarioStore.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGScenarioBank.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGScenarioReport.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGStrategies.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLeague.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGDecision.inl">
+      <Filter>Match</Filter>
+    </ClInclude>
     <ClInclude Include="WMPGPreparationPanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGChampionshipPanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLeagueAnalysisPanel.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLeagueAnalysis.h">
+      <Filter>Match</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGLeagueAnalysis.inl">
       <Filter>Match</Filter>
     </ClInclude>
     <ClInclude Include="WMPGMatchView.h">
@@ -260,6 +307,8 @@
     <ClInclude Include="WMPGCorrections.h">
       <Filter>Mercato\Donnees</Filter>
     </ClInclude>
+    <ClInclude Include="ThirdParty/sqlite3.h" />
+    <ClInclude Include="ThirdParty/lz4.h" />
     <ClInclude Include="resource.h">
       <Filter>Resource Files</Filter>
     </ClInclude>
@@ -274,6 +323,12 @@
     </ClInclude>
     <ClInclude Include="WMPGMatchPointsEvaluator.h">
       <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGJointBids.h">
+      <Filter>Mercato\Optimisation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGJointMarket.inl">
+      <Filter>Mercato\Optimisation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGSimulatedSquadOptimizer.h">
       <Filter>Mercato\Optimisation</Filter>
@@ -328,4 +383,4 @@
       <Filter>Resource Files</Filter>
     </Image>
   </ItemGroup>
-</Project>
+</Project>

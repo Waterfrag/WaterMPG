@@ -12,6 +12,8 @@
 // args[2] = fichier de sortie, puis ses arguments propres.
 
 #include "WMPGApplication.h"
+#include "WMPGCache.h"
+#include "WMPGScenarioBank.h"
 #include "WMPGMatchTest.h"
 #include "WMPGMonteCarloLineupOptimizer.h"
 #include "WMPGSelfTest.h"
@@ -53,9 +55,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	{
 	// Le mode est le premier argument, compare exactement : chercher le texte dans toute la ligne
 	// de commande declencherait aussi un mode sur un argument qui le contient (chemin, nom...).
+	WMPGBank::SetDirectory(WMPGGetDataDirectory());
 	const std::vector<std::wstring> args = CommandLineArguments();
 	const std::wstring mode = args.size() > 1 ? args[1] : std::wstring();
 
+	if (mode == L"--generate-scenarios" || mode == L"--validate-scenarios" || mode == L"--benchmark")
+		return WMPGRunScenarioCommand(args);
 	if (mode == L"--selftest" || mode == L"--mercatotest")
 		return WMPGRunSelfTest(GetCommandLineW());
 	if (mode == L"--modeltest")

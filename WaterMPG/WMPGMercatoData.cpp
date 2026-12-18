@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
 
 const char* WMPGPositionShortName(WMPGPlayerPosition position)
 	{
@@ -138,18 +139,46 @@ double WMPGAuctionMarket::MedianPrice(int coachCount) const
 	return q.back().second;
 	}
 
-double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount) const
+namespace
+	{
+	double PurchaseRate(const WMPGAuctionMarket::Sample& sample, int turn)
+		{
+		const int t = std::clamp(turn, 1, 3) - 1;
+		double free = 1.0;
+		for (int i = 0; i < t; ++i) free -= sample.buyRate[i];
+		return free > 0 ? std::clamp(sample.buyRate[t]/free,0.0,1.0) : 0.0;
+		}
+	}
+
+double WMPGAuctionMarket::OpponentPurchaseRate(int turn, int coachCount) const
 	{
 	const Sample* sample = Select(coachCount);
-	if (sample == nullptr) return 0.0;
+	if (!sample || coachCount <= 1) return 0.0;
+	const double free = 1.0 - PurchaseRate(*sample, turn);
+	return 1.0 - std::pow(free, (coachCount-1.0)/coachCount);
+	}
 
-	// Part des ligues ou il est achete a ce tour, parmi celles ou il est encore libre.
-	const int t = std::clamp(turn, 1, 3);
-	double earlier = 0.0;
-	for (int i = 0; i < t - 1; ++i) earlier += sample->buyRate[i];
-	const double rate = std::clamp(sample->buyRate[t - 1] / std::max(0.05, 1.0 - earlier), 0.0, 1.0);
-
-	// Prix entiers : une egalite compte pour moitie.
-	const double below = 0.5 * (PriceDistribution(sample->quantiles, bid - 0.5) + PriceDistribution(sample->quantiles, bid + 0.5));
-	return (1.0 - rate) + rate * below;
+double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, int floor) const
+	{
+	const Sample* sample = Select(coachCount);
+	if (!sample || bid<floor) return 0.0;
+	if (coachCount <= 1) return 1.0;
+	const double rate = PurchaseRate(*sample, turn);
+	// CDF du maximum sur N coachs, masse sans acheteur comprise.
+	// Hypothese i.i.d. : la racine N-ieme donne la CDF d'un coach.
+	auto individual = [&](double cutoff)
+		{
+		const double all = 1.0-rate + rate*(cutoff<floor ? 0.0 : PriceDistribution(sample->quantiles,cutoff));
+		return std::pow(std::clamp(all,0.0,1.0),1.0/coachCount);
+		};
+	const double lower = individual(bid-0.5), upper = individual(bid+0.5);
+	// Priorite uniforme a egalite : k rivaux ex aequo donnent 1/(k+1).
+	// Moyenne des N termes lower^j * upper^(N-1-j), stable meme si lower == upper.
+	double sum = 1.0, power = 1.0;
+	for (int j = 1; j < coachCount; ++j)
+		{
+		power *= lower;
+		sum = sum*upper + power;
+		}
+	return std::clamp(sum/coachCount,0.0,1.0);
 	}

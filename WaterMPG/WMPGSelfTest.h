@@ -20,3 +20,6 @@ int WMPGRunModelTest(const std::wstring& commandLine);
 // Analyse post mortem (WMPGPostMortemTest.cpp) : WaterMPG.exe --postmortem <sortie> <code ligue | division | tournoi>
 // [equipe] [sansbonus] [optimiseur] [tousdispo] [detail] [oracle] [adverse] [param:<id>=<valeur> ...]
 int WMPGRunPostMortemTest(const std::wstring& commandLine);
+
+#include <vector>
+int WMPGRunScenarioCommand(const std::vector<std::wstring>& args);

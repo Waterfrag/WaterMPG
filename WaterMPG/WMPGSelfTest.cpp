@@ -12,6 +12,9 @@
 //   [set=nom;id=v;... ...] [detail] [evaluateur] [horizon=N]
 
 #include "WMPGSelfTest.h"
+#include "WMPGScenarioCLI.h"
+#include "WMPGCorrections.h"
+#include "WMPGCache.h"
 #include "WMPGMatchEngine.h"
 #include "WMPGMatchParser.h"
 
@@ -31,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -166,6 +170,51 @@ namespace
 		}
 	}
 
+int WMPGRunScenarioCommand(const std::vector<std::wstring>& args)
+	{
+	const auto root=WMPGGetDataDirectory();
+	auto output=root/"WaterMPG_scenarios.txt";
+	try
+		{
+		auto command=WMPGBank::Parse(args);
+		if(command.output!=L"WaterMPG_scenarios.txt") output=command.output;
+		WMPGClient client;
+		if(std::ifstream token(root/"token.txt",std::ios::binary);token)
+			client.SetToken(std::string(std::istreambuf_iterator<char>(token),std::istreambuf_iterator<char>()));
+		WMPGApiDataProvider provider(client,WMPGCache(root/"cache"));
+		WMPGCompetition competition;
+		competition.type=WMPGCompetitionType::League;
+		competition.id="scenarios";
+		competition.name="Scenarios";
+		competition.championshipId=command.league;
+		competition.divisionId=Narrow(command.division);
+		WMPGLoadOptions options;
+		options.forceRefresh=command.refresh;
+		options.loadPlayerDetails=command.details;
+		options.clubEloHistory=command.details && command.request.first>0;
+		auto data=provider.Load(competition,options,{});
+		WMPGCorrectionSet corrections;
+		corrections.Load(std::atoi(data.league.championshipId.c_str()));
+		WMPGApplyCorrections(corrections,WMPGCorrectionGameweek(data),data.players);
+		WMPGMercatoEngine engine;
+		engine.LoadSettings(root/"settings.json");
+		auto& request=command.request;
+		if(!request.first) request.first=WMPGCorrectionGameweek(data);
+		if(!request.last) request.last=request.first;
+		const auto result=WMPGBank::Prepare(data,engine.GetLineupOptimizers().Selected().GetParameters(),request);
+		std::ofstream out(output,std::ios::binary);
+		for(const auto& warning:data.warnings) out<<warning<<"\n";
+		out<<result.text;
+		out.close();
+		return !out ? 3 : result.ok ? 0 : 2;
+		}
+	catch(const std::exception& e)
+		{
+		std::ofstream(output)<<"Erreur : "<<e.what()<<"\n";
+		return 1;
+		}
+	}
+
 int WMPGRunSelfTest(const std::wstring& commandLine)
 	{
 	int argumentCount = 0;
@@ -222,7 +271,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			competition.teamId = Narrow(args[6]);
 		// args[7] = journee, sauf s'il s'agit d'une option (cle=valeur, prefixe: ou mot-cle) : sinon
 		// "--selftest out 1 8 - - knapsack" chargerait la saison en cours.
-		const bool optionWord = args.size() > 7 && (args[7] == L"knapsack" || args[7] == L"precise" || args[7] == L"explain");
+		const bool optionWord = args.size() > 7 && (args[7] == L"knapsack" || args[7] == L"precise" || args[7] == L"explain" || args[7] == L"analyse");
 		if (args.size() > 7 && !optionWord && args[7].find(L'=') == std::wstring::npos && args[7].find(L':') == std::wstring::npos)
 			{
 			competition.divisionStatus = 4;
@@ -235,6 +284,8 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 
 		report << dataSet.sourceDescription << "\n";
 		report << Format("Periode : J%d a J%d, %d coachs, budget %d\n", dataSet.league.firstGameweek, dataSet.league.lastGameweek, dataSet.league.coachCount, dataSet.league.budget);
+		report << Format("Mercato : tour %d, budget restant %d, %d joueurs possedes, %d offres en cours (%d engages)\n", dataSet.mercato.turn, dataSet.mercato.remainingBudget,
+			static_cast<int>(dataSet.mercato.ownedPlayers.size()), static_cast<int>(dataSet.mercato.pendingBids.size()), dataSet.mercato.PendingBidsTotal());
 
 		if (dataSet.tournament)
 			for (const std::string& constraint : dataSet.tournament->constraints)
@@ -322,12 +373,13 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				const auto defaults = simulated->Simulate(reference.GetDataSet(), ids(reference.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				const auto tuned = simulated->Simulate(reference.GetDataSet(), ids(engine.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
 				report << Format("\n=== Reglages base: contre defaut (memes references, %d journees, %d simulations) ===\n", gameweeks, simulations);
-				// Perte des encheres : meme conversion en points pour les deux (celle du mercato par defaut ; elle varie d'un calcul a l'autre).
-				auto front = [](const WMPGSquadPlan& plan) { return plan.alternatives.empty() ? WMPGSquadAlternative{} : plan.alternatives.front(); };
-				const WMPGSquadAlternative base = front(reference.GetPlan());
-				const double perShare = base.lossShare > 0.0 ? (base.idealPoints - base.points) / base.lossShare : 0.0;
-				auto risk = [&](const WMPGSquadPlan& plan) { return perShare * front(plan).lossShare; };
-				report << Format("  note perdue en moyenne (encheres perdues) : defaut %.1f %%, regle %.1f %% ; 1 %% = %.3f pt\n", base.lossShare * 100.0, front(engine.GetPlan()).lossShare * 100.0, perShare / 100.0);
+				// Ecart observe pour chaque strategie sur les marches simules.
+				auto risk = [](const WMPGSquadPlan& plan)
+					{
+					if (plan.alternatives.empty()) return 0.0;
+					const auto& alt=plan.alternatives.front();
+					return alt.idealPoints-alt.points;
+					};
 				report << Format("  defaut : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", defaults.Average(), risk(reference.GetPlan()), defaults.Average() - risk(reference.GetPlan()), reference.GetPlan().totalCost,
 					reference.GetPlan().spentByPosition[0], reference.GetPlan().spentByPosition[1], reference.GetPlan().spentByPosition[2], reference.GetPlan().spentByPosition[3]);
 				report << Format("  regle  : %.3f pts/journee (perte attendue des encheres %.3f -> %.3f), cout %d, depenses G %d D %d M %d A %d\n", tuned.Average(), risk(engine.GetPlan()), tuned.Average() - risk(engine.GetPlan()), engine.GetPlan().totalCost,
@@ -457,6 +509,38 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 
 			for (const auto& [bonus, stock] : day.availableBonuses)
 				report << Format("  bonus %-16s x%d\n", WMPGBonusName(bonus), stock);
+
+			// Option "analyse" (saisons=N) : analyse de ligue (fenetre Analyse de ligue).
+			if (std::find(args.begin(), args.end(), std::wstring(L"analyse")) != args.end())
+				{
+				WMPGLeagueAnalysisInput analysisInput{ data, day, nullptr };
+				for (const std::wstring& arg : args)
+					if (arg.rfind(L"saisons=", 0) == 0) analysisInput.draws = std::stoi(arg.substr(8));
+				const WMPGLeagueAnalysis analysis = engine.GetLineupOptimizers().Selected().AnalyzeLeague(analysisInput);
+				report << Format("\n=== Analyse de ligue : %s, %d saisons, journees %d a %d, %.1f s ===\n", analysis.valid ? "ok" : "ECHEC",
+					analysis.draws, analysis.firstSimulatedGameweek, analysis.totalGameweeks, analysis.seconds);
+				for (const std::string& message : analysis.messages) report << "  " << message << "\n";
+				report << "  Coach                      Pts  J  Force  Calend  PtsFin  DiffFin  Rang   1er  Playoffs Champion\n";
+				for (const auto& team : analysis.teams)
+					report << Format("  %-24.24s %4d %2d  %5.2f  %6.2f  %6.1f  %+7.1f  %4.1f  %4.0f%%  %6.0f%%  %6.0f%%\n", team.name.c_str(), team.points, team.played,
+						team.strengthPoints, team.schedulePoints, team.expectedPoints, team.expectedDifference, team.expectedRank,
+						100 * team.first, 100 * team.playoffs, 100 * team.champion);
+				for (const auto& fixture : analysis.fixtures)
+					if (!fixture.played && fixture.gameweek <= analysis.firstSimulatedGameweek + 1)
+						report << Format("  J%-2d %-22.22s - %-22.22s  1 %3.0f%%  N %3.0f%%  2 %3.0f%%  buts %.2f-%.2f  probable %d-%d (%.0f%%)\n", fixture.gameweek,
+							day.TeamName(fixture.home).c_str(), day.TeamName(fixture.away).c_str(), 100 * fixture.homeWin, 100 * fixture.draw, 100 * fixture.awayWin,
+							fixture.homeGoals, fixture.awayGoals, fixture.likelyHome, fixture.likelyAway, 100 * fixture.likelyShare);
+				for (const auto& lineup : analysis.lineups)
+						{
+						report << Format("  J%d %-22.22s %s %s bonus %s (%.1f) :", lineup.gameweek, day.TeamName(lineup.teamId).c_str(), lineup.lineup.composition.c_str(), lineup.optimized ? "optimisee" : "estimee", WMPGBonusName(lineup.lineup.bonus), lineup.expectedRating);
+						for (const std::string& id : lineup.lineup.starters)
+							{
+							const WMPGPlayerProfile* player = data.FindPlayer(id);
+							report << " " << (player ? player->GetDisplayName() : std::string("-")) << (id == lineup.lineup.captain ? "(C)" : "");
+							}
+						report << "\n";
+						}
+				}
 
 			auto playerName = [&](const std::string& id) -> std::string
 				{

@@ -162,19 +162,26 @@ namespace
 		table.taken.assign(items.size() * table.best.size(), 0);
 		table.At(0, 0, 0) = 0.0;
 
+		int forced=0, forcedPlayable=0, reachable=0;
+		int remainingForced=static_cast<int>(std::count_if(items.begin(),items.end(),[](const Candidate& p){return p.owned;}));
 		for (std::size_t i = 0; i < items.size(); ++i)
 			{
 			const Candidate& item = items[i];
 			const int add = item.playable ? 1 : 0;
+			// k doit laisser la place aux joueurs imposes restants. j ne peut
+			// ni depasser k, ni tomber sous le nombre de jouables imposes.
+			const int last = std::min(static_cast<int>(i), maxCount-1-remainingForced+(item.owned ? 1 : 0));
+			const int maxSpend = std::min(maxBudget-item.cost,reachable);
+			reachable = std::min(maxBudget,reachable+item.cost);
 
 			if (item.owned)
 				{
 				// Joueur deja possede : il doit etre pris.
 				std::vector<double> next(table.best.size(), NEG_INFINITY);
 
-				for (int k = maxCount - 1; k >= 0; --k)
-					for (int j = 0; j <= need; ++j)
-						for (int b = maxBudget - item.cost; b >= 0; --b)
+				for (int k = last; k >= forced; --k)
+					for (int j = std::min(need,forcedPlayable); j <= std::min(need,k); ++j)
+						for (int b = maxSpend; b >= 0; --b)
 							{
 							const double current = table.At(k, j, b);
 							if (current == NEG_INFINITY) continue;
@@ -190,12 +197,15 @@ namespace
 							}
 
 				table.best = std::move(next);
+				++forced;
+				forcedPlayable += add;
+				--remainingForced;
 				continue;
 				}
 
-			for (int k = maxCount - 1; k >= 0; --k)
-				for (int j = 0; j <= need; ++j)
-					for (int b = maxBudget - item.cost; b >= 0; --b)
+			for (int k = last; k >= forced; --k)
+				for (int j = std::min(need,forcedPlayable); j <= std::min(need,k); ++j)
+					for (int b = maxSpend; b >= 0; --b)
 						{
 						const double current = table.At(k, j, b);
 						if (current == NEG_INFINITY) continue;
@@ -245,7 +255,9 @@ WMPGKnapsackSquadOptimizer::WMPGKnapsackSquadOptimizer()
 	m_parameters.AddInt("formation.A", "Attaquants titulaires", 3, 1, 4, "Formation cible : 3-4-3 par defaut.");
 	m_parameters.AddFloat("defense.bonusValue", "Valeur du bonus de defense", 0.077, 0.0, 0.3, "Points de match par journee rapportes par un point de bonus de defense sur un defenseur titulaire (+0,5 chacun a 4 defenseurs, +1 a 5). 0 : bonus ignore.");
 
-	const std::array<int, WMPG_POSITION_COUNT> defaultMaximum = { 2, 8, 8, 6 };
+	// 10 / 10 / 7 (2026-12-17) : les anciens plafonds 8 / 8 / 6 bridaient la generation des effectifs
+	// candidats (The league, PL : 1,423 pts par journee simulee contre 1,344), meme quand l'effectif retenu ne les atteint pas.
+	const std::array<int, WMPG_POSITION_COUNT> defaultMaximum = { 2, 10, 10, 7 };
 	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 		m_parameters.AddInt(std::string("squad.max.") + PositionKey(position), std::string("Effectif max (") + PositionKey(position) + ")",
 			defaultMaximum[position], 1, 12, "Nombre maximal de joueurs a ce poste (le minimum MPG est toujours respecte).");
@@ -654,11 +666,24 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		return cost;
 		};
 
+	// Les milliers de reconstructions de mercato reutilisent les memes clubs
+	// pendant les echanges. Index lexicographique pour garder l'ordre des sommes.
+	std::map<std::string,std::size_t> clubs;
+	for (const auto& list : candidates)
+		for (const auto& player : list) clubs.try_emplace(dataSet.players[player.playerIndex].clubId,0);
+	std::size_t clubNumber=0;
+	for (auto& entry : clubs) entry.second=clubNumber++;
+	std::vector<std::size_t> clubIndex(dataSet.players.size());
+	for (const auto& list : candidates)
+		for (const auto& player : list) clubIndex[player.playerIndex]=clubs.at(dataSet.players[player.playerIndex].clubId);
+	using ClubLines = std::array<int,WMPG_POSITION_COUNT>;
+	std::vector<int> clubPlayers(clubs.size());
+	std::vector<ClubLines> clubStarters(clubs.size());
 	auto objective = [&]()
 		{
 		double value = 0.0;
-		std::map<std::string, int> clubPlayers;
-		std::map<std::string, std::array<int, WMPG_POSITION_COUNT>> clubStarters;
+		std::fill(clubPlayers.begin(),clubPlayers.end(),0);
+		std::fill(clubStarters.begin(),clubStarters.end(),ClubLines{});
 
 		for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 			{
@@ -667,21 +692,22 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 
 			for (std::size_t rank = 0; rank < squad[position].size(); ++rank)
 				{
-				const std::string& clubId = dataSet.players[squad[position][rank]->playerIndex].clubId;
+				const auto clubId = clubIndex[squad[position][rank]->playerIndex];
 				clubPlayers[clubId]++;
 				if (static_cast<int>(rank) < settings.starters[position]) clubStarters[clubId][position]++;
 				}
 			}
 
-		for (const auto& [club, count] : clubPlayers)
+		for (int count : clubPlayers)
 			if (count > settings.clubMaxPlayers)
 				value -= CLUB_LIMIT_PENALTY * (count - settings.clubMaxPlayers);
 
-		for (const auto& [club, counts] : clubStarters)
+		for (const auto& counts : clubStarters)
 			{
 			int total = 0;
 			for (const int count : counts) total += count;
 
+			if (total < 2) continue;
 			if (settings.scorePerPoint <= 0.0)
 				{
 				value -= settings.starterPairPenalty * total * (total - 1) / 2.0;

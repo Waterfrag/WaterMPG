@@ -2,13 +2,13 @@
 
 Ce document décrit le fonctionnement de la partie « match » de WaterMPG :
 
-| Fichier | Rôle |
-|---|---|
-| `WMPGMatchModel.{h,cpp}` | Modèle neutre d'un match MPG : feuilles de match, prestations réelles, résultat. |
-| `WMPGMatchEngine.{h,cpp}` | Moteur de match : applique les règles MPG (remplacements, bonus, buts MPG, score). |
-| `WMPGLineupOptimizer.h` | Interface de l'étape « préparation de match » (entrée, plan proposé). |
+| Fichier                                 | Rôle                                                                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `WMPGMatchModel.{h,cpp}`                | Modèle neutre d'un match MPG : feuilles de match, prestations réelles, résultat.                                           |
+| `WMPGMatchEngine.{h,cpp}`               | Moteur de match : applique les règles MPG (remplacements, bonus, buts MPG, score).                                         |
+| `WMPGLineupOptimizer.h`                 | Interface de l'étape « préparation de match » (entrée, plan proposé).                                                      |
 | `WMPGMonteCarloLineupOptimizer.{h,cpp}` | Optimiseur Monte Carlo : prévisions, simulation, recherche de la compo et du bonus ; outils `--modeltest` et `--clubtest`. |
-| `WMPGMatchTest.{h,cpp}` | Outil `--matchtest` : validation du moteur sur les matchs officiels terminés. |
+| `WMPGMatchTest.{h,cpp}`                 | Outil `--matchtest` : validation du moteur sur les matchs officiels terminés.                                              |
 
 ---
 
@@ -33,16 +33,16 @@ Feuille de match (`WMPGTeamSheet`) :
 
 Bonus MPG (`WMPGBonus`, nom API entre parenthèses) :
 
-| Bonus | API | Effet |
-|---|---|---|
-| Valise à Nanard | `removeGoal` | Annule le but (MPG d'abord, sinon réel) du joueur adverse visé. |
-| McDo+ | `boostOnePlayer` | +1 à un joueur (non cumulable avec le capitaine). |
-| Suarez | `nerfGoalkeeper` | -1 au gardien adverse. |
-| Zahia | `boostAllPlayers` | +0,5 à chacun de ses joueurs (gardien compris). |
-| Miroir | `mirror` | Retourne le bonus adverse contre lui. |
-| Tonton Pat' | `blockTacticalSubs` | Bloque les remplacements tactiques adverses. |
-| 4-2-4 | `fourStrikers` | Autorise la formation 4-2-4. |
-| Cheat Code | `nerfAllPlayers` | -0,5 à chaque joueur de champ adverse. |
+| Bonus           | API                 | Effet                                                           |
+| --------------- | ------------------- | --------------------------------------------------------------- |
+| Valise à Nanard | `removeGoal`        | Annule le but (MPG d'abord, sinon réel) du joueur adverse visé. |
+| McDo+           | `boostOnePlayer`    | +1 à un joueur (non cumulable avec le capitaine).               |
+| Suarez          | `nerfGoalkeeper`    | -1 au gardien adverse.                                          |
+| Zahia           | `boostAllPlayers`   | +0,5 à chacun de ses joueurs (gardien compris).                 |
+| Miroir          | `mirror`            | Retourne le bonus adverse contre lui.                           |
+| Tonton Pat'     | `blockTacticalSubs` | Bloque les remplacements tactiques adverses.                    |
+| 4-2-4           | `fourStrikers`      | Autorise la formation 4-2-4.                                    |
+| Cheat Code      | `nerfAllPlayers`    | -0,5 à chaque joueur de champ adverse.                          |
 
 Résultat (`WMPGMatchResult`) : pour chaque équipe, la compo finale (11 `WMPGLineupEntry` avec origine — titulaire, remplacement tactique, remplacement live, remplacement d'absent, Rotaldo —, note, détail des bonus, buts réels comptés / annulés, but MPG, lignes franchies), le bonus effectif, les buts réels, MPG, CSC, arrêts, annulations Valise, le score, la moyenne d'équipe et les événements texte. `Points(homeSide)` : 3 victoire, 1 nul, 0 défaite.
 
@@ -95,26 +95,26 @@ Les règles proviennent de l'article officiel « MPG : Toutes les règles à con
 
 Les valeurs par défaut sont celles de MPG (validées). L'optimiseur n'en change que pour ses diagnostics (`explainFormations` : bonus de défense à 0).
 
-| Champ | Défaut | Signification |
-|---|---|---|
-| `rotaldoRating` | 2,5 | Note d'un Rotaldo. |
-| `defenseBonus4` / `defenseBonus5` | 0,5 / 1,0 | Bonus par défenseur titulaire à 4 / 5 défenseurs. |
-| `captainBonus` | 0,5 | Bonus du capitaine. |
-| `boostOnePlayer` | 1,0 | McDo+. |
-| `boostAllPlayers` | 0,5 | Zahia. |
-| `boostAllIncludesGoalkeeper` | vrai | Zahia s'applique au gardien. |
-| `nerfGoalkeeper` | -1,0 | Suarez. |
-| `nerfAllPlayers` | -0,5 | Cheat Code (joueurs de champ). |
-| `keeperSaveRating` | 8,0 | Note du gardien pour un Arrêt MPG. |
-| `maxKeeperSaves` | 1 | Buts annulés au plus par l'Arrêt MPG. |
-| `keeperSaveCancelsRealGoal` | faux | L'Arrêt annule un but réel au lieu d'un but MPG (faux d'après les matchs officiels). |
-| `mpgGoalMinimumRating` | 5,0 | Note finale minimum pour tenter un but MPG. |
-| `firstLineMalus` / `nextLineMalus` | 1,0 / 0,5 | Baisse de la note courante après la 1re ligne franchie / chacune des suivantes. |
-| `rotaldosPerOwnGoal` / `maxRotaldoOwnGoals` | 3 / 3 | CSC Rotaldo. |
-| `maxTacticalSubs` | 5 | Remplacements tactiques au plus. |
-| `liveSubsAllowedAgainstTontonPat` | 2 | Remplacements live pris en compte face à un Tonton Pat'. |
-| `positionStepPenalty` | 1,0 | Malus par poste d'écart d'un remplaçant. |
-| `valiseCancelsMpgGoalFirst` | vrai | Valise sans cible : but MPG d'abord. |
+| Champ                                       | Défaut    | Signification                                                                        |
+| ------------------------------------------- | --------- | ------------------------------------------------------------------------------------ |
+| `rotaldoRating`                             | 2,5       | Note d'un Rotaldo.                                                                   |
+| `defenseBonus4` / `defenseBonus5`           | 0,5 / 1,0 | Bonus par défenseur titulaire à 4 / 5 défenseurs.                                    |
+| `captainBonus`                              | 0,5       | Bonus du capitaine.                                                                  |
+| `boostOnePlayer`                            | 1,0       | McDo+.                                                                               |
+| `boostAllPlayers`                           | 0,5       | Zahia.                                                                               |
+| `boostAllIncludesGoalkeeper`                | vrai      | Zahia s'applique au gardien.                                                         |
+| `nerfGoalkeeper`                            | -1,0      | Suarez.                                                                              |
+| `nerfAllPlayers`                            | -0,5      | Cheat Code (joueurs de champ).                                                       |
+| `keeperSaveRating`                          | 8,0       | Note du gardien pour un Arrêt MPG.                                                   |
+| `maxKeeperSaves`                            | 1         | Buts annulés au plus par l'Arrêt MPG.                                                |
+| `keeperSaveCancelsRealGoal`                 | faux      | L'Arrêt annule un but réel au lieu d'un but MPG (faux d'après les matchs officiels). |
+| `mpgGoalMinimumRating`                      | 5,0       | Note finale minimum pour tenter un but MPG.                                          |
+| `firstLineMalus` / `nextLineMalus`          | 1,0 / 0,5 | Baisse de la note courante après la 1re ligne franchie / chacune des suivantes.      |
+| `rotaldosPerOwnGoal` / `maxRotaldoOwnGoals` | 3 / 3     | CSC Rotaldo.                                                                         |
+| `maxTacticalSubs`                           | 5         | Remplacements tactiques au plus.                                                     |
+| `liveSubsAllowedAgainstTontonPat`           | 2         | Remplacements live pris en compte face à un Tonton Pat'.                             |
+| `positionStepPenalty`                       | 1,0       | Malus par poste d'écart d'un remplaçant.                                             |
+| `valiseCancelsMpgGoalFirst`                 | vrai      | Valise sans cible : but MPG d'abord.                                                 |
 
 ---
 
@@ -124,13 +124,13 @@ Les valeurs par défaut sont celles de MPG (validées). L'optimiseur n'en change
 
 Entrée (`WMPGLineupInput`) : jeu de données (joueurs, clubs, matchs réels, ClubElo), journée MPG (`WMPGMatchDay` : notre équipe, l'adversaire, domicile/extérieur, règle d'égalité, capitaine disponible, tournoi, compo enregistrée, compo précédente de l'adversaire, stock de bonus, matchs suivants de la ligue), et :
 
-| Option | Effet |
-|---|---|
-| `simulations` | > 0 : remplace le paramètre `simulations`. |
-| `bonusGainsOnly` | Évaluation rapide : meilleure formation (non affinée) et gain de chaque bonus seulement (utilisée pour les matchs futurs). |
-| `quick` | Évaluation d'un effectif (mercato) : une seule formation affinée, sans distributions ni impact par joueur. |
-| `explainFormations` | Diagnostic : décomposition des formations affinées dans `plan.messages`. |
-| `cancelRequested` | Annulation (le plan rendu est alors invalide). |
+| Option              | Effet                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `simulations`       | > 0 : remplace le paramètre `simulations`.                                                                                 |
+| `bonusGainsOnly`    | Évaluation rapide : meilleure formation (non affinée) et gain de chaque bonus seulement (utilisée pour les matchs futurs). |
+| `quick`             | Évaluation d'un effectif (mercato) : une seule formation affinée, sans distributions ni impact par joueur.                 |
+| `explainFormations` | Diagnostic : décomposition des formations affinées dans `plan.messages`.                                                   |
+| `cancelRequested`   | Annulation (le plan rendu est alors invalide).                                                                             |
 
 Sortie (`WMPGLineupPlan`) : compo recommandée (bonus compris) et son évaluation (points attendus, V/N/D, buts pour/contre réels et MPG, distribution de la « note de match »), évaluation sans bonus, classement des formations, options de bonus (gain, gain requis, gains futurs, recommandé ou non), évaluation de la compo enregistrée sur MPG (avec et sans son bonus), compo prévue de l'adversaire, prévisions de tous les joueurs (avec la distribution simulée de leurs notes), impact de chacun de nos joueurs, messages.
 
@@ -189,34 +189,33 @@ Sont pris en compte les matchs **terminés** du détail match par match ; les ma
 
 ### 3.4 Simulation (nombres aléatoires communs)
 
-Les `simulations` scénarios sont **tirés une seule fois** (générateur Mersenne Twister, graine `seed`), puis **chaque compo candidate est jouée par le moteur sur exactement les mêmes scénarios**. Les écarts entre deux compos ne viennent donc que des compos, pas du hasard des tirages : quelques milliers de scénarios suffisent à les classer de façon fiable, et les résultats sont reproductibles à graine égale.
+Les compositions utilisent des scénarios communs dans chaque lot. La sélection des finalistes et leur audit utilisent des lots indépendants. Voir [Simulation et décision](decision.md) pour les paramètres et les limites.
 
 Pour chaque scénario :
 
 1. score de chaque match réel : `Poisson(λ_dom)`, `Poisson(λ_ext)` — commun à tous les joueurs des deux clubs (corrélation des notes d'un même club) ;
-2. pour chaque joueur (tirages toujours effectués, dans le même ordre) : `u ~ U(0,1)`, `z ~ N(0,1)`, `buts ~ Poisson(goalRate × buts du club / buts attendus du club)`, au plus 3 ;
-   - il joue si `u < P` ;
-   - `note = clamp(arrondi au 0,5 de [baseRating + effet du score du club − goalRate · ratingPerGoal + z · residualDeviation + buts · ratingPerGoal], 1, 10)`, avec `effet du score = concededX · (encaissés habituels − encaissés du scénario) + scoredX · (marqués du scénario − marqués habituels)` ; un gardien ne marque pas.
+2. tirer la participation, puis attribuer chaque but du club à un seul joueur présent ou à la catégorie résiduelle. Une affiche inconnue conserve le tirage individuel. Le bruit de note suit une normale centrée réduite `z`.
+   - `note = clamp(arrondi au 0,5 de [baseRating + effet du score du club − intensitéEffective · ratingPerGoal + z · residualDeviation + buts · ratingPerGoal], 1, 10)`, avec `effet du score = concededX · (encaissés habituels − encaissés du scénario) + scoredX · (marqués du scénario − marqués habituels)` ; un gardien ne marque pas. L’intensité effective tient compte de la renormalisation des parts de buts décrite dans [Simulation et décision](decision.md).
 
 Évaluation d'une compo : pour chaque scénario, les joueurs sans note sont `DidNotPlay` (le moteur fait les remplacements), le moteur joue le match, on cumule les points (3/1/0 ; **un nul vaut 1,5 en élimination directe**, une chance sur deux de se qualifier), V/N/D, buts réels et MPG pour et contre, et la « note de match » `(buts pour − buts contre) + clamp((moyenne − moyenne adverse) / 4, −0,45, 0,45)`.
 
 ### 3.5 Recherche de la compo
 
-0. **Compo probable de l'adversaire** (fixe pendant toute la recherche) : formation de sa journée précédente (sauf 4-2-4), sinon la formation standard de meilleure valeur heuristique (somme des Score des titulaires, −2,5 par case vide) ; titulaires, banc, capitaine et remplacements tactiques construits comme pour nous, sans bonus. Effectif inconnu : Rotaldos. Diagnostic « oracle adverse » : sa vraie compo d'origine (bonus compris) si tous ses titulaires sont connus.
+0. **Compo probable de l'adversaire** (feuille de référence avant tirage des stratégies) : formation de sa journée précédente (sauf 4-2-4), sinon la formation standard de meilleure valeur heuristique (somme des Score des titulaires, −2,5 par case vide) ; titulaires, banc, capitaine et remplacements tactiques construits comme pour nous, sans bonus. Effectif inconnu : Rotaldos. Diagnostic « oracle adverse » : sa vraie compo d'origine (bonus compris) si tous ses titulaires sont connus.
 1. **Chaque formation standard** : titulaires = meilleurs Score de chaque ligne ; feuille construite :
    - banc de 7 : meilleur gardien restant, le meilleur restant de chaque ligne de champ, puis les meilleurs Score restants (hors gardiens), trié par poste puis Score ;
    - capitaine : meilleur Score de champ titulaire (si le capitaine est disponible dans la ligue) ;
    - **remplacements tactiques** : par ligne de champ, le i-ème meilleur remplaçant (note attendue, P(jouer) ≥ `minSubPlayProbability`) sur le i-ème titulaire le plus faible ; seuil = note attendue du remplaçant − `subMargin` − bonus perdus par le titulaire (capitaine, défense), arrondi au 0,5 inférieur, borné à [3 ; 7], ignoré sous 4 ; gain estimé `P_tit · P_rempl · P(note < seuil) · max(0, note_rempl − note moyenne sous le seuil − bonus perdus)` (loi normale tronquée) ; on garde les `maxTacticalSubs` plus rentables.
    Chaque feuille est évaluée par simulation ; les formations sont classées.
-2. **Affinage** des 3 meilleures formations (1 en mode `quick` ; aucun en `bonusGainsOnly`) et de la **compo enregistrée sur MPG** (sans son bonus, si sa formation est standard) :
+2. **Affinage** des sept formations standard (1 en mode `quick` ; aucun en `bonusGainsOnly`) et de la **compo enregistrée sur MPG** (sans son bonus, si sa formation est standard) :
    - jusqu'à `searchPasses` passes d'**échanges titulaire / remplaçant** : pour chaque case de titulaire, chaque alternative de la ligne (les `alternativesPerSlot` meilleurs Score et les `alternativesPerSlot` meilleures notes parmi les joueurs à P ≥ 0,3 ; 0 = tous) ; la feuille est reconstruite (banc, capitaine, remplacements tactiques) et évaluée ; l'échange est retenu s'il rapporte plus de `searchMinGain` points attendus, plus `demotionMinGain` s'il met sur le banc un joueur de meilleur Score ; arrêt dès qu'une passe n'améliore rien ;
    - **capitaine** : chaque titulaire de champ est testé en simulation, avec les remplacements tactiques tels quels puis recalculés pour ce capitaine (le +0,5 ne sert qu'aux buts MPG — perdu si le joueur marque en réel — ou à la moyenne de sa ligne : le plus fort n'est pas forcément le meilleur choix).
-   La meilleure feuille affinée est la **compo recommandée sans bonus**.
+   La meilleure feuille affinée sert de référence pour le calcul des bonus avant la sélection finale.
 3. **Impact de chaque joueur** (explications) : titulaire → points perdus en le remplaçant par la meilleure alternative de sa ligne (Rotaldo s'il n'y en a pas) ; non titulaire → meilleur écart en le mettant à la place d'un titulaire de sa ligne.
 4. **Bonus** : chaque bonus en stock est essayé sur chaque formation affinée (4-2-4 : meilleure compo 4-2-4 construite) ; gain = points attendus avec le bonus − points attendus sans bonus.
    - McDo+ : meilleur Score de champ titulaire hors capitaine ;
    - Valise : titulaire adverse maximisant `P · (buts attendus + 0,1 · max(0, note − 5) pour milieux et attaquants)` ;
-   - Miroir : simulé contre un adversaire sans bonus (ne rapporte que si l'adversaire en joue un).
+   - Miroir dépend des bonus tirés pour l’adversaire.
 5. **Jouer le bonus maintenant ou le garder ?** Pour chacun des `RemainingGameweeks() − 1` matchs suivants de la ligue (vrais adversaires, vraies affiches) : optimisation rapide (`bonusGainsOnly`, `bonusFutureSimulations` scénarios), gains × `bonusFutureFactor` ; journées sans affiche connue (playoffs) : gain moyen des matchs connus.
    Valeur du stock par programmation dynamique : `V(t, stock) = max(V(t+1, stock), max_i [gain_t(i) + V(t+1, stock − i)])`, un bonus par match, jamais un gain < `bonusMinGain`.
    Coût d'opportunité d'un bonus = `V(0, stock) − V(0, stock − 1 exemplaire)`. Un bonus est **recommandé** si son gain ≥ `bonusMinGain` et dépasse son coût d'opportunité ; s'il y en a plusieurs, celui dont l'écart est le plus grand.
@@ -230,74 +229,74 @@ Défauts calibrés par backtest (`--modeltest`, championnat 4, 2026) et par post
 
 **Simulation**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `simulations` | 2000 | 200–20000 | Scénarios joués pour chaque compo. Plus il y en a, plus les écarts sont fiables (et plus le calcul est long). |
-| `seed` | 1 | 1–100000 | Graine aléatoire : change les scénarios tirés (résultats reproductibles à graine égale). |
+| Identifiant   | Défaut | Plage     | Signification et effet                                                                                        |
+| ------------- | ------ | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `simulations` | 2000   | 200–20000 | Scénarios joués pour chaque compo. Plus il y en a, plus les écarts sont fiables (et plus le calcul est long). |
+| `seed`        | 1      | 1–100000  | Graine aléatoire : change les scénarios tirés (résultats reproductibles à graine égale).                      |
 
 **Temps de jeu**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `recentMatches` | 3 | 0–10 | Derniers matchs pris en compte pour la forme (note) et le temps de jeu récent. |
-| `previousSeasonMatches` | 6 | 0–30 | Poids (en matchs) de la saison précédente dans le taux de jeu, et nombre maximum de matchs équivalents de la saison précédente dans la note et les buts. |
-| `recentPlayWeight` | 0,4 | 0–1 | Part des derniers matchs dans la probabilité d'avoir une note. |
-| `uncertainFactor` | 0,6 | 0–1 | Facteur de la probabilité de jouer d'un joueur au statut incertain. |
-| `unknownPlayProbability` | 0,3 | 0–1 | Probabilité de jouer sans aucune donnée de temps de jeu. |
-| `maxPlayProbability` | 1,0 | 0,5–1 | Plafond de la probabilité de jouer (le backtest suggère ~0,9, mais le post mortem donne le meilleur résultat à 1). |
+| Identifiant              | Défaut | Plage | Signification et effet                                                                                                                                   |
+| ------------------------ | ------ | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recentMatches`          | 3      | 0–10  | Derniers matchs pris en compte pour la forme (note) et le temps de jeu récent.                                                                           |
+| `previousSeasonMatches`  | 6      | 0–30  | Poids (en matchs) de la saison précédente dans le taux de jeu, et nombre maximum de matchs équivalents de la saison précédente dans la note et les buts. |
+| `recentPlayWeight`       | 0,4    | 0–1   | Part des derniers matchs dans la probabilité d'avoir une note.                                                                                           |
+| `uncertainFactor`        | 0,6    | 0–1   | Facteur de la probabilité de jouer d'un joueur au statut incertain.                                                                                      |
+| `unknownPlayProbability` | 0,3    | 0–1   | Probabilité de jouer sans aucune donnée de temps de jeu.                                                                                                 |
+| `maxPlayProbability`     | 1,0    | 0,5–1 | Plafond de la probabilité de jouer (le backtest suggère ~0,9, mais le post mortem donne le meilleur résultat à 1).                                       |
 
 **Notes**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `defaultRating` | 5,0 | 2–8 | Note attendue sans historique ; a priori du lissage si `linePrior` est faux ou le poste peu renseigné. |
-| `ratingShrinkMatches` | 6 | 0–20 | Lissage de la note : comme si le joueur avait joué ce nombre de matchs à l'a priori. |
-| `goalShrinkMatches` | 8 | 0–30 | Lissage des buts : comme si le joueur avait joué ce nombre de matchs au rythme typique du poste. |
-| `goalPriorD` / `goalPriorM` / `goalPriorA` | 0,035 / 0,10 / 0,18 | 0–0,5 (A : 0–0,8) | Buts par match joué typiques du poste (cible du lissage). |
-| `recentRatingWeight` | 0,15 | 0–1 | Part de la forme (moyenne des derniers matchs) dans la note attendue. |
-| `defaultDeviation` | 1,0 | 0,3–2,5 | Écart-type des notes par défaut. |
-| `deviationPriorMatches` | 10 | 0–40 | Lissage de l'écart-type vers la valeur par défaut. |
-| `lowStartFactor` | 1,0 | 0,5–1 | Part de la note d'un joueur sans titularisation (1 = aucun malus, le mieux calibré). |
-| `fullStartMatches` | 5 | 1–20 | Titularisations pour une note pleine (malus linéaire en dessous). |
-| `opponentKeeperMargin` | 0,5 | −1–2 | Points ajoutés à la note attendue du gardien adverse (robustesse : buts MPG plus difficiles). |
-| `residualFactor` | 0,8 | 0,3–1 | Part individuelle de l'écart-type ; le reste vient du score du match, tiré une fois par club. |
-| `ratingPerGoal` | 1,25 | 0–2 | Hausse de note quand le joueur marque. |
-| `homeGoalFactor` / `awayGoalFactor` | 1,05 / 0,95 | 0,5–1,5 | Multiplicateurs des buts attendus à domicile / à l'extérieur. |
+| Identifiant                                | Défaut              | Plage             | Signification et effet                                                                                 |
+| ------------------------------------------ | ------------------- | ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `defaultRating`                            | 5,0                 | 2–8               | Note attendue sans historique ; a priori du lissage si `linePrior` est faux ou le poste peu renseigné. |
+| `ratingShrinkMatches`                      | 6                   | 0–20              | Lissage de la note : comme si le joueur avait joué ce nombre de matchs à l'a priori.                   |
+| `goalShrinkMatches`                        | 8                   | 0–30              | Lissage des buts : comme si le joueur avait joué ce nombre de matchs au rythme typique du poste.       |
+| `goalPriorD` / `goalPriorM` / `goalPriorA` | 0,035 / 0,10 / 0,18 | 0–0,5 (A : 0–0,8) | Buts par match joué typiques du poste (cible du lissage).                                              |
+| `recentRatingWeight`                       | 0,15                | 0–1               | Part de la forme (moyenne des derniers matchs) dans la note attendue.                                  |
+| `defaultDeviation`                         | 1,0                 | 0,3–2,5           | Écart-type des notes par défaut.                                                                       |
+| `deviationPriorMatches`                    | 10                  | 0–40              | Lissage de l'écart-type vers la valeur par défaut.                                                     |
+| `lowStartFactor`                           | 1,0                 | 0,5–1             | Part de la note d'un joueur sans titularisation (1 = aucun malus, le mieux calibré).                   |
+| `fullStartMatches`                         | 5                   | 1–20              | Titularisations pour une note pleine (malus linéaire en dessous).                                      |
+| `opponentKeeperMargin`                     | 0,5                 | −1–2              | Points ajoutés à la note attendue du gardien adverse (robustesse : buts MPG plus difficiles).          |
+| `residualFactor`                           | 0,8                 | 0,3–1             | Part individuelle de l'écart-type ; le reste vient du score du match, tiré une fois par club.          |
+| `ratingPerGoal`                            | 1,25                | 0–2               | Hausse de note quand le joueur marque.                                                                 |
+| `homeGoalFactor` / `awayGoalFactor`        | 1,05 / 0,95         | 0,5–1,5           | Multiplicateurs des buts attendus à domicile / à l'extérieur.                                          |
 
 **Effet du score du match**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `clubShrinkMatches` | 30 | 0–60 | Sans ClubElo : lissage des buts par match des clubs vers la moyenne (la forme d'un club sur quelques journées ne prédit presque rien). |
-| `eloScale` | 0,16 | 0–0,6 | ClubElo : 100 points d'écart multiplient les buts marqués par exp(valeur) et les encaissés par exp(−valeur). 0 = sans ClubElo. |
-| `eloShrinkMatches` | 50 | 0–200 | ClubElo : poids (en matchs) de l'a priori Elo face aux buts réels de la saison. |
-| `concededG` / `concededD` / `concededM` / `concededA` | 0,75 / 0,52 / 0,26 / 0,16 | 0–1,5 | Note perdue par un joueur du poste pour chaque but encaissé par son club. |
-| `scoredG` / `scoredD` / `scoredM` / `scoredA` | 0,15 / 0,25 / 0,25 / 0,22 | 0–1,5 | Note gagnée pour chaque but marqué par son club (hors ses propres buts). |
-| `luckRemovalG` / `luckRemovalD` / `luckRemovalM` / `luckRemovalA` | 1 / 1 / 1 / 1 | 0–1 | Part retirée de la note moyenne passée de l'effet du score de son club au-delà de son niveau (0 = note brute, 1 = correction complète). |
-| `linePrior` | vrai | — | Lissage vers la note moyenne du poste dans le championnat plutôt que vers `defaultRating`. |
+| Identifiant                                                       | Défaut                    | Plage | Signification et effet                                                                                                                  |
+| ----------------------------------------------------------------- | ------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `clubShrinkMatches`                                               | 30                        | 0–60  | Sans ClubElo : lissage des buts par match des clubs vers la moyenne (la forme d'un club sur quelques journées ne prédit presque rien).  |
+| `eloScale`                                                        | 0,16                      | 0–0,6 | ClubElo : 100 points d'écart multiplient les buts marqués par exp(valeur) et les encaissés par exp(−valeur). 0 = sans ClubElo.          |
+| `eloShrinkMatches`                                                | 50                        | 0–200 | ClubElo : poids (en matchs) de l'a priori Elo face aux buts réels de la saison.                                                         |
+| `concededG` / `concededD` / `concededM` / `concededA`             | 0,75 / 0,52 / 0,26 / 0,16 | 0–1,5 | Note perdue par un joueur du poste pour chaque but encaissé par son club.                                                               |
+| `scoredG` / `scoredD` / `scoredM` / `scoredA`                     | 0,15 / 0,25 / 0,25 / 0,22 | 0–1,5 | Note gagnée pour chaque but marqué par son club (hors ses propres buts).                                                                |
+| `luckRemovalG` / `luckRemovalD` / `luckRemovalM` / `luckRemovalA` | 1 / 1 / 1 / 1             | 0–1   | Part retirée de la note moyenne passée de l'effet du score de son club au-delà de son niveau (0 = note brute, 1 = correction complète). |
+| `linePrior`                                                       | vrai                      | —     | Lissage vers la note moyenne du poste dans le championnat plutôt que vers `defaultRating`.                                              |
 
 **Composition**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `replacementRating` | 4,5 | 0–6 | Note retenue dans le Score quand un joueur ne joue pas (remplacé par le banc) : plus elle est haute, plus on ose aligner des joueurs forts mais incertains. |
-| `subMargin` | 0 | −1–2 | Seuil du remplacement tactique = note attendue du remplaçant − cette marge (− bonus perdus), arrondi au 0,5 inférieur. |
-| `maxTacticalSubs` | 5 | 0–6 | Remplacements tactiques proposés au plus (le moteur n'en applique jamais plus de 5). |
-| `minSubPlayProbability` | 0,5 | 0–1 | Probabilité de jouer minimum d'un remplaçant tactique. |
-| `searchPasses` | 3 | 0–6 | Passes d'échanges titulaire / remplaçant testés par simulation. |
-| `alternativesPerSlot` | 0 | 0–10 | Joueurs testés à chaque poste (meilleurs Score et meilleures notes) ; 0 = tous. |
-| `searchMinGain` | 0,01 | 0–0,2 | Gain minimum (points attendus) pour retenir un échange (en dessous : bruit). |
-| `demotionMinGain` | 0,03 | 0–0,3 | Supplément exigé quand l'échange met sur le banc un joueur de meilleur Score. |
+| Identifiant             | Défaut | Plage | Signification et effet                                                                                                                                      |
+| ----------------------- | ------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `replacementRating`     | 4,5    | 0–6   | Note retenue dans le Score quand un joueur ne joue pas (remplacé par le banc) : plus elle est haute, plus on ose aligner des joueurs forts mais incertains. |
+| `subMargin`             | 0      | −1–2  | Seuil du remplacement tactique = note attendue du remplaçant − cette marge (− bonus perdus), arrondi au 0,5 inférieur.                                      |
+| `maxTacticalSubs`       | 5      | 0–6   | Remplacements tactiques proposés au plus (le moteur n'en applique jamais plus de 5).                                                                        |
+| `minSubPlayProbability` | 0,5    | 0–1   | Probabilité de jouer minimum d'un remplaçant tactique.                                                                                                      |
+| `searchPasses`          | 3      | 0–6   | Passes d'échanges titulaire / remplaçant testés par simulation.                                                                                             |
+| `alternativesPerSlot`   | 0      | 0–10  | Joueurs testés à chaque poste (meilleurs Score et meilleures notes) ; 0 = tous.                                                                             |
+| `searchMinGain`         | 0,01   | 0–0,2 | Gain minimum (points attendus) pour retenir un échange (en dessous : bruit).                                                                                |
+| `demotionMinGain`       | 0,03   | 0–0,3 | Supplément exigé quand l'échange met sur le banc un joueur de meilleur Score.                                                                               |
 
 **Bonus**
 
-| Identifiant | Défaut | Plage | Signification et effet |
-|---|---|---|---|
-| `bonusMinGain` | 0,1 | 0–1 | Gain minimum pour jouer un bonus (maintenant comme plus tard). |
-| `bonusFutureSimulations` | 500 | 100–5000 | Scénarios par match futur pour estimer le gain d'un bonus gardé. |
-| `bonusFutureFactor` | 0,85 | 0,3–1 | Décote des gains futurs (compos, blessures et formes futures incertaines). |
+| Identifiant              | Défaut | Plage    | Signification et effet                                                     |
+| ------------------------ | ------ | -------- | -------------------------------------------------------------------------- |
+| `bonusMinGain`           | 0,1    | 0–1      | Gain minimum pour jouer un bonus (maintenant comme plus tard).             |
+| `bonusFutureSimulations` | 500    | 100–5000 | Scénarios par match futur pour estimer le gain d'un bonus gardé.           |
+| `bonusFutureFactor`      | 0,85   | 0,3–1    | Décote des gains futurs (compos, blessures et formes futures incertaines). |
 
-Constantes non paramétrables : P(jouer) ≥ 0,3 pour figurer parmi les « meilleures notes » de la recherche ; seuil tactique borné à [3 ; 7] et ignoré sous 4 ; écart-type minimum 0,3 pour le gain d'un remplacement tactique ; note attendue bornée à [2 ; 9], note simulée à [1 ; 10] ; buts simulés d'un joueur ≤ 3 ; buts du joueur × [0,4 ; 2,5] selon l'adversaire ; nul en tournoi = 1,5 point ; 3 formations affinées (1 en mode rapide).
+Constantes non paramétrables : P(jouer) ≥ 0,3 pour figurer parmi les « meilleures notes » de la recherche ; seuil tactique borné à [3 ; 7] et ignoré sous 4 ; écart-type minimum 0,3 pour le gain d'un remplacement tactique ; note attendue bornée à [2 ; 9], note simulée à [1 ; 10] ; buts du joueur × [0,4 ; 2,5] selon l'adversaire ; nul en tournoi = 1,5 point ; 7 formations affinées (1 en mode rapide).
 
 ---
 
@@ -331,16 +330,16 @@ WaterMPG.exe --modeltest [sortie] [championnat] [mpg_division_... ...] [depuis=N
 
 (Analyse des arguments dans `WMPGSelfTest.cpp` ; calcul dans `WMPGRunModelBacktest`.)
 
-| Argument | Défaut | Effet |
-|---|---|---|
-| `sortie` | `WaterMPG_modeltest.txt` | Fichier du rapport. |
-| `championnat` | 4 | Identifiant du championnat MPG (données chargées avec le détail match par match et l'historique ClubElo ; token `token.txt` et cache du dossier de données). |
-| `mpg_division_...` | — | Divisions MPG dont les compos d'origine des matchs terminés servent à la partie 3 (« joueurs alignés »). |
-| `depuis=N` / `jusqu=N` | 4 / 0 | Période de journées réelles (0 = jusqu'à la dernière jouée), si aucun `periode=`. |
-| `periode=A-B` | — | Période (plusieurs possibles). |
-| `set=nom;id=valeur;...` | `defauts` | Jeu de paramètres de l'optimiseur remplacés (plusieurs possibles) ; avec plusieurs jeux, une ligne de résumé par période et par jeu. |
-| `detail` | — | Rapport complet de chaque jeu même s'il y en a plusieurs. |
-| `evaluateur` / `horizon=N` | — / 5 | Backtest de l'évaluateur du mercato au lieu de l'optimiseur de compo. |
+| Argument                   | Défaut                   | Effet                                                                                                                                                        |
+| -------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sortie`                   | `WaterMPG_modeltest.txt` | Fichier du rapport.                                                                                                                                          |
+| `championnat`              | 4                        | Identifiant du championnat MPG (données chargées avec le détail match par match et l'historique ClubElo ; token `token.txt` et cache du dossier de données). |
+| `mpg_division_...`         | —                        | Divisions MPG dont les compos d'origine des matchs terminés servent à la partie 3 (« joueurs alignés »).                                                     |
+| `depuis=N` / `jusqu=N`     | 4 / 0                    | Période de journées réelles (0 = jusqu'à la dernière jouée), si aucun `periode=`.                                                                            |
+| `periode=A-B`              | —                        | Période (plusieurs possibles).                                                                                                                               |
+| `set=nom;id=valeur;...`    | `defauts`                | Jeu de paramètres de l'optimiseur remplacés (plusieurs possibles) ; avec plusieurs jeux, une ligne de résumé par période et par jeu.                         |
+| `detail`                   | —                        | Rapport complet de chaque jeu même s'il y en a plusieurs.                                                                                                    |
+| `evaluateur` / `horizon=N` | — / 5                    | Backtest de l'évaluateur du mercato au lieu de l'optimiseur de compo.                                                                                        |
 
 Principe : pour chaque journée réelle G de la période, la saison est **tronquée** (`WMPGTruncateSeason` : résultats, détail et totaux des joueurs antérieurs à G, bilans des clubs, ClubElo à la date ; statuts MPG remis à « disponible ») et les prévisions sont faites avec ces seules données, puis comparées au réel. Les joueurs transférés en cours de saison (adversaire différent) sont ignorés.
 

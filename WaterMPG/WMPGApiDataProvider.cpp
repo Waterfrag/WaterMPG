@@ -733,6 +733,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	std::optional<int> currentGameweek;
 	bool oneWay = false;
 	int playoffGameweeks = 0;
+	int divisionStatus = competition.divisionStatus;   // 3 : mercato en cours.
 
 	std::optional<Water::WUJson> competitionJson;
 
@@ -778,11 +779,18 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 			}
 
 		mercato.turn = std::max(1, ToInt(json.Get("mercatoState").Get("turn"), 1));
+		if (competition.type == WMPGCompetitionType::League && json.Get("status").IsNumber()) divisionStatus = ToInt(json.Get("status"));
 
+		// usersTeams { userId: teamId }. Pendant le mercato, une equipe pas encore creee chez MPG est donnee
+		// par son seul numero (ex. 3 pour mpg_team_<ligue>_1_1_3, verifie 2026-12-17).
+		const std::string divisionPrefix = "mpg_division_";
 		const Water::WUJson usersTeams = json.Get("usersTeams");
 		for (const std::string& user : usersTeams.GetKeys())
 			{
-			const std::string teamId = ToString(usersTeams.Get(user));
+			const Water::WUJson team = usersTeams.Get(user);
+			std::string teamId = ToString(team);
+			if (team.IsNumber() && competition.divisionId.rfind(divisionPrefix, 0) == 0)
+				teamId = "mpg_team_" + competition.divisionId.substr(divisionPrefix.size()) + "_" + teamId;
 			if (!teamId.empty()) teamIds.push_back(teamId);
 			}
 
@@ -853,10 +861,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// /team/{id} : { name, abbreviation, bonuses { nomApi: stock }, squad { cle: { id, price } },
 	// availableBudget | budget }. Notre equipe donne l'effectif possede (prix payes) et le budget
 	// restant ; les autres, les joueurs deja pris. Une equipe illisible est ignoree (avertissement).
-	auto loadTeam = [&](const std::string& teamId, bool mine)
+	auto readTeam = [&](const Water::WUJson* team, const std::string& teamId, bool mine)
 		{
-		const auto team = Fetch("/team/" + teamId, Access::Authenticated, FRESH, false, options, dataSet);
-		if (!team) return;
 
 		WMPGCoachTeam& coachTeam = coachTeams[teamId];
 		coachTeam.id = teamId;
@@ -886,9 +892,51 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 
 		if (mine)
 			{
-			if (team->Get("availableBudget").IsNumber()) mercato.remainingBudget = ToInt(team->Get("availableBudget"));
+			// Pendant un tour de mercato, "bids" : [ { id, price, bidDate } ] = nos offres envoyees, et
+			// availableBudget = budget - mises en cours. Les offres ne sont pas encore payees : le
+			// budget restant pour le calcul les reintegre (verifie 2026-12-17).
+			const Water::WUJson bids = team->Get("bids");
+			if (bids.IsArray())
+				for (const Water::WUJson& bid : bids.GetArray())
+					if (std::string playerId = ToString(bid.Get("id")); !playerId.empty())
+						mercato.pendingBids.push_back({ std::move(playerId), ToInt(bid.Get("price")), ToString(bid.Get("bidDate")) });
+
+			if (team->Get("availableBudget").IsNumber()) mercato.remainingBudget = ToInt(team->Get("availableBudget")) + mercato.PendingBidsTotal();
 			else if (team->Get("budget").IsNumber()) mercato.remainingBudget = ToInt(team->Get("budget"));
 			}
+		else if (team->Get("budget").IsNumber())
+			mercato.opponentBudgets.push_back(ToInt(team->Get("budget")));
+		};
+
+	// Pendant le mercato, /team/{id} d'un adversaire repond 403 "divisionIsNotLive" (verifie 2026-12-17) :
+	// /teams/division/{id} donne alors l'effectif (joueurs remportes aux tours precedents) et le budget
+	// restant de chaque equipe. Sert aussi de secours si /team echoue en cours de saison.
+	const bool inMercato = competition.type == WMPGCompetitionType::League && divisionStatus == 3;
+	std::vector<Water::WUJson> divisionTeams;
+	bool divisionTeamsLoaded = false;
+	auto divisionTeam = [&](const std::string& teamId) -> const Water::WUJson*
+		{
+		if (!divisionTeamsLoaded && !competition.divisionId.empty())
+			{
+			divisionTeamsLoaded = true;
+			if (const auto list = Fetch("/teams/division/" + competition.divisionId, Access::Authenticated, FRESH, false, options, dataSet); list && list->IsArray())
+				divisionTeams = list->GetArray();
+			}
+		for (const Water::WUJson& team : divisionTeams)
+			if (ToString(team.Get("id")) == teamId) return &team;
+		return nullptr;
+		};
+	auto loadTeam = [&](const std::string& teamId, bool mine)
+		{
+		std::optional<Water::WUJson> team;
+		if (mine || !inMercato)
+			team = Fetch("/team/" + teamId, Access::Authenticated, FRESH, false, options, dataSet);
+		if (team)
+			readTeam(&*team, teamId, mine);
+		else if (const Water::WUJson* fallback = mine ? nullptr : divisionTeam(teamId))
+			readTeam(fallback, teamId, false);
+		else if (!mine)
+			dataSet.warnings.push_back("Effectif de l'equipe " + teamId + " illisible : ses joueurs sont supposes libres.");
 		};
 
 	if (!competition.teamId.empty())
@@ -929,6 +977,28 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	const std::string poolPath = "/championship-players-pool/" + league.championshipId;
 	const auto currentPool = Fetch(poolPath, Access::Public, 6 * HOUR, true, options, dataSet);
 	PoolData current = ParsePool(*currentPool, league.season);
+
+	// Mercato : la liste officielle des joueurs libres fait foi (secours si un effectif adverse manque).
+	if (inMercato && !competition.divisionId.empty())
+		if (const auto free = Fetch("/division/" + competition.divisionId + "/available-players", Access::Authenticated, FRESH, false, options, dataSet))
+			{
+			const Water::WUJson list = free->Get("availablePlayers");
+			if (list.IsArray() && !list.GetArray().empty())
+				{
+				std::set<std::string> freeIds, excluded(mercato.unavailablePlayerIds.begin(), mercato.unavailablePlayerIds.end());
+				for (const Water::WUJson& player : list.GetArray()) freeIds.insert(ToString(player.Get("id")));
+				for (const WMPGOwnedPlayer& owned : mercato.ownedPlayers) excluded.insert(owned.playerId);
+				int added = 0;
+				for (const WMPGPlayerProfile& player : current.players)
+					if (!freeIds.contains(player.id) && excluded.insert(player.id).second)
+						{
+						mercato.unavailablePlayerIds.push_back(player.id);
+						++added;
+						}
+				if (added > 0)
+					dataSet.warnings.push_back(std::to_string(added) + " joueur(s) absents de la liste des joueurs libres de la ligue, marques indisponibles.");
+				}
+			}
 
 	if (current.players.empty())
 		throw std::runtime_error("Le pool de joueurs du championnat " + league.championshipId + " est vide.");
@@ -1089,7 +1159,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// journee MPG n = firstRealGameWeek + n - 1).
 	if (firstRealGameweek && (totalGameweeksWithPlayoffs || totalGameweeks))
 		{
-		const int total = totalGameweeksWithPlayoffs.value_or(*totalGameweeks);
+		const int total = totalGameweeksWithPlayoffs.value_or(totalGameweeks.value_or(0));
 
 		league.firstGameweek = *firstRealGameweek;
 		league.lastGameweek = *firstRealGameweek + total - 1;
@@ -1233,6 +1303,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		mercato.remainingBudget = league.budget;
 		mercato.ownedPlayers.clear();
 		mercato.unavailablePlayerIds.clear();
+		mercato.pendingBids.clear();
+		mercato.opponentBudgets.clear();
 		dataSet.tournament = std::move(rules);
 		}
 
@@ -1498,7 +1570,24 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 		const auto json = Fetch("/division/" + day.divisionId + "/game-week/" + std::to_string(gameweek) + "/matches", Access::Authenticated, maxAge, false, options, dataSet);
 		if (!json) return std::nullopt;
 
-		for (WMPGDivisionMatch& match : WMPGParseDivisionMatches(*json))
+		auto matches = WMPGParseDivisionMatches(*json);
+		if (!day.tournament && !matches.empty())
+			{
+			auto& games = day.schedule[gameweek];
+			games.clear();
+			for (const auto& game : matches)
+				{
+				const int real = game.realGameweek > 0 ? game.realGameweek :
+					(inputs.firstRealGameweek > 0 ? inputs.firstRealGameweek + gameweek - 1 : 0);
+				const bool done = game.status == WMPGDivisionMatchStatus::Finished;
+				games.push_back({game.match.home.teamId, game.match.away.teamId, real,
+					done ? game.serverHomeScore.value_or(-1) : -1, done ? game.serverAwayScore.value_or(-1) : -1});
+				if (done && gameweek < preparedGameweek && day.divisionGameweek == preparedGameweek)
+					for (const auto* sheet : { &game.match.home, &game.match.away })
+						day.history[sheet->teamId].push_back(WMPGToLineupIds(game.match, *sheet));
+				}
+			}
+		for (WMPGDivisionMatch& match : matches)
 			if (match.match.home.teamId == day.myTeamId || match.match.away.teamId == day.myTeamId)
 				{
 				if (match.divisionGameweek == 0) match.divisionGameweek = gameweek;
@@ -1589,7 +1678,13 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 
 			// Matchs suivants : un bonus garde vaut ce qu'il rapportera plus tard (calendrier MPG fixe).
 			const bool hasBonus = std::any_of(day.availableBonuses.begin(), day.availableBonuses.end(), [](const auto& entry) { return entry.first != WMPGBonus::None && entry.second > 0; });
-			if (hasBonus)
+			if (!day.tournament)
+				for (int week = 1; week < preparedGameweek; ++week)
+					{
+					if (options.cancelRequested && options.cancelRequested->load()) break;
+					findMyMatch(week, week + 1 == preparedGameweek ? FRESH : 12 * HOUR);
+					}
+			if (hasBonus || !day.tournament)
 				for (int gameweek = preparedGameweek + 1; day.totalGameweeks > 0 && gameweek <= day.totalGameweeks; ++gameweek)
 					{
 					if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
@@ -1657,10 +1752,10 @@ void WMPGApiDataProvider::LoadTournamentMatchDay(const WMPGCompetition& competit
 	if (!myMatch || !myMatch->Get("id").IsString())
 		{
 		// Premier tour : les affiches ne sont tirees qu'apres la cloture des inscriptions (404 tournamentMatchNotFound avant).
-		if (firstRound)
-			dataSet.warnings.push_back("Tournoi : le tirage du tour 1 n'est pas encore fait (match introuvable). Recharger une fois les affiches connues.");
-		else
-			dataSet.warnings.push_back("Tournoi : aucun match trouve pour le tour " + std::to_string(round) + " (equipe eliminee ?).");
+		dataSet.matchDayMissingReason = firstRound
+			? "Tournoi : le tirage du tour 1 n'est pas encore fait (match introuvable). Recharger une fois les affiches connues."
+			: "Tournoi : aucun match trouve pour le tour " + std::to_string(round) + " (equipe eliminee ?).";
+		dataSet.warnings.push_back(dataSet.matchDayMissingReason);
 		return;
 		}
 

@@ -124,7 +124,9 @@ void WMPGLivePanel::DrawContent()
 	const auto& matchDay = engine.GetDataSet().matchDay;
 	if (!matchDay)
 		{
-		ImGui::TextDisabled("Suivi de match indisponible (simulation ou ligue sans token).");
+		const std::string& reason = engine.GetDataSet().matchDayMissingReason;
+		ImGui::TextDisabled("Suivi de match indisponible.");
+		ImGui::TextWrapped("%s", reason.empty() ? "Simulation, ligue sans token ou tournoi non rejoint." : reason.c_str());
 		return;
 		}
 

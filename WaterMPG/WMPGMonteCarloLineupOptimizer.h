@@ -29,6 +29,7 @@ class WMPGMonteCarloLineupOptimizer : public WMPGLineupOptimizer
 		WMPGParameterSet& GetParameters() override { return m_parameters; }
 
 		WMPGLineupPlan Optimize(const WMPGLineupInput& input) const override;
+		WMPGLeagueAnalysis AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const override;
 
 	private:
 		WMPGParameterSet m_parameters;

@@ -4,6 +4,10 @@
 #include "resource.h"
 
 #include <imgui.h>
+#include <chrono>
+#include <sstream>
+#include <algorithm>
+#include <cmath>
 
 WMPGApplication::WMPGApplication():
 	m_layout("Main"),
@@ -11,6 +15,8 @@ WMPGApplication::WMPGApplication():
 	m_mercatoPanel(m_state),
 	m_preparationPanel(m_state),
 	m_livePanel(m_state),
+	m_leagueAnalysisPanel(m_state),
+	m_championshipPanel(m_state),
 	m_playerPanel(m_state),
 	m_squadPanel(m_state),
 	m_settingsPanel(m_state),
@@ -89,6 +95,8 @@ void WMPGApplication::SetupLayout()
 	center.Dock(m_mercatoPanel);
 	center.Dock(m_preparationPanel);
 	center.Dock(m_livePanel);
+	center.Dock(m_leagueAnalysisPanel);
+	center.Dock(m_championshipPanel);
 	center.Dock(m_postMortemPanel);
 	center.Dock(m_postMortemMatchPanel);
 	center.Dock(m_postMortemLineupsPanel);
@@ -156,9 +164,12 @@ void WMPGApplication::Draw()
 	m_mercatoPanel.Draw();
 	m_preparationPanel.Draw();
 	m_livePanel.Draw();
+	m_leagueAnalysisPanel.Draw();
+	m_championshipPanel.Draw();
 	m_playerPanel.Draw();
 	m_squadPanel.Draw();
 	m_settingsPanel.Draw();
+	DrawBank();
 	m_postMortemPanel.Draw();
 	m_postMortemMatchPanel.Draw();
 	m_postMortemLineupsPanel.Draw();
@@ -228,7 +239,7 @@ void WMPGApplication::DrawMenu()
 	if (m_showTokenWindow) return;
 	if (ImGui::BeginMenu("Fichier"))
 		{
-		// Menu vide pour l'instant (les donnees sont chargees depuis "Mes competitions").
+		if(ImGui::MenuItem("Banque de scénarios",nullptr,&m_showBank)) m_diskBytes=WMPGBank::DiskBytes();
 		ImGui::EndMenu();
 		}
 
@@ -253,6 +264,8 @@ void WMPGApplication::DrawMenu()
 		if (ImGui::MenuItem("Mercato")) m_pendingFocus = "###" + m_mercatoPanel.GetId();
 		if (ImGui::MenuItem("Preparation du match")) m_pendingFocus = "###" + m_preparationPanel.GetId();
 		if (ImGui::MenuItem("Match en direct")) m_pendingFocus = "###" + m_livePanel.GetId();
+		if (ImGui::MenuItem("Analyse de ligue")) { m_leagueAnalysisPanel.Open(); m_pendingFocus = "###" + m_leagueAnalysisPanel.GetId(); }
+		if (ImGui::MenuItem("Championnats")) { m_championshipPanel.Open(); m_pendingFocus = "###" + m_championshipPanel.GetId(); }
 		if (ImGui::MenuItem("Etape en cours de la ligue", nullptr, false, m_state.engine.HasData())) FocusPhasePanel(m_state.GetPhase());
 		ImGui::Separator();
 		if (ImGui::MenuItem("Post mortem"))
@@ -270,4 +283,93 @@ void WMPGApplication::DrawMenu()
 
 		ImGui::EndMenu();
 		}
+	}
+void WMPGApplication::DrawBank()
+	{
+	if(!m_showBank) return;
+	using namespace WMPGBank;
+	if(m_bankJob.valid() && m_bankJob.wait_for(std::chrono::seconds(0))==std::future_status::ready)
+		{
+		try
+			{
+			auto report=m_bankJob.get();
+			m_bankReport=(report.ok?"OK\n":"Incomplet ou interrompu\n")+report.text;
+			}
+		catch(const std::exception& e) { m_bankReport=e.what(); }
+		m_diskBytes=DiskBytes();
+		}
+	ImGui::SetNextWindowSize(ImVec2(850,570),ImGuiCond_FirstUseEver);
+	if(ImGui::Begin("Banque de scénarios",&m_showBank))
+		{
+		const auto stats=Stats();
+		ImGui::Text("RAM %.1f / %d Mio   SQLite %.1f Mio",stats.bytes/1048576.0,MemoryMiB,m_diskBytes/1048576.0);
+		ImGui::Text("Blocs en session : RAM %llu   disque %llu   générés %llu   corrompus %llu   erreurs %llu",
+			static_cast<unsigned long long>(stats.hits),static_cast<unsigned long long>(stats.reads),
+			static_cast<unsigned long long>(stats.generated),static_cast<unsigned long long>(stats.corrupt),
+			static_cast<unsigned long long>(stats.errors));
+		ImGui::Text("Temps cumulés (ms) : génération %.1f   lecture %.1f   écriture %.1f   projection %.1f",
+			stats.generationUs/1000.,stats.readUs/1000.,stats.writeUs/1000.,stats.projectionUs/1000.);
+		if(ImGui::Button("Actualiser la taille")) m_diskBytes=DiskBytes();
+		ImGui::SameLine();
+		if(ImGui::Button("Libérer la RAM")) ReleaseMemory();
+		auto& engine=m_state.engine;
+		if(m_bankJob.valid())
+			{
+			ImGui::TextUnformatted("Calcul sur les données du lancement...");
+			if(ImGui::Button("Annuler")) m_stopBank=true;
+			}
+		else if(engine.HasData())
+			{
+			const auto& data=engine.GetDataSet();
+			if(m_bankGeneration!=m_state.dataGeneration)
+				{
+				m_bankGeneration=m_state.dataGeneration;
+				m_request.first=m_request.last=WMPGCorrectionGameweek(data);
+				m_bankReport.clear();
+				}
+			ImGui::Text("Championnat %s   Saison %d",data.league.championshipId.c_str(),data.league.season);
+			ImGui::InputInt("Première journée",&m_request.first);
+			ImGui::InputInt("Dernière journée",&m_request.last);
+			ImGui::InputInt("Scénarios par lot",&m_request.count,1000,10000);
+			ImGui::SliderInt("Threads",&m_request.workers,1,16);
+			if(!m_request.allLots) ImGui::Checkbox("Ajouter le lot de validation du mercato",&m_request.marketLots);
+			ImGui::Checkbox("Inclure validation, robustesse, finalistes, audit et titre",&m_request.allLots);
+			const auto& parameters=engine.GetLineupOptimizers().Selected().GetParameters();
+			const double blocks=std::ceil((std::max)(0.0,double(m_request.count))/1024.);
+			const double lots=m_request.allLots ? (parameters.Get("stress")>0 ? 11 : 5) : (m_request.marketLots ? 2 : 1);
+			const double weeks=(std::max)(0.0,double(m_request.last)-m_request.first+1);
+			ImGui::Text("Volume indicatif hors en-têtes et scores : %.1f Mio",weeks*lots*blocks*data.players.size()*8/1024.);
+			if(stats.errors) ImGui::TextWrapped("Erreur SQLite, cache RAM disponible : %s",LastError().c_str());
+			auto launch=[&](Action action)
+				{
+				m_request.action=action;
+				m_stopBank=false;
+				m_bankReport.clear();
+				auto params=engine.GetLineupOptimizers().Selected().GetParameters();
+				m_bankJob=std::async(std::launch::async,[this,snapshot=data,params,request=m_request]()
+					{ return WMPGBank::Prepare(snapshot,params,request,&m_stopBank); });
+				};
+			if(ImGui::Button("Générer / compléter")) launch(Action::Generate);
+			ImGui::SameLine();
+			if(ImGui::Button("Vérifier sur disque")) launch(Action::Validate);
+			ImGui::SameLine();
+			if(ImGui::Button("Chronométrer deux passages")) launch(Action::Benchmark);
+			}
+		else ImGui::TextUnformatted("Charger une compétition pour préparer ses scénarios.");
+		if(!m_bankReport.empty())
+			{
+			ImGui::InputText("Filtrer le rapport",m_searchBank,sizeof m_searchBank);
+			if(ImGui::Button("Copier le rapport")) ImGui::SetClipboardText(m_bankReport.c_str());
+			ImGui::BeginChild("ScenarioReport",ImVec2(0,0),ImGuiChildFlags_None,ImGuiWindowFlags_HorizontalScrollbar);
+			if(!m_searchBank[0]) ImGui::TextUnformatted(m_bankReport.c_str());
+			else
+				{
+				std::istringstream lines(m_bankReport);
+				std::string line;
+				while(std::getline(lines,line)) if(line.find(m_searchBank)!=std::string::npos) ImGui::TextUnformatted(line.c_str());
+				}
+			ImGui::EndChild();
+			}
+		}
+	ImGui::End();
 	}

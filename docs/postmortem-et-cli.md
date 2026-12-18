@@ -1,5 +1,7 @@
 # WaterMPG : post mortem et modes en ligne de commande
 
+[Ajouts du 17 décembre 2026 — simulation, validation et post mortem](decision.md)
+
 Documentation fonctionnelle. Sources : `WMPGPostMortem.{h,cpp}`, `WMPGPostMortemTest.cpp`,
 `WMPGPostMortemPanels.cpp` (fenetres), `WMPGSelfTest.{h,cpp}`, `WMPGMatchTest.cpp`, `main.cpp`.
 
@@ -12,12 +14,12 @@ Documentation fonctionnelle. Sources : `WMPGPostMortem.{h,cpp}`, `WMPGPostMortem
 Pour chaque journee terminee d'une ligue (ou chaque tour d'un tournoi), mesurer ce qu'on aurait pu
 faire avec l'effectif de l'epoque, une fois les notes reelles connues. On compare quatre familles de compos :
 
-| Compo | Definition |
-|---|---|
-| **Reelle** | La compo finale effectivement jouee (remplacements appliques), rejouee par le moteur. |
-| **Optimiseur** | La compo que l'optimiseur de compo (reglages actuels) aurait recommandee la veille, avec les seules donnees connues a ce moment-la, puis rejouee avec les notes reelles (banc, remplacements tactiques, capitaine et bonus compris). |
+| Compo                    | Definition                                                                                                                                                                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Reelle**               | La compo finale effectivement jouee (remplacements appliques), rejouee par le moteur.                                                                                                                                                   |
+| **Optimiseur**           | La compo que l'optimiseur de compo (reglages actuels) aurait recommandee la veille, avec les seules donnees connues a ce moment-la, puis rejouee avec les notes reelles (banc, remplacements tactiques, capitaine et bonus compris).    |
 | **Oracles** (diagnostic) | L'optimiseur, aide par une information qu'il n'avait pas : *presences* (il sait lesquels de nos joueurs auront une note) et/ou *compo adverse* (il connait la compo finale de l'adversaire). Mesure ce que vaut chaque source d'erreur. |
-| **Optimale** | Pour chaque formation, la meilleure compo possible a posteriori parmi nos joueurs notes ce jour-la (recherche exhaustive). |
+| **Optimale**             | Pour chaque formation, la meilleure compo possible a posteriori parmi nos joueurs notes ce jour-la (recherche exhaustive).                                                                                                              |
 
 L'analyse est en lecture seule : rien n'est envoye a MPG.
 
@@ -133,14 +135,14 @@ lieu du seul adversaire ; part de l'optimal atteinte par l'optimiseur et la comp
 
 ### 1.6 Options (`WMPGPostMortemOptions`)
 
-| Option | Defaut | Effet | CLI |
-|---|---|---|---|
-| `keepBonus` | vrai | compos optimales avec le bonus reellement joue | `sansbonus` -> faux |
-| `compareOptimizer` | vrai (fenetres) | calcule aussi la compo de l'optimiseur | `optimiseur` (ou detail/oracle/adverse) |
-| `useMpgStatuses` | vrai | optimiseur : statuts MPG de l'epoque, sinon tous disponibles | `tousdispo` -> faux |
-| `maxCombinations` | 30 000 | plafond de combinaisons par formation (garde-fou) | - |
-| oracle presences | faux | voir 1.3 | `oracle` |
-| oracle compo adverse | faux | voir 1.3 | `adverse` |
+| Option               | Defaut          | Effet                                                        | CLI                                     |
+| -------------------- | --------------- | ------------------------------------------------------------ | --------------------------------------- |
+| `keepBonus`          | vrai            | compos optimales avec le bonus reellement joue               | `sansbonus` -> faux                     |
+| `compareOptimizer`   | vrai (fenetres) | calcule aussi la compo de l'optimiseur                       | `optimiseur` (ou detail/oracle/adverse) |
+| `useMpgStatuses`     | vrai            | optimiseur : statuts MPG de l'epoque, sinon tous disponibles | `tousdispo` -> faux                     |
+| `maxCombinations`    | 30 000          | plafond de combinaisons par formation (garde-fou)            | -                                       |
+| oracle presences     | faux            | voir 1.3                                                     | `oracle`                                |
+| oracle compo adverse | faux            | voir 1.3                                                     | `adverse`                               |
 
 Les corrections manuelles du championnat s'appliquent toujours a l'optimiseur.
 
@@ -175,28 +177,30 @@ Valeurs numeriques : `_wtoi`/`_wtof` (texte invalide -> 0) pour la plupart ; `st
 WaterMPG.exe --selftest <sortie> [championnat] [coachs] [competition] [equipe] [journee] [options...]
 ```
 
-| Position | Defaut | Sens |
-|---|---|---|
-| args[2] sortie | `WaterMPG_selftest.txt` | fichier rapport |
-| args[3] championnat | 1 | id MPG du championnat (ex. 4 = Ligue 2, 6 = LDC, 7 = Ligue Super) |
-| args[4] coachs | 8 | nombre de coachs (mercato sans division seulement) |
-| args[5] competition | aucune | `mpg_division_...` (ligue reelle), `-` (aucune), `tournoi` (tournoi simule du championnat), `mpg_tournament_...` (tournoi reel, championnat lu dans le tournoi) |
-| args[6] equipe | - | `mpg_team_...` (pris seulement s'il commence par `mpg_team`) |
-| args[7] journee | - | tout mot sans `=` ni `:` -> saison en cours (`divisionStatus` 4, la journee est chargee) ; `live` -> journee en direct |
+| Position            | Defaut                  | Sens                                                                                                                                                            |
+| ------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| args[2] sortie      | `WaterMPG_selftest.txt` | fichier rapport                                                                                                                                                 |
+| args[3] championnat | 1                       | id MPG du championnat (ex. 4 = Ligue 2, 6 = LDC, 7 = Ligue Super)                                                                                               |
+| args[4] coachs      | 8                       | nombre de coachs (mercato sans division seulement)                                                                                                              |
+| args[5] competition | aucune                  | `mpg_division_...` (ligue reelle), `-` (aucune), `tournoi` (tournoi simule du championnat), `mpg_tournament_...` (tournoi reel, championnat lu dans le tournoi) |
+| args[6] equipe      | -                       | `mpg_team_...` (pris seulement s'il commence par `mpg_team`)                                                                                                    |
+| args[7] journee     | -                       | tout mot sans `=` ni `:` -> saison en cours (`divisionStatus` 4, la journee est chargee) ; `live` -> journee en direct                                          |
 
 Options (n'importe ou) :
 
-| Option | Effet |
-|---|---|
-| `knapsack` | optimiseur d'effectif de base seul (rapide) au lieu des formations simulees |
-| `precise` | formations simulees avec 1500 simulations et 8 journees |
-| `base:<id>=<v>` | parametre de l'optimiseur de base (ex. `base:budget.maxCredits.G=45`) |
-| `sim:<id>=<v>` | parametre de l'optimiseur simule (ex. `sim:risk.aversion=1`) |
-| `eval:<id>=<v>` | parametre de l'evaluateur (ex. `eval:data.luckRemoval=0`) |
+| Option                  | Effet                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `knapsack`              | optimiseur d'effectif de base seul (rapide) au lieu des formations simulees                                                  |
+| `precise`               | formations simulees avec 1500 simulations et 8 journees                                                                      |
+| `base:<id>=<v>`         | parametre de l'optimiseur de base (ex. `base:budget.maxCredits.G=45`)                                                        |
+| `sim:<id>=<v>`          | parametre de l'optimiseur simule (ex. `sim:risk.aversion=1`)                                                                 |
+| `eval:<id>=<v>`         | parametre de l'evaluateur (ex. `eval:data.luckRemoval=0`)                                                                    |
 | `exclure=<nom\|numero>` | joueur exclu du mercato (achete par un adversaire) : nom de famille exact ou numero MPG (`mpg_championship_player_<numero>`) |
-| `joueur=<nom>` | diagnostic detaille d'un joueur (nom de famille exact) |
-| `explain` | optimiseur de compo : explication des formations |
-| `gkmarge=<v>` | optimiseur de compo : parametre `opponentKeeperMargin` |
+| `joueur=<nom>`          | diagnostic detaille d'un joueur (nom de famille exact)                                                                       |
+| `explain`               | optimiseur de compo : explication des formations                                                                             |
+| `analyse` | analyse de ligue (fenêtre Analyse de ligue) imprimée dans le rapport, si une journée est chargée : classement prévisionnel, affiches des deux prochaines journées, compos estimées de la première journée simulée |
+| `saisons=<n>` | avec `analyse` : nombre de saisons simulées (défaut 1000) |
+| `gkmarge=<v>`           | optimiseur de compo : parametre `opponentKeeperMargin`                                                                       |
 
 Rapport : source des donnees, periode, coachs, budget ; avertissements ; top 15 par poste (note, titu,
 buts, calendrier, fiabilite, valeur juste, prix de marche, mises min/cible/max, disponibilite) ; test
@@ -239,17 +243,17 @@ WaterMPG.exe --modeltest <sortie> [championnat] [mpg_division_... ...] [periode=
              [set=nom;id=valeur;... ...] [detail] [evaluateur] [horizon=N]
 ```
 
-| Argument | Defaut | Sens |
-|---|---|---|
-| args[2] sortie | `WaterMPG_modeltest.txt` | |
-| args[3] championnat | 4 | |
-| `mpg_division_...` (a partir de args[4]) | - | ligues dont les compos d'origine (avant remplacements) servent de compos jouees au backtest du modele de compo |
-| `periode=a-b` | - | journees reelles a..b (plusieurs possibles ; `periode=a` : jusqu'a la derniere journee jouee) |
-| `depuis=N` / `jusqu=N` | 4 / 0 | periode unique si aucune `periode=` (0 = derniere jouee) |
-| `set=nom;id=v;...` | `defauts` | jeu de parametres (plusieurs possibles). Avec des `set=`, seuls ces jeux sont lances : ajouter `set=defauts` pour la reference |
-| `detail` | - | rapport complet de chaque jeu meme s'il y en a plusieurs (sinon une ligne de resume par periode et par jeu) |
-| `evaluateur` | - | backtest de l'evaluateur du mercato au lieu de l'optimiseur de compo |
-| `horizon=N` | 5 | evaluateur : fenetre de N journees a partir de chaque journee |
+| Argument                                 | Defaut                   | Sens                                                                                                                           |
+| ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| args[2] sortie                           | `WaterMPG_modeltest.txt` |                                                                                                                                |
+| args[3] championnat                      | 4                        |                                                                                                                                |
+| `mpg_division_...` (a partir de args[4]) | -                        | ligues dont les compos d'origine (avant remplacements) servent de compos jouees au backtest du modele de compo                 |
+| `periode=a-b`                            | -                        | journees reelles a..b (plusieurs possibles ; `periode=a` : jusqu'a la derniere journee jouee)                                  |
+| `depuis=N` / `jusqu=N`                   | 4 / 0                    | periode unique si aucune `periode=` (0 = derniere jouee)                                                                       |
+| `set=nom;id=v;...`                       | `defauts`                | jeu de parametres (plusieurs possibles). Avec des `set=`, seuls ces jeux sont lances : ajouter `set=defauts` pour la reference |
+| `detail`                                 | -                        | rapport complet de chaque jeu meme s'il y en a plusieurs (sinon une ligne de resume par periode et par jeu)                    |
+| `evaluateur`                             | -                        | backtest de l'evaluateur du mercato au lieu de l'optimiseur de compo                                                           |
+| `horizon=N`                              | 5                        | evaluateur : fenetre de N journees a partir de chaque journee                                                                  |
 
 Les parametres de `set=` sont ceux de l'optimiseur de compo (Monte Carlo, valeurs par defaut + jeu ;
 `settings.json` n'est pas lu) ou de l'evaluateur en mode `evaluateur`. Pour chaque journee reelle, la
@@ -280,18 +284,18 @@ note par ligne ; egalites decisives ; details des ecarts.
 WaterMPG.exe --postmortem <sortie> <competition> [equipe] [sansbonus] [optimiseur] [tousdispo] [detail] [oracle] [adverse] [param:<id>=<valeur> ...]
 ```
 
-| Argument | Sens |
-|---|---|
-| args[2] sortie | defaut `WaterMPG_postmortem.txt` |
-| args[3] competition | code de ligue, `mpg_league_...`, `mpg_division_...` ou `mpg_tournament_...` |
-| args[4] equipe | `mpg_team_...` analysee, si ce n'est ni un mot-cle ni un `param:` ; inconnue ou absente : premiere equipe de la ligue (ordre des ids ; en tournoi : la notre) |
-| `sansbonus` | compos optimales sans bonus |
-| `optimiseur` | rejoue la compo de l'optimiseur de compo (charge le detail de tous les joueurs du championnat, en cache ensuite) |
-| `tousdispo` | optimiseur sans les statuts MPG de l'epoque |
-| `detail` | = optimiseur + prevision de chaque joueur de notre effectif |
-| `oracle` | = optimiseur + oracle des presences |
-| `adverse` | = optimiseur + oracle de la compo adverse |
-| `param:<id>=<v>` | surcharge un parametre de l'optimiseur de compo (apres `settings.json`) |
+| Argument            | Sens                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| args[2] sortie      | defaut `WaterMPG_postmortem.txt`                                                                                                                              |
+| args[3] competition | code de ligue, `mpg_league_...`, `mpg_division_...` ou `mpg_tournament_...`                                                                                   |
+| args[4] equipe      | `mpg_team_...` analysee, si ce n'est ni un mot-cle ni un `param:` ; inconnue ou absente : premiere equipe de la ligue (ordre des ids ; en tournoi : la notre) |
+| `sansbonus`         | compos optimales sans bonus                                                                                                                                   |
+| `optimiseur`        | rejoue la compo de l'optimiseur de compo (charge le detail de tous les joueurs du championnat, en cache ensuite)                                              |
+| `tousdispo`         | optimiseur sans les statuts MPG de l'epoque                                                                                                                   |
+| `detail`            | = optimiseur + prevision de chaque joueur de notre effectif                                                                                                   |
+| `oracle`            | = optimiseur + oracle des presences                                                                                                                           |
+| `adverse`           | = optimiseur + oracle de la compo adverse                                                                                                                     |
+| `param:<id>=<v>`    | surcharge un parametre de l'optimiseur de compo (apres `settings.json`)                                                                                       |
 
 Mots-cles et `param:` dans n'importe quel ordre a partir de args[4]. Token requis.
 

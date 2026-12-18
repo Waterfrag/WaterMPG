@@ -127,6 +127,20 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ThirdParty/sqlite3.c">
+      <CompileAs>CompileAsC</CompileAs>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;SQLITE_THREADSAFE=1;SQLITE_OMIT_LOAD_EXTENSION;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="ThirdParty/lz4.c">
+      <CompileAs>CompileAsC</CompileAs>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;SQLITE_THREADSAFE=1;SQLITE_OMIT_LOAD_EXTENSION;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="WMPGSettingsPanel.cpp" />
     <ClCompile Include="WMPGSquadPanel.cpp" />
@@ -141,6 +155,8 @@
     <ClCompile Include="WMPGMatchDay.cpp" />
     <ClCompile Include="WMPGMonteCarloLineupOptimizer.cpp" />
     <ClCompile Include="WMPGPreparationPanel.cpp" />
+    <ClCompile Include="WMPGChampionshipPanel.cpp" />
+    <ClCompile Include="WMPGLeagueAnalysisPanel.cpp" />
     <ClCompile Include="WMPGLivePanel.cpp" />
     <ClCompile Include="WMPGMatchView.cpp" />
     <ClCompile Include="WMPGDistributionView.cpp" />
@@ -185,16 +201,33 @@
     <ClInclude Include="WMPGMatchDay.h" />
     <ClInclude Include="WMPGLineupOptimizer.h" />
     <ClInclude Include="WMPGMonteCarloLineupOptimizer.h" />
+    <ClInclude Include="WMPGScenario.inl" />
+    <ClInclude Include="WMPGScenarioBank.h" />
+    <ClInclude Include="WMPGScenarioCLI.h" />
+    <ClInclude Include="WMPGScenarioStore.inl" />
+    <ClInclude Include="WMPGScenarioBank.inl" />
+    <ClInclude Include="WMPGScenarioReport.inl" />
+    <ClInclude Include="WMPGStrategies.inl" />
+    <ClInclude Include="WMPGLeague.inl" />
+    <ClInclude Include="WMPGDecision.inl" />
     <ClInclude Include="WMPGPreparationPanel.h" />
+    <ClInclude Include="WMPGChampionshipPanel.h" />
+    <ClInclude Include="WMPGLeagueAnalysisPanel.h" />
+    <ClInclude Include="WMPGLeagueAnalysis.h" />
+    <ClInclude Include="WMPGLeagueAnalysis.inl" />
     <ClInclude Include="WMPGLivePanel.h" />
     <ClInclude Include="WMPGMatchView.h" />
     <ClInclude Include="WMPGDistribution.h" />
     <ClInclude Include="WMPGDistributionView.h" />
     <ClInclude Include="WMPGCorrections.h" />
     <ClInclude Include="WMPGPostMortem.h" />
+    <ClInclude Include="ThirdParty/sqlite3.h" />
+    <ClInclude Include="ThirdParty/lz4.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="WMPGPostMortemPanels.h" />
     <ClInclude Include="WMPGMatchPointsEvaluator.h" />
+    <ClInclude Include="WMPGJointBids.h" />
+    <ClInclude Include="WMPGJointMarket.inl" />
     <ClInclude Include="WMPGSimulatedSquadOptimizer.h" />
     <ClInclude Include="WMPGSelfTest.h" />
     <ClInclude Include="WMPGJsonWriter.h" />
@@ -238,4 +271,4 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
-</Project>
+</Project>

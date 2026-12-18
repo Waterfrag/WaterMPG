@@ -9,6 +9,7 @@
 // indefiniment : on ne sollicite le site qu'une fois par jour et par date au plus.
 
 #include "WMPGCache.h"
+#include <algorithm>
 #include "WMPGMercatoData.h"
 
 // Remplit WMPGClubProfile::eloHistory. history = true : ajoute le classement de la veille de chaque
@@ -16,5 +17,14 @@
 // clubs non reconnus.
 void WMPGAttachClubElo(WMPGMercatoDataSet& dataSet, const WMPGCache& cache, bool forceRefresh, bool history);
 
-// Retire les notes Elo datees du jour du premier match de la journee ou plus tard (backtests).
-void WMPGTruncateClubElo(WMPGMercatoDataSet& dataSet, int gameweek);
+// Backtest d'une journee : on ne garde que les notes connues avant son premier match (pas de fuite
+// d'information future). Sans date de match connue, aucun Elo n'est considere comme anterieur.
+inline void WMPGTruncateClubElo(WMPGMercatoDataSet& dataSet, int gameweek)
+	{
+	std::string first;
+	for (const WMPGFixture& fixture : dataSet.fixtures)
+		if (fixture.gameweek == gameweek && fixture.date.size() >= 10 && (first.empty() || fixture.date.substr(0, 10) < first))
+			first = fixture.date.substr(0, 10);
+	for (auto& [id, club] : dataSet.clubs)
+		std::erase_if(club.eloHistory, [&](const auto& entry) { return first.empty() || entry.first >= first; });
+	}

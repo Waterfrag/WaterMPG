@@ -57,6 +57,8 @@ struct WMPGPostMortemData
 	int season = 0;
 	WMPGTieBreak tieBreak = WMPGTieBreak::Home;
 	bool captainAvailable = true;
+	std::map<WMPGBonus,int> initialBonuses;
+	int seasonLength = 0;
 
 	std::string myTeamId;           // Equipe de l'utilisateur (vide si inconnue).
 	std::string analysedTeamId;     // Equipe dont les compos sont analysees.
@@ -122,6 +124,7 @@ struct WMPGPostMortemAnalysis
 	std::string opponentId;
 	WMPGPostMortemLineup real;
 	std::optional<WMPGPostMortemLineup> recommended;     // Optimiseur de compo (si calcule).
+	std::vector<WMPGPostMortemLineup> beforeKickoff;
 	std::vector<WMPGPostMortemLineup> optimal;     // Une par formation.
 	};
 
@@ -139,6 +142,7 @@ struct WMPGPostMortemOptions
 struct WMPGPostMortemRecommendation
 	{
 	WMPGLineupIds lineup;
+	std::vector<WMPGLineupCompositionOption> byFormation;
 	WMPGLineupEvaluation forecast;
 	std::vector<std::string> messages;
 	std::vector<std::string> unavailable;     // Joueurs de notre effectif tenus pour indisponibles (statut).

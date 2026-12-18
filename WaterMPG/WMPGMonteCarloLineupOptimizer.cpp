@@ -8,24 +8,38 @@
 //   - WMPGMonteCarloLineupOptimizer::Optimize : recherche (formations, echanges, capitaine, bonus) ;
 //   - outils de mesure : --clubtest (WMPGMeasureSameClubPairs) et --modeltest (WMPGRunModelBacktest).
 //
-// Thread : Optimize est const et ne partage aucun etat mutable (generateur aleatoire et
-// WMPGMatch propres a chaque appel) ; seuls les parametres sont lus.
+// Les matchs et les RNG sont locaux. Seules les pages immuables sont partagees via le magasin synchronise.
 
 #include "WMPGMonteCarloLineupOptimizer.h"
 
 #include "WMPGMatchEngine.h"
 #include "WMPGClubEloSource.h"
 
+#include "WMPGScenarioBank.h"
+#include <fstream>
+#include <future>
+#include <mutex>
+#include <memory>
+#include <cstdint>
+#include <type_traits>
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <numeric>
+#include <thread>
+#include <tuple>
 #include <random>
 #include <set>
 #include <sstream>
 #include <string>
+
+#include "ThirdParty/sqlite3.h"
+#include "ThirdParty/lz4.h"
+#include "WMPGScenarioStore.inl"
 
 const WMPGLineupForecast* WMPGLineupPlan::FindForecast(const std::string& id) const
 	{
@@ -47,10 +61,18 @@ namespace
 	// Copie des parametres (lus une fois par Optimize). Les valeurs ci-dessous doivent rester
 	// identiques aux defauts declares dans le constructeur : elles servent telles quelles a --clubtest.
 	// Signification de chaque parametre : textes d'aide du constructeur.
+	struct Universe;
 	struct Settings
 		{
+		const Universe* universe = nullptr;
+		bool useBank = true;
+		int environment = 0;
 		int simulations = 2000;
 		int seed = 1;
+		unsigned latentSeed = 1;
+		bool uncertainty = false, mixOpponent = true;
+		int decision = 0, seasonDraws = 1000;
+		double stress = 0.5;
 
 		int recentMatches = 3;
 		double previousSeasonMatches = 6.0;
@@ -101,7 +123,14 @@ namespace
 		{
 		Settings s;
 		s.simulations = p.GetInt("simulations");
+		
 		s.seed = p.GetInt("seed");
+		s.latentSeed = static_cast<unsigned>(s.seed);
+		s.uncertainty = p.GetBool("uncertainty");
+		s.mixOpponent = p.GetBool("mixOpponent");
+		s.decision = p.GetInt("decision");
+		s.seasonDraws = p.GetInt("seasonDraws");
+		s.stress = p.Get("stress");
 		s.recentMatches = p.GetInt("recentMatches");
 		s.previousSeasonMatches = p.Get("previousSeasonMatches");
 		s.ratingShrinkMatches = p.Get("ratingShrinkMatches");
@@ -204,11 +233,17 @@ namespace
 				// Note moyenne de chaque poste dans le championnat (saison en cours).
 				{
 				std::array<double, 4> sum = {}, count = {};
-				for (const WMPGPlayerProfile& player : dataSet.players)
-					if (player.currentSeason.averageRating && player.currentSeason.matchesPlayed > 0)
+				// Stabiliser les additions flottantes si le fournisseur reordonne les joueurs.
+				std::vector<const WMPGPlayerProfile*> ordered;
+				ordered.reserve(dataSet.players.size());
+				for(const auto& p:dataSet.players) ordered.push_back(&p);
+				if(settings.useBank)
+					std::sort(ordered.begin(),ordered.end(),[](auto* a,auto* b){return a->id<b->id;});
+				for(const auto* p:ordered)
+					if(p->currentSeason.averageRating && p->currentSeason.matchesPlayed>0)
 						{
-						sum[Line(player.position)] += *player.currentSeason.averageRating * player.currentSeason.matchesPlayed;
-						count[Line(player.position)] += player.currentSeason.matchesPlayed;
+						sum[Line(p->position)]+=*p->currentSeason.averageRating*p->currentSeason.matchesPlayed;
+						count[Line(p->position)]+=p->currentSeason.matchesPlayed;
 						}
 				for (int line = 0; line < 4; ++line)
 					m_linePrior[line] = count[line] >= 20.0 ? sum[line] / count[line] : settings.defaultRating;
@@ -847,23 +882,9 @@ namespace
 	// --- Simulation -------------------------------------------------------------------
 
 	// Un scenario : note et buts de chaque joueur (index des previsions = index de WMPGMatch::players).
-	struct Scenario
-		{
-		std::vector<float> ratings;     // < 0 : ne joue pas.
-		std::vector<unsigned char> goals;
-		};
+#include "WMPGScenario.inl"
+#include "WMPGScenarioBank.inl"
 
-	// Nombres aleatoires communs : tous les scenarios sont tires une fois pour toutes a la construction
-	// (graine settings.seed, generateur propre a l'instance), puis chaque feuille evaluee est jouee par le
-	// moteur sur exactement les memes scenarios. Les ecarts entre deux compos ne viennent donc que des
-	// compos, pas du hasard des tirages : quelques milliers de scenarios suffisent a les classer.
-	//
-	// Tirage d'un scenario :
-	//   1. score de chaque match reel : Poisson(buts attendus) pour chaque club ;
-	//   2. pour chaque joueur : u ~ U(0,1), z ~ N(0,1), buts ~ Poisson(goalRate x buts du club / buts attendus du club),
-	//      au plus 3 (tirages toujours faits, dans le meme ordre) ; il joue si u < P(jouer) ;
-	//      note = arrondi au 0,5 de [baseRating + effet du score du club - goalRate x ratingPerGoal
-	//             + z x residualDeviation + buts x ratingPerGoal], bornee a [1 ; 10] ; gardien : 0 but.
 	class Simulator
 		{
 		public:
@@ -871,68 +892,10 @@ namespace
 				const Settings& settings, const std::atomic<bool>* cancel)
 				: m_match(std::move(match)), m_myHome(myHome), m_cancel(cancel)
 				{
-				std::mt19937 random(static_cast<unsigned>(settings.seed));
-				std::uniform_real_distribution<double> uniform(0.0, 1.0);
-				std::normal_distribution<double> normal(0.0, 1.0);
-
-				std::vector<int> homeGoals(fixtures.size());
-				std::vector<int> awayGoals(fixtures.size());
-
-				m_scenarios.resize(scenarios);
-				for (Scenario& scenario : m_scenarios)
-					{
-					// Score de chaque match reel : commun a tous les joueurs des deux clubs.
-					for (std::size_t f = 0; f < fixtures.size(); ++f)
-						{
-						homeGoals[f] = std::poisson_distribution<int>(std::max(1e-6, fixtures[f].homeGoals))(random);
-						awayGoals[f] = std::poisson_distribution<int>(std::max(1e-6, fixtures[f].awayGoals))(random);
-						}
-
-					scenario.ratings.resize(forecasts.size());
-					scenario.goals.resize(forecasts.size());
-
-					for (std::size_t i = 0; i < forecasts.size(); ++i)
-						{
-						const WMPGLineupForecast& forecast = forecasts[i];
-
-						// Contexte du match : buts marques / encaisses par le club dans ce scenario.
-						double teamAdjustment = 0.0;
-						double goalMean = forecast.goalRate;
-						if (forecast.fixture >= 0)
-							{
-							const int scoredByClub = forecast.home ? homeGoals[forecast.fixture] : awayGoals[forecast.fixture];
-							const int concededByClub = forecast.home ? awayGoals[forecast.fixture] : homeGoals[forecast.fixture];
-
-							teamAdjustment = forecast.concededSensitivity * (forecast.clubGoalsAgainst - concededByClub)
-								+ forecast.scoredSensitivity * (scoredByClub - forecast.clubGoalsFor);
-
-							// Les buts du joueur suivent ceux de son equipe.
-							if (forecast.expectedGoalsFor > 0.0)
-								goalMean = forecast.goalRate * scoredByClub / forecast.expectedGoalsFor;
-							}
-
-						// Tirages toujours effectues : la suite aleatoire ne depend pas des probabilites.
-						const double u = uniform(random);
-						const double z = normal(random);
-						std::poisson_distribution<int> poisson(std::max(1e-6, goalMean));
-						const int goals = std::min(3, poisson(random));
-
-						if (u >= forecast.playProbability)
-							{
-							scenario.ratings[i] = -1.0f;
-							scenario.goals[i] = 0;
-							continue;
-							}
-
-						const int scored = forecast.position == WMPGPlayerPosition::Goalkeeper ? 0 : goals;
-						const double base = forecast.baseRating + teamAdjustment - forecast.goalRate * settings.ratingPerGoal;
-						const double rating = std::clamp(RoundHalf(base + z * forecast.residualDeviation + scored * settings.ratingPerGoal), 1.0, 10.0);
-
-						scenario.ratings[i] = static_cast<float>(rating);
-						scenario.goals[i] = static_cast<unsigned char>(scored);
-						}
-					}
+				m_scenarios = ProjectScenarios(scenarios, forecasts, fixtures, settings, cancel);
 				}
+
+			void Opponents(std::vector<WMPGTeamSheet> choices) { m_choices = std::move(choices); }
 
 			bool Cancelled() const { return m_cancel != nullptr && m_cancel->load(); }
 
@@ -957,8 +920,10 @@ namespace
 			const WMPGMatchRules& GetRules() const { return m_engine.GetRules(); }
 
 			// Joue la feuille 'mine' contre 'opponent' sur tous les scenarios ; moyennes par scenario.
-			// Les identifiants d'equipe du WMPGMatch sont conserves.
-			WMPGLineupEvaluation Evaluate(const WMPGTeamSheet& mine, const WMPGTeamSheet& opponent)
+			// Les identifiants d'equipe du WMPGMatch sont conserves. Scenarios joues en parallele par blocs
+			// fixes (chaque bloc a sa copie du match) ; les resultats sont additionnes ensuite dans l'ordre des
+			// scenarios : resultat identique au calcul sequentiel, quel que soit le nombre de threads.
+			WMPGLineupEvaluation Evaluate(const WMPGTeamSheet& mine, const WMPGTeamSheet& opponent, std::vector<double>* sample = nullptr)
 				{
 				WMPGTeamSheet& mySheet = m_myHome ? m_match.home : m_match.away;
 				WMPGTeamSheet& theirSheet = m_myHome ? m_match.away : m_match.home;
@@ -972,46 +937,87 @@ namespace
 
 				WMPGLineupEvaluation evaluation;
 				if (m_scenarios.empty()) return evaluation;
+
+				struct Outcome { int raw = 0, myScore = 0, theirScore = 0, myReal = 0, myMpg = 0, theirReal = 0, theirMpg = 0; float note = 0.0f; };
+				std::vector<Outcome> outcomes(m_scenarios.size());
+				auto play = [&](std::size_t begin, std::size_t end)
+					{
+					WMPGMatch match = m_match;
+					WMPGTeamSheet& their = m_myHome ? match.away : match.home;
+					for (std::size_t s = begin; s < end; ++s)
+						{
+						const Scenario& scenario = m_scenarios[s];
+						if (!m_choices.empty())
+							{
+							their = m_choices[s];
+							their.teamId = theirId;
+							}
+						// Prestations du scenario (non joue = DidNotPlay : le moteur fait les remplacements).
+						for (std::size_t i = 0; i < match.players.size(); ++i)
+							{
+							WMPGMatchPlayer& player = match.players[i];
+							if (scenario.ratings[i] < 0.0f)
+								{
+								player.state = WMPGPerformanceState::DidNotPlay;
+								player.rating = 0.0;
+								player.goals = 0;
+								}
+							else
+								{
+								player.state = WMPGPerformanceState::Played;
+								player.rating = scenario.ratings[i];
+								player.goals = scenario.goals[i];
+								}
+							}
+						const WMPGMatchResult result = m_engine.Play(match, false);
+						const WMPGTeamResult& my = m_myHome ? result.home : result.away;
+						const WMPGTeamResult& other = m_myHome ? result.away : result.home;
+						Outcome& outcome = outcomes[s];
+						outcome.raw = result.Points(m_myHome);
+						outcome.myScore = my.score;
+						outcome.theirScore = other.score;
+						outcome.myReal = my.realGoals;
+						outcome.myMpg = my.mpgGoals;
+						outcome.theirReal = other.realGoals;
+						outcome.theirMpg = other.mpgGoals;
+						outcome.note = static_cast<float>(WMPGMatchNote(my.score, other.score, my.average, other.average));
+						}
+					};
+				constexpr std::size_t BLOCK = 128;
+				const std::size_t blocks = (m_scenarios.size() + BLOCK - 1) / BLOCK;
+				const std::size_t workers = (std::min)(blocks, static_cast<std::size_t>((std::max)(1u, std::thread::hardware_concurrency())));
+				if (workers <= 1) play(0, m_scenarios.size());
+				else
+					{
+					std::atomic<std::size_t> next = 0;
+					auto work = [&]()
+						{
+						for (std::size_t b; (b = next++) < blocks;)
+							play(b * BLOCK, (std::min)(m_scenarios.size(), (b + 1) * BLOCK));
+						};
+					std::vector<std::future<void>> tasks;
+					for (std::size_t t = 1; t < workers; ++t) tasks.push_back(std::async(std::launch::async, work));
+					work();
+					for (auto& task : tasks) task.get();
+					}
+
 				std::vector<float> notes;
 				notes.reserve(m_scenarios.size());
-
-				for (const Scenario& scenario : m_scenarios)
+				for (const Outcome& outcome : outcomes)
 					{
-					// Prestations du scenario (non joue = DidNotPlay : le moteur fait les remplacements).
-					for (std::size_t i = 0; i < m_match.players.size(); ++i)
-						{
-						WMPGMatchPlayer& player = m_match.players[i];
-						if (scenario.ratings[i] < 0.0f)
-							{
-							player.state = WMPGPerformanceState::DidNotPlay;
-							player.rating = 0.0;
-							player.goals = 0;
-							}
-						else
-							{
-							player.state = WMPGPerformanceState::Played;
-							player.rating = scenario.ratings[i];
-							player.goals = scenario.goals[i];
-							}
-						}
-
-					const WMPGMatchResult result = m_engine.Play(m_match, false);
-					const int rawPoints = result.Points(m_myHome);
-					const double points = rawPoints == 1 ? m_drawPoints : rawPoints;
-					const WMPGTeamResult& my = m_myHome ? result.home : result.away;
-					const WMPGTeamResult& their = m_myHome ? result.away : result.home;
-
+					const double points = outcome.raw == 1 ? m_drawPoints : outcome.raw;
+					if (sample) sample->push_back(points);
 					evaluation.expectedPoints += points;
-					evaluation.win += rawPoints == 3 ? 1.0 : 0.0;
-					evaluation.draw += rawPoints == 1 ? 1.0 : 0.0;
-					evaluation.loss += rawPoints == 0 ? 1.0 : 0.0;
-					evaluation.goalsFor += my.score;
-					evaluation.goalsAgainst += their.score;
-					evaluation.realGoalsFor += my.realGoals;
-					evaluation.mpgGoalsFor += my.mpgGoals;
-					evaluation.realGoalsAgainst += their.realGoals;
-					evaluation.mpgGoalsAgainst += their.mpgGoals;
-					notes.push_back(static_cast<float>(WMPGMatchNote(my.score, their.score, my.average, their.average)));
+					evaluation.win += outcome.raw == 3 ? 1.0 : 0.0;
+					evaluation.draw += outcome.raw == 1 ? 1.0 : 0.0;
+					evaluation.loss += outcome.raw == 0 ? 1.0 : 0.0;
+					evaluation.goalsFor += outcome.myScore;
+					evaluation.goalsAgainst += outcome.theirScore;
+					evaluation.realGoalsFor += outcome.myReal;
+					evaluation.mpgGoalsFor += outcome.myMpg;
+					evaluation.realGoalsAgainst += outcome.theirReal;
+					evaluation.mpgGoalsAgainst += outcome.theirMpg;
+					notes.push_back(outcome.note);
 					}
 
 				const double n = static_cast<double>(m_scenarios.size());
@@ -1035,6 +1041,7 @@ namespace
 			double m_drawPoints = 1.0;
 			const std::atomic<bool>* m_cancel = nullptr;
 			std::vector<Scenario> m_scenarios;
+			std::vector<WMPGTeamSheet> m_choices;
 			WMPGMatchEngine m_engine;
 		};
 
@@ -1070,6 +1077,11 @@ namespace
 			}
 		return opponentSheet;
 		}
+
+	#include "WMPGStrategies.inl"
+#include "WMPGLeague.inl"
+#include "WMPGLeagueAnalysis.inl"
+#include "WMPGDecision.inl"
 
 	// Diagnostic (WMPGLineupInput::explainFormations) : pour chaque formation affinee, points attendus et
 	// detail des buts normalement, sans bonus de defense et sans remplacements tactiques (plan.messages).
@@ -1171,14 +1183,22 @@ namespace
 		}
 	}
 
+#include "WMPGScenarioReport.inl"
+
 WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	{
 	WMPGParameterSet& p = m_parameters;
 
 	p.SetCurrentGroup("Simulation");
-	p.AddInt("simulations", "Simulations", 2000, 200, 20000, "Nombre de scenarios joues pour chaque compo. Plus il y en a, plus les ecarts sont fiables (et plus le calcul est long).");
+	
+	p.AddInt("simulations", "Simulations", 2000, 200, 100000, "Nombre de scenarios joues pour chaque compo. Plus il y en a, plus les ecarts sont fiables (et plus le calcul est long).");
 	p.AddInt("seed", "Graine aleatoire", 1, 1, 100000, "Change les scenarios tires (resultats reproductibles a graine egale).");
 
+	p.AddBool("uncertainty", "Incertitude des parametres", false, "Beta pour la presence, gamma pour les buts, normale pour la note. Experimental.");
+	p.AddBool("mixOpponent", "Strategies adverses", true, "Tire une formation et un bonus selon l'historique et le stock connu.");
+	p.AddInt("decision", "Objectif des finalistes", 0, 0, 2, "0 : points attendus. 1 : regret maximal minimum. 2 : probabilite de titre en ligue complete, sinon points.");
+	p.AddFloat("stress", "Amplitude des tests de robustesse", 0.5, 0.0, 1.0, "Variation de note du gardien adverse. Les autres variations sont proportionnelles.");
+	p.AddInt("seasonDraws", "Saisons par finaliste", 1000, 100, 10000, "Trajectoires communes pour le mode titre.");
 	p.SetCurrentGroup("Temps de jeu");
 	p.AddInt("recentMatches", "Derniers matchs", 3, 0, 10, "Nombre de derniers matchs du joueur pris en compte pour sa forme et son temps de jeu recent.");
 	p.AddFloat("previousSeasonMatches", "Poids de la saison precedente", 6.0, 0.0, 30.0, "Le taux de matchs joues de la saison precedente compte comme ce nombre de matchs dans celui de la saison en cours. Evite qu'une absence ponctuelle (carton rouge...) pese trop quand la saison compte peu de matchs.");
@@ -1255,10 +1275,196 @@ std::string WMPGMonteCarloLineupOptimizer::GetDescription() const
 		"Teste chaque formation, des echanges de joueurs et chaque bonus disponible.";
 	}
 
+WMPGLeagueAnalysis WMPGMonteCarloLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const
+	{
+	// Pour chaque journee restante de la saison reguliere, la preparation de match complete (Optimize) est
+	// lancee pour chaque coach contre son adversaire reel. Les journees s'enchainent : le stock de bonus d'un
+	// coach perd les bonus recommandes aux journees precedentes, et la compo precedente de son adversaire est
+	// celle qui vient d'etre calculee. Statuts actuels jusqu'a la journee a preparer, tous disponibles ensuite.
+	// Les coachs d'une meme journee sont calcules en parallele (Optimize est const).
+	const auto start = std::chrono::steady_clock::now();
+	const WMPGMatchDay& day = input.day;
+	std::map<int, std::map<std::string, WMPGLineupIds>> optimized;
+	auto cancelled = [&]() { return input.cancelRequested && input.cancelRequested->load(); };
+
+	if (!day.tournament && !day.schedule.empty())
+		{
+		const int total = std::max(day.totalGameweeks, day.schedule.rbegin()->first);
+		const int regular = total - std::max(0, input.dataSet.league.playoffGameweeks);
+		int first = regular + 1;
+		for (const auto& [gameweek, games] : day.schedule)
+			if (gameweek <= regular)
+				for (const auto& g : games)
+					if (g.homeScore < 0 || g.awayScore < 0) first = std::min(first, gameweek);
+
+		// Taches de chaque journee, et progression (compos a calculer + journees a simuler).
+		int jobCount = 0;
+		for (int w = first; w <= regular; ++w)
+			if (const auto it = day.schedule.find(w); it != day.schedule.end())
+				for (const auto& g : it->second)
+					if (g.homeScore < 0 || g.awayScore < 0) jobCount += 2;
+		if (input.progressTotal) input.progressTotal->store(jobCount + std::max(0, total - first + 1));
+
+		std::map<std::string, std::map<WMPGBonus, int>> initialStock;
+		for (const auto& [id, team] : day.teams) initialStock[id] = team.bonuses;
+		if (day.teams.count(day.myTeamId) && !day.availableBonuses.empty()) initialStock[day.myTeamId] = day.availableBonuses;
+		std::map<std::string, WMPGLineupIds> initialPrevious;
+		for (const auto& [id, lineups] : day.history)
+			if (!lineups.empty()) initialPrevious[id] = lineups.back();
+
+		// Journees futures : tous les joueurs supposes disponibles (comme la projection et le lot titre).
+		WMPGMercatoDataSet available = input.dataSet;
+		for (WMPGPlayerProfile& player : available.players) player.availability = WMPGPlayerAvailability::Available;
+		const int threads = std::max(1, input.threads > 0 ? input.threads : static_cast<int>(std::thread::hardware_concurrency()));
+
+		// Une tache par coach et par journee. Elle depend de la tache precedente du coach (stock de bonus)
+		// et de celle de son adversaire (compo precedente) : elle demarre des que les deux sont finies, sans
+		// attendre toute la journee. Le contexte de chaque tache ne depend que de ces deux resultats :
+		// le resultat ne depend pas de l'ordre d'execution ni du nombre de threads.
+		struct Job
+			{
+			int gameweek = 0, realWeek = 0;
+			std::string team, opponent;
+			bool home = true;
+			int ownDependency = -1, opponentDependency = -1;   // Taches precedentes (-1 : etat initial).
+			std::vector<int> dependents;
+			int waiting = 0;
+			std::optional<WMPGLineupIds> lineup;
+			std::map<WMPGBonus, int> stockAfter;
+			};
+		std::vector<Job> jobs;
+		std::map<std::string, int> lastJob;
+		for (int w = first; w <= regular; ++w)
+			{
+			const auto week = day.schedule.find(w);
+			if (week == day.schedule.end()) break;
+			std::vector<std::pair<std::string, int>> created;
+			for (const auto& game : week->second)
+				{
+				if (game.homeScore >= 0 && game.awayScore >= 0) continue;
+				for (const bool home : { true, false })
+					{
+					Job job;
+					job.gameweek = w;
+					job.realWeek = game.realWeek;
+					job.team = home ? game.home : game.away;
+					job.opponent = home ? game.away : game.home;
+					job.home = home;
+					if (!day.FindTeam(job.team)) continue;
+					if (const auto it = lastJob.find(job.team); it != lastJob.end()) job.ownDependency = it->second;
+					if (const auto it = lastJob.find(job.opponent); it != lastJob.end()) job.opponentDependency = it->second;
+					created.push_back({ job.team, static_cast<int>(jobs.size()) });
+					jobs.push_back(std::move(job));
+					}
+				}
+			for (const auto& [team, index] : created) lastJob[team] = index;
+			}
+		for (std::size_t i = 0; i < jobs.size(); ++i)
+			for (const int dependency : { jobs[i].ownDependency, jobs[i].opponentDependency })
+				if (dependency >= 0)
+					{
+					if (std::find(jobs[dependency].dependents.begin(), jobs[dependency].dependents.end(), static_cast<int>(i)) != jobs[dependency].dependents.end()) continue;
+					jobs[dependency].dependents.push_back(static_cast<int>(i));
+					++jobs[i].waiting;
+					}
+
+		auto run = [&](Job& job)
+			{
+			Job* own = job.ownDependency >= 0 ? &jobs[job.ownDependency] : nullptr;
+			Job* opposing = job.opponentDependency >= 0 ? &jobs[job.opponentDependency] : nullptr;
+			const std::map<WMPGBonus, int> stockBefore = own ? own->stockAfter : initialStock[job.team];
+			WMPGMatchDay context = day;
+			// Notre equipe a la journee a preparer : exactement le contexte de la preparation.
+			if (job.team != day.myTeamId || job.gameweek != day.divisionGameweek)
+				{
+				context.phase = WMPGLeaguePhase::Preparation;
+				context.myTeamId = job.team;
+				context.opponentTeamId = job.opponent;
+				context.home = job.home;
+				context.divisionGameweek = job.gameweek;
+				context.realGameweek = job.realWeek;
+				context.availableBonuses = stockBefore;
+				context.savedLineup.reset();
+				context.opponentKnownLineup.reset();
+				context.liveMatch.reset();
+				context.opponentPreviousLineup.reset();
+				if (opposing)
+					{
+					if (opposing->lineup) context.opponentPreviousLineup = opposing->lineup;
+					}
+				else if (const auto it = initialPrevious.find(job.opponent); it != initialPrevious.end())
+					context.opponentPreviousLineup = it->second;
+				context.futureMatches.clear();
+				for (const auto& [gameweek, games] : day.schedule)
+					if (gameweek > job.gameweek)
+						for (const auto& g : games)
+							if (g.home == job.team || g.away == job.team)
+								context.futureMatches.push_back({ gameweek, g.realWeek, g.home == job.team ? g.away : g.home, g.home == job.team });
+				}
+			const bool future = job.gameweek > std::max(day.divisionGameweek, first);
+			const WMPGLineupPlan plan = Optimize({ future ? available : input.dataSet, context, input.cancelRequested });
+			if (plan.valid) job.lineup = plan.lineup;
+			job.stockAfter = stockBefore;
+			if (job.lineup && job.lineup->bonus != WMPGBonus::None)
+				if (auto& count = job.stockAfter[job.lineup->bonus]; count > 0) --count;
+			};
+
+		std::mutex mutex;
+		std::condition_variable wake;
+		std::vector<int> ready;
+		std::size_t finished = 0;
+		for (std::size_t i = 0; i < jobs.size(); ++i)
+			if (jobs[i].waiting == 0) ready.push_back(static_cast<int>(i));
+		auto work = [&]()
+			{
+			std::unique_lock<std::mutex> lock(mutex);
+			for (;;)
+				{
+				wake.wait(lock, [&]() { return !ready.empty() || finished == jobs.size() || cancelled(); });
+				if (ready.empty()) return;
+				// Plus ancienne journee d'abord : le chemin critique avance.
+				const auto pick = std::min_element(ready.begin(), ready.end());
+				const int index = *pick;
+				ready.erase(pick);
+				lock.unlock();
+				if (!cancelled()) run(jobs[index]);
+				if (input.progress) ++*input.progress;
+				lock.lock();
+				++finished;
+				for (const int dependent : jobs[index].dependents)
+					if (--jobs[dependent].waiting == 0) ready.push_back(dependent);
+				wake.notify_all();
+				}
+			};
+		std::vector<std::thread> pool;
+		for (int t = 1; t < std::min<int>(threads, static_cast<int>(jobs.size())); ++t) pool.emplace_back(work);
+		work();
+		for (std::thread& thread : pool) thread.join();
+		if (cancelled())
+			{
+			WMPGLeagueAnalysis result;
+			result.messages.push_back("Analyse annulee.");
+			return result;
+			}
+		for (const Job& job : jobs)
+			if (job.lineup) optimized[job.gameweek][job.team] = *job.lineup;
+		}
+
+	WMPGLeagueAnalysis analysis = AnalyzeLeagueImpl(input, ReadSettings(m_parameters), optimized);
+	analysis.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	return analysis;
+	}
+
 WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& input) const
 	{
 	const auto start = std::chrono::steady_clock::now();
 	Settings settings = ReadSettings(m_parameters);
+	settings.seed += 7919 * (input.day.realGameweek % 10000);
+	if (settings.useBank && input.quick && input.validationLot)
+		{
+		settings.seed+=2000003;
+		settings.latentSeed^=0x3111db5u;
+		}
 	if (input.simulations > 0) settings.simulations = input.simulations;
 	const WMPGMatchDay& day = input.day;
 
@@ -1275,6 +1481,12 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 	// --- Previsions et joueurs de la simulation ---
 	Forecaster forecaster(input.dataSet, day, settings);
+	Universe universe;
+	if(settings.useBank)
+		{
+		universe.Build(input.dataSet,day.realGameweek,forecaster,false);
+		settings.universe=&universe;
+		}
 	if (!forecaster.HasFixtures())
 		plan.messages.push_back("Affiches de la journee " + std::to_string(day.realGameweek) + " inconnues : adversaires et terrain ignores.");
 
@@ -1301,7 +1513,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 			const int index = match.AddPlayer(player);
 			if (index == static_cast<int>(plan.forecasts.size()))
-				plan.forecasts.push_back(forecaster.Forecast(*profile));
+				plan.forecasts.push_back(settings.universe ? universe.Find(id) : forecaster.Forecast(*profile));
 			squad.players.push_back(index);
 			}
 		};
@@ -1323,7 +1535,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 	LineupBuilder builder(plan.forecasts, settings, day.captainAvailable);
 
-	// --- Compo probable de l'adversaire (fixe pendant toute la recherche) ---
+	// --- Feuille de reference adverse, completee par des tirages communs ---
 	const WMPGTeamSheet opponentSheet = PredictOpponentSheet(day, match, builder, opponentSquad);
 	plan.opponentLineup = WMPGToLineupIds(match, opponentSheet);
 
@@ -1331,6 +1543,8 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	plan.simulations = settings.simulations;
 	Simulator simulator(match, day.home, settings.simulations, plan.forecasts, forecaster.GetFixtures(), settings, input.cancelRequested);
 	if (day.tournament) simulator.SetDrawPoints(1.5);
+	simulator.Opponents(OpponentDraws(day,settings,builder,opponentSquad,opponentSheet,
+		builder.BuildBest(mySquad,"343"),plan.forecasts,settings.simulations));
 	if (!input.quick && !input.bonusGainsOnly)
 		for (std::size_t i = 0; i < plan.forecasts.size(); ++i)
 			plan.forecasts[i].ratingDistribution = simulator.PlayerRatings(i);
@@ -1461,9 +1675,9 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		return true;
 		};
 
-	// --- Etape 3 : affinage des 3 meilleures formations (1 en evaluation rapide ; aucun affinage pour le
+	// --- Etape 3 : affinage de chaque formation (1 en evaluation rapide ; aucun affinage pour le
 	// seul gain des bonus) et de la compo enregistree ; la meilleure est la compo sans bonus ---
-	const std::size_t refined = (std::min)(plan.compositions.size(), static_cast<std::size_t>(input.bonusGainsOnly || input.quick ? 1 : 3));
+	const std::size_t refined = (std::min)(plan.compositions.size(), static_cast<std::size_t>(input.bonusGainsOnly || input.quick ? 1 : static_cast<int>(plan.compositions.size())));
 	bestEvaluation.expectedPoints = -1.0;
 	std::vector<WMPGTeamSheet> refinedSheets;     // Formations affinees : le bonus peut changer le classement.
 	for (std::size_t i = 0; i < refined; ++i)
@@ -1495,11 +1709,11 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 		WMPGLineupEvaluation evaluation = simulator.Evaluate(sheet, opponentSheet);
 		if (!refine(sheet, evaluation)) return plan;
-		refinedSheets.push_back(sheet);
-
 		for (auto& composition : plan.compositions)
 			if (composition.composition == sheet.composition && evaluation.expectedPoints > composition.evaluation.expectedPoints)
 				{
+				for (auto& existing : refinedSheets)
+					if (existing.composition == sheet.composition) existing = sheet;
 				composition.evaluation = evaluation;
 				composition.lineup = WMPGToLineupIds(match, sheet);
 				}
@@ -1519,9 +1733,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	if (input.explainFormations)
 		ExplainFormations(plan, match, simulator, opponentSheet);
 
-	// --- Impact de chaque joueur (explications) ---
-	if (!input.bonusGainsOnly && !input.quick && !MeasureImpacts(plan, match, mySquad, builder, simulator, best, bestEvaluation, opponentSheet))
-		return plan;
+	
 
 	// --- Etape 4 : bonus ---
 	// Gain de chaque bonus en stock sur ce match = points attendus avec le bonus (essaye sur chaque formation
@@ -1589,7 +1801,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 				break;
 
 			case WMPGBonus::Mirror:
-				option.comment = "Ne rapporte que si l'adversaire joue un bonus (simule sans bonus adverse).";
+				option.comment = "Depend du stock et de la probabilite de bonus adverse.";
 				break;
 
 			default:
@@ -1745,17 +1957,33 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 	std::sort(plan.bonuses.begin(), plan.bonuses.end(), [](const auto& a, const auto& b) { return a.gain > b.gain; });
 
+	if (!input.quick)
+		{
+		std::map<WMPGBonus,WMPGTeamSheet> bonusSheets;
+		for (const auto& candidate : candidates) bonusSheets.emplace(candidate.option.bonus,candidate.sheet);
+		Decide(input,settings,match,forecaster.GetFixtures(),builder,mySquad,opponentSquad,
+			opponentSheet,refinedSheets,best,bonusSheets,plan,recommendedSheet,recommendedEvaluation);
+		if (simulator.Cancelled()) return plan;
+		}
+	if (!input.quick)
+		{
+		const WMPGTeamSheet* impactSheet = &best;
+		for (const auto& candidate : refinedSheets)
+			if (candidate.composition == recommendedSheet.composition) impactSheet = &candidate;
+		if (!MeasureImpacts(plan,match,mySquad,builder,simulator,*impactSheet,
+			simulator.Evaluate(*impactSheet,opponentSheet),opponentSheet)) return plan;
+		}
 	plan.lineup = WMPGToLineupIds(match, recommendedSheet);
 	plan.evaluation = recommendedEvaluation;
 
 	// --- Compo enregistree sur MPG ---
-	if (day.savedLineup && day.savedLineup->IsComplete())
+	if (!plan.savedEvaluation && day.savedLineup && day.savedLineup->IsComplete())
 		{
 		const WMPGTeamSheet saved = WMPGToTeamSheet(*day.savedLineup, match);
 		plan.savedEvaluation = simulator.Evaluate(saved, opponentSheet);
 
 		// A bonus egal : la recommandation peut garder le bonus pour une journee suivante.
-		if (saved.bonus != WMPGBonus::None)
+		if (saved.bonus != WMPGBonus::None && saved.bonus != WMPGBonus::FourStrikers)
 			{
 			WMPGTeamSheet withoutBonus = saved;
 			withoutBonus.bonus = WMPGBonus::None;
@@ -1928,8 +2156,10 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 	for (WMPGPlayerProfile& player : data.players)
 		{
 		player.availability = WMPGPlayerAvailability::Available;
+		player.forcedPlayProbability.reset();
 		WMPGPlayerSeasonStats& season = player.currentSeason;
-		if (!season.matchesComplete) continue;
+		if (!season.matchesComplete) { season={}; continue; }
+		season.minutes=season.assists=season.cleanSheets=0;
 
 		std::vector<WMPGPlayerMatchStats> kept;
 		for (const WMPGPlayerMatchStats& entry : season.matches)
@@ -1942,6 +2172,9 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 		for (const WMPGPlayerMatchStats& entry : season.matches)
 			{
 			if (!entry.rating) continue;
+			season.minutes+=entry.minutes;
+			season.cleanSheets+=entry.cleanSheet ? 1 : 0;
+			season.assists+=entry.assists;
 			season.matchesPlayed++;
 			season.matchesStarted += entry.started ? 1 : 0;
 			season.goals += entry.goals;
@@ -2029,6 +2262,8 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 	std::vector<BacktestRecord> records;
 	std::map<std::pair<int, std::string>, std::size_t> recordIndex;
 
+	int empiricalN=0, ratedN=0;
+	double brier=0, ratingSq=0, expectedGoals=0, actualGoals=0;
 	int detailed = 0;
 	for (const WMPGPlayerProfile& player : dataSet.players) detailed += player.currentSeason.matchesComplete ? 1 : 0;
 
@@ -2041,6 +2276,28 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		eloClubsMin = std::min(eloClubsMin, forecaster.EloClubs());
 		if (!forecaster.HasFixtures()) continue;
 
+		// Controle separe du modele effectivement tire, sans remplacer les estimations analytiques.
+		std::map<std::string,WMPGBank::PlayerSummary> empirical;
+		if(settings.useBank && detailed)
+			{
+			Settings model=settings;
+			model.seed+=7919*(gameweek%10000);
+			Universe history;
+			history.Build(truncated,gameweek,forecaster,false);
+			for(const auto& [index,group]:history.fixtures)
+				{
+				if(index<0) continue;
+				const MatchSource source(history,index,forecaster.GetFixtures(),model);
+				std::vector<WMPGBank::PlayerSummary*> sums;
+				for(const auto* f:group) sums.push_back(&empirical[f->id]);
+				for(int start=0;start<model.simulations;start+=WMPGBank::Block)
+					{
+					const auto page=source.Get(start/WMPGBank::Block,WMPGBank::Action::Generate,nullptr);
+					for(int j=0;j<std::min(WMPGBank::Block,model.simulations-start);++j)
+						for(std::size_t k=0;k<sums.size();++k) sums[k]->Add((*page)[j*(sums.size()+2)+k+2]);
+					}
+				}
+			}
 		// Matchs reels : score prevu / reel.
 		std::map<std::string, std::pair<int, int>> clubGoals;   // Club -> (marques, encaisses) reels.
 		for (const WMPGFixture& fixture : dataSet.fixtures)
@@ -2094,6 +2351,20 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 			record.scored = goals->second.first;
 			record.conceded = goals->second.second;
 
+			if(const auto it=empirical.find(full.id);it!=empirical.end())
+				{
+				const auto& sim=it->second;
+				const double prediction=double(sim.played)/settings.simulations;
+				brier+=std::pow(prediction-(record.played ? 1 : 0),2);
+				expectedGoals+=double(sim.goals)/settings.simulations;
+				actualGoals+=record.goals;
+				++empiricalN;
+				if(record.played && sim.played)
+					{
+					ratingSq+=std::pow(sim.sum/sim.played-record.rating,2);
+					++ratedN;
+					}
+				}
 			recordIndex[{ gameweek, full.id }] = records.size();
 			records.push_back(record);
 			}
@@ -2180,9 +2451,12 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		}
 	summary += "\n";
 	}
-	if (summaryOnly) return summary;
+	const std::string bankReport=empiricalN ? Format("Banque : %d joueur-matchs, Brier presence %.4f, RMSE notes %.4f (%d), buts reels %.0f / simules %.1f\n",
+		empiricalN,brier/empiricalN,std::sqrt(ratingSq/std::max(1,ratedN)),ratedN,actualGoals,expectedGoals) : "";
+	if (summaryOnly) return summary+bankReport;
 
 	std::ostringstream report;
+	report << bankReport;
 	report << "=== Backtest des previsions (donnees anterieures a chaque journee) ===\n";
 	report << Format("Journees reelles J%d a J%d, %d joueurs avec detail, %zu previsions joueur-match, %zu matchs reels.\n", firstGameweek, lastPlayed, detailed, records.size(), fixtureRecords.size());
 	report << Format("Force des clubs : %s.\n", eloClubsMin > 0 && eloClubsMin < (1 << 20) ? Format("a priori ClubElo (au moins %d clubs notes par journee)", eloClubsMin).c_str() : "resultats de la saison seuls (pas de ClubElo)");

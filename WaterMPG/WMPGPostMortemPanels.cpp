@@ -1077,6 +1077,9 @@ void WMPGPostMortemStatsPanel::DrawContent()
 	if (withOptimizer) rows.push_back({ "Compo de l'optimiseur" });
 	const std::size_t bestOfRow = rows.size();
 	rows.push_back({ "Meilleure formation (a posteriori)" });
+	const std::size_t beforeRow = rows.size();
+	if (withOptimizer)
+		for (const auto& formation : compositions) rows.push_back({ "Avant match sans bonus " + formation });
 	const std::size_t firstFormation = rows.size();
 	for (const std::string& composition : compositions) rows.push_back({ "Optimale " + composition, true });
 
@@ -1113,6 +1116,13 @@ void WMPGPostMortemStatsPanel::DrawContent()
 			for (const WMPGPostMortemLineup& lineup : analysis->optimal)
 				if (lineup.composition == compositions[c]) found = &lineup;
 			add(rows[firstFormation + c], found);
+			if (withOptimizer)
+				{
+				found = nullptr;
+				for (const auto& prior : analysis->beforeKickoff)
+					if (prior.composition == compositions[c]) found = &prior;
+				add(rows[beforeRow + c], found);
+				}
 			}
 
 		if (analysis->recommended && bestLineup)

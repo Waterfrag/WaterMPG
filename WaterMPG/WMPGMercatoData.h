@@ -120,7 +120,8 @@ struct WMPGAuctionMarket
 
 	// Probabilite de remporter le joueur avec cette mise au tour donne : personne d'autre ne l'achete a ce
 	// tour, ou la meilleure autre mise (le prix qu'il aurait atteint) est inferieure a la notre.
-	double WinProbability(double bid, int turn, int coachCount) const;
+	double OpponentPurchaseRate(int turn, int coachCount) const;
+	double WinProbability(double bid, int turn, int coachCount, int floor = 1) const;
 	};
 
 struct WMPGPlayerProfile
@@ -244,16 +245,32 @@ struct WMPGOwnedPlayer
 	int pricePaid = 0;
 	};
 
+// Offre envoyee pour le tour de mercato en cours (pas encore resolue).
+struct WMPGPendingBid
+	{
+	std::string playerId;
+	int price = 0;
+	std::string date;           // ISO 8601, tel que fourni par la source.
+	};
+
 // Etat courant du mercato pour notre equipe.
 struct WMPGMercatoState
 	{
 	int turn = 1;
-	int remainingBudget = 500;
+	int remainingBudget = 500;  // Budget non depense (les offres du tour en cours n'en sont pas deduites).
 
 	std::vector<WMPGOwnedPlayer> ownedPlayers;
 
 	// Joueurs deja achetes par d'autres coachs (indisponibles).
 	std::vector<std::string> unavailablePlayerIds;
+
+	// Budget restant de chaque adversaire (mercato de ligue, /teams/division) ; vide si inconnu.
+	std::vector<int> opponentBudgets;
+
+	// Nos offres du tour en cours (affichage : comparaison avec les fourchettes calculees).
+	std::vector<WMPGPendingBid> pendingBids;
+
+	int PendingBidsTotal() const { int total = 0; for (const WMPGPendingBid& bid : pendingBids) total += bid.price; return total; }
 	};
 
 // Tournoi : prix fixes (pas d'encheres), effectif exact et contraintes de l'organisateur.
@@ -280,8 +297,10 @@ struct WMPGMercatoDataSet
 	std::string sourceDescription;
 	std::vector<std::string> warnings;  // Donnees manquantes ou deduites lors du chargement.
 
-	// Journee en cours (ligue avec token uniquement) : preparation et suivi des matchs.
+	// Journee en cours (ligue avec token ou tournoi rejoint) : preparation et suivi des matchs.
 	std::optional<WMPGMatchDay> matchDay;
+	// Sans journee : raison connue, affichee par les onglets Preparation et Live (vide : raison generique).
+	std::string matchDayMissingReason;
 
 	// Tournoi uniquement.
 	std::optional<WMPGTournamentRules> tournament;

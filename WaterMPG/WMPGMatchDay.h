@@ -70,6 +70,14 @@ struct WMPGCoachTeam
 
 struct WMPGMatchDay
 	{
+	struct LeagueGame
+		{
+		std::string home, away;
+		int realWeek = 0, homeScore = -1, awayScore = -1;
+		};
+	int bonusHorizon = 0; // Estimation du stock adverse en post mortem.
+	std::map<int, std::vector<LeagueGame>> schedule;
+	std::map<std::string, std::vector<WMPGLineupIds>> history; // Journees terminees uniquement.
 	WMPGLeaguePhase phase = WMPGLeaguePhase::Unknown;
 
 	std::string divisionId;

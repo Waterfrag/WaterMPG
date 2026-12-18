@@ -77,8 +77,15 @@ void WMPGSquadPanel::DrawContent()
 
 	ImGui::SetItemTooltip("Copie la liste des joueurs a acheter et des mises conseillees (formation affichee).");
 
-	for (const std::string& message : plan.messages)
-		ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", message.c_str());
+	// Explications de l'optimiseur : repliables (etat memorise par ImGui) ; ouvertes d'office si aucun effectif n'est possible.
+	if (!plan.messages.empty())
+		{
+		if (!plan.feasible) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+		const std::string header = "Explications (" + std::to_string(plan.messages.size()) + ")###SquadExplanations";
+		if (ImGui::CollapsingHeader(header.c_str()))
+			for (const std::string& message : plan.messages)
+				ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", message.c_str());
+		}
 
 	if (!plan.feasible)
 		return;
@@ -208,7 +215,7 @@ void WMPGSquadPanel::DrawContent()
 		if (!pick.owned && pick.winProbability < 1.0)
 			{
 			ImGui::Text("%d (%.0f%%)", pick.price, pick.winProbability * 100.0);
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Chance de remporter le joueur avec cette mise (encheres observees sur MPGStats).");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Probabilite estimee contre les autres coachs, avec partage des egalites (MPGStats ou modele de repli).");
 			}
 		else ImGui::Text("%d", pick.price);
 

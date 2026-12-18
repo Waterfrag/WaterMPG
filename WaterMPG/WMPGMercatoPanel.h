@@ -10,7 +10,8 @@ class WMPGAppState;
 // Onglet Mercato : progression du chargement, contexte de la ligue (modifiable : coachs,
 // budgets, tour, journees couvertes, effectif minimal) et tableau de tous les joueurs du
 // championnat avec leur evaluation (note, titularisation, buts...) et leur fourchette de
-// mise (min / cible / max). Cliquer une ligne selectionne le joueur (panneau Joueur).
+// mise (min / cible / max), a cote de notre offre en cours au tour de mercato. Cliquer une ligne
+// selectionne le joueur (panneau Joueur).
 // Une modification du contexte relance le pipeline si le recalcul automatique est actif.
 class WMPGMercatoPanel : public Water::WUIPanel
 	{
@@ -36,6 +37,9 @@ class WMPGMercatoPanel : public Water::WUIPanel
 		bool m_onlyAvailable = true;
 		bool m_onlyRecommended = false;
 		bool m_onlyPlan = false;
+		bool m_onlyPendingBids = false;  // Seulement les joueurs sur lesquels on a une offre en cours.
+		bool m_showUncertain = true;     // Incertains, blesses, suspendus, absents.
+		bool m_showOverrated = true;     // Joueurs commentes "Surcote" par le module de prix.
 
 		// Lignes affichees (indices dans dataSet.players), filtrees et triees. Reconstruites quand
 		// un filtre ou le tri change (m_rowsDirty) ou apres chaque calcul du moteur (compteur de

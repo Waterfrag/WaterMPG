@@ -96,6 +96,8 @@ class WMPGMercatoEngine
 
 		bool IsOwned(std::size_t playerIndex) const;
 		bool IsInPlan(std::size_t playerIndex) const;
+		// Notre offre en cours sur ce joueur (0 : aucune).
+		int GetPendingBid(std::size_t playerIndex) const;
 
 		// Incremente a chaque calcul : permet a l'UI de savoir quand rafraichir.
 		std::size_t GetRunCounter() const { return m_runCounter; }
@@ -134,6 +136,7 @@ class WMPGMercatoEngine
 		std::vector<WMPGBidRange> m_bids;
 		std::vector<bool> m_available;
 		std::vector<bool> m_owned;
+		std::vector<int> m_pendingBids;
 		std::vector<bool> m_inPlan;
 
 		struct OptimizationInputs

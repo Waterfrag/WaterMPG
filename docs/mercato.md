@@ -29,12 +29,12 @@ Les valeurs par défaut ont été calibrées par backtest (`--modeltest`, `--mat
 
 Le moteur (`WMPGMercatoEngine`) orchestre ces étapes. Chaque étape est un **module interchangeable** choisi dans l'onglet Réglages :
 
-| Étape | Modules disponibles (identifiant) | Par défaut |
-|---|---|---|
-| Évaluation | `matchpoints` (Points de match attendus), `weighted` (Critères pondérés) | `matchpoints` |
-| Prix | `valueOverReplacement` (Valeur au-dessus du remplaçant) | `valueOverReplacement` |
-| Optimisation de l'effectif | `simulated` (Formations simulées), `knapsack` (Sac à dos par poste + diversification) | `simulated` |
-| Optimiseur de compo (journée, utilisé aussi par `simulated`) | Monte Carlo | — |
+| Étape                                                        | Modules disponibles (identifiant)                                                     | Par défaut             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------- | ---------------------- |
+| Évaluation                                                   | `matchpoints` (Points de match attendus), `weighted` (Critères pondérés)              | `matchpoints`          |
+| Prix                                                         | `valueOverReplacement` (Valeur au-dessus du remplaçant)                               | `valueOverReplacement` |
+| Optimisation de l'effectif                                   | `simulated` (Formations simulées), `knapsack` (Sac à dos par poste + diversification) | `simulated`            |
+| Optimiseur de compo (journée, utilisé aussi par `simulated`) | Monte Carlo                                                                           | —                      |
 
 ### 1.1 Exécution
 
@@ -75,9 +75,9 @@ Pour chaque joueur connu de MPGStats et chaque taille de ligue (toutes tailles, 
 - **Échantillon utilisé** : la taille de ligue la plus proche (6, 8 ou 10) si elle a au moins 8 ventes, sinon l'échantillon toutes tailles, sinon la taille la plus proche même avec peu de ventes.
 - **Prix médian** : quantile 0,5 de la distribution des prix (interpolation linéaire).
 - **Probabilité de remporter le joueur avec une mise b au tour t** :
-  - taux d'achat au tour t parmi les ligues où il était encore libre : `r = taux(t) / max(0,05 ; 1 - somme des taux des tours précédents)`, borné à [0, 1] ;
-  - part des prix payés inférieurs à b (une égalité compte pour moitié) : `F(b) = ½ [F(b - 0,5) + F(b + 0,5)]`, F étant la fonction de répartition linéaire par morceaux ;
-  - `P(gagner | b) = (1 - r) + r × F(b)` : soit personne ne l'achète à ce tour, soit la meilleure autre mise est plus basse.
+  - le taux d’achat conditionnel tient compte des départs aux tours précédents. Une part libre nulle entraîne un taux nul par convention.
+  - la distribution du prix maximal est corrigée pour N−1 adversaires parmi N coachs, avec priorité uniforme entre ex æquo. Voir [Optimisation conjointe des enchères](encheres.md) pour le calcul complet.
+
 
 ---
 
@@ -152,21 +152,21 @@ note affichée    = points/journée × scale
 
 Paramètres propres (groupe « Valeur en points de match ») :
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `points.rating.G` | 0,15 | 0 – 1 | Points de match gagnés par l'équipe pour +1 point de note d'un gardien titulaire. |
-| `points.rating.D` | 0,077 | 0 – 1 | Idem défenseur. |
-| `points.rating.M` | 0,042 | 0 – 1 | Idem milieu. |
-| `points.rating.A` | 0,047 | 0 – 1 | Idem attaquant. |
-| `points.replacement.G/D/M/A` | 4,5 | 2 – 7 | Note de référence d'un remplaçant pris pour presque rien : seul l'écart avec cette note rapporte des points. Plus elle est haute, plus les joueurs moyens valent peu. |
-| `points.conceded.G` | 0,75 | 0 – 1,5 | Note perdue par but encaissé par son club : traduit le calendrier défensif en note attendue. |
-| `points.conceded.D` | 0,52 | 0 – 1,5 | Idem défenseur. |
-| `points.conceded.M` | 0,26 | 0 – 1,5 | Idem milieu. |
-| `points.conceded.A` | 0,16 | 0 – 1,5 | Idem attaquant. |
-| `points.goal` | 0,38 | 0 – 1 | Points de match gagnés par but réel. |
-| `points.ratingPerGoal` | 1,25 | 0 – 2 | Part de la note d'un buteur due à son but (retirée de la note moyenne). |
-| `points.leagueGoals` | 1,3 | 0,5 – 3 | Buts par équipe et par match (traduction du calendrier en buts encaissés évités). |
-| `points.scale` | 300 | 10 – 1000 | Échelle d'affichage : note = points/journée × échelle (100 = un tiers de point par journée). Quasiment sans effet sur les choix (prix et optimiseurs raisonnent en écarts relatifs ou convertissent avec cette même échelle). |
+| Identifiant                  | Défaut | Plage     | Signification / effet                                                                                                                                                                                                         |
+| ---------------------------- | ------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `points.rating.G`            | 0,15   | 0 – 1     | Points de match gagnés par l'équipe pour +1 point de note d'un gardien titulaire.                                                                                                                                             |
+| `points.rating.D`            | 0,077  | 0 – 1     | Idem défenseur.                                                                                                                                                                                                               |
+| `points.rating.M`            | 0,042  | 0 – 1     | Idem milieu.                                                                                                                                                                                                                  |
+| `points.rating.A`            | 0,047  | 0 – 1     | Idem attaquant.                                                                                                                                                                                                               |
+| `points.replacement.G/D/M/A` | 4,5    | 2 – 7     | Note de référence d'un remplaçant pris pour presque rien : seul l'écart avec cette note rapporte des points. Plus elle est haute, plus les joueurs moyens valent peu.                                                         |
+| `points.conceded.G`          | 0,75   | 0 – 1,5   | Note perdue par but encaissé par son club : traduit le calendrier défensif en note attendue.                                                                                                                                  |
+| `points.conceded.D`          | 0,52   | 0 – 1,5   | Idem défenseur.                                                                                                                                                                                                               |
+| `points.conceded.M`          | 0,26   | 0 – 1,5   | Idem milieu.                                                                                                                                                                                                                  |
+| `points.conceded.A`          | 0,16   | 0 – 1,5   | Idem attaquant.                                                                                                                                                                                                               |
+| `points.goal`                | 0,38   | 0 – 1     | Points de match gagnés par but réel.                                                                                                                                                                                          |
+| `points.ratingPerGoal`       | 1,25   | 0 – 2     | Part de la note d'un buteur due à son but (retirée de la note moyenne).                                                                                                                                                       |
+| `points.leagueGoals`         | 1,3    | 0,5 – 3   | Buts par équipe et par match (traduction du calendrier en buts encaissés évités).                                                                                                                                             |
+| `points.scale`               | 300    | 10 – 1000 | Échelle d'affichage : note = points/journée × échelle (100 = un tiers de point par journée). Quasiment sans effet sur les choix (prix et optimiseurs raisonnent en écarts relatifs ou convertissent avec cette même échelle). |
 
 Cet évaluateur utilise aussi tous les paramètres du contexte (§ 3.7), avec des valeurs par défaut propres recalibrées par backtest (`--modeltest evaluateur`) : `club.shrinkMatches` 40, `data.ratingShrinkMatches` 10, `data.goalShrinkMatches` 15, `data.subAppearanceWeight` 0,5, `data.recentStartWeight` 0,5, `data.luckRemoval` 1.
 
@@ -174,16 +174,16 @@ Cet évaluateur utilise aussi tous les paramètres du contexte (§ 3.7), avec de
 
 1. Pour chaque joueur, chaque critère donne une valeur brute (plus haut = mieux) :
 
-| Critère (id) | Valeur brute | Poids par défaut G / D / M / A |
-|---|---|---|
-| `startRate` — Titularisation | P(jouer) | 3 / 3 / 2,5 / 2,5 |
-| `goalThreat` — Buts / match | buts par match lissés | 0 / 1,5 / 3 / 4 |
-| `expectedGoals` — Buts attendus (période) | buts attendus sur la période | 0 / 1 / 3 / 4 |
-| `rating` — Note moyenne | note lissée (absente si aucune note) | 3 / 1,5 / 1,5 / 1 |
-| `form` — Forme récente | note des derniers matchs (absente si aucune) | 1 / 0,5 / 1 / 1 |
-| `calendar` — Calendrier | facteur calendrier du poste | 1,5 / 1 / 1,5 / 2 |
-| `clubStrength` — Force du club | attaque du club ; gardien : 1 / max(0,2 ; faiblesse défensive) | 1,5 / 0,5 / 1 / 1 |
-| `offensiveProfile` — Profil offensif | bonus si latéral (DL) ou milieu offensif (MO) + poids × passes par match | 0 / 1 / 0,5 / 0 |
+| Critère (id)                              | Valeur brute                                                             | Poids par défaut G / D / M / A |
+| ----------------------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
+| `startRate` — Titularisation              | P(jouer)                                                                 | 3 / 3 / 2,5 / 2,5              |
+| `goalThreat` — Buts / match               | buts par match lissés                                                    | 0 / 1,5 / 3 / 4                |
+| `expectedGoals` — Buts attendus (période) | buts attendus sur la période                                             | 0 / 1 / 3 / 4                  |
+| `rating` — Note moyenne                   | note lissée (absente si aucune note)                                     | 3 / 1,5 / 1,5 / 1              |
+| `form` — Forme récente                    | note des derniers matchs (absente si aucune)                             | 1 / 0,5 / 1 / 1                |
+| `calendar` — Calendrier                   | facteur calendrier du poste                                              | 1,5 / 1 / 1,5 / 2              |
+| `clubStrength` — Force du club            | attaque du club ; gardien : 1 / max(0,2 ; faiblesse défensive)           | 1,5 / 0,5 / 1 / 1              |
+| `offensiveProfile` — Profil offensif      | bonus si latéral (DL) ou milieu offensif (MO) + poids × passes par match | 0 / 1 / 0,5 / 0                |
 
 2. Normalisation par poste et par critère entre 0 et 1 : rang percentile (méthode 0) ou linéaire entre deux quantiles (méthode 1, garde les écarts de niveau ; borné à [0, 1]). Moins de 2 valeurs ou série constante : 0,5. Donnée absente : `normalization.missingValueScore`.
 3. Note = 100 × moyenne pondérée (poids critère × poste) des valeurs normalisées, × `(1 - uncertaintyPenalty × (1 - fiabilité))`.
@@ -192,16 +192,16 @@ La note est sans unité et propre à chaque poste : le modèle de prix et l'opti
 
 Paramètres propres :
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `normalization.method` | 1 | 0 – 1 (entier) | 0 : rang percentile dans le poste ; 1 : linéaire entre deux quantiles. |
-| `normalization.lowQuantile` | 0,05 | 0 – 0,5 | Valeur ramenée à 0 (méthode linéaire). |
-| `normalization.highQuantile` | 0,97 | 0,5 – 1 | Valeur ramenée à 1 (méthode linéaire). |
-| `normalization.missingValueScore` | 0,3 | 0 – 1 | Valeur normalisée d'un critère sans donnée (nouveau joueur...). |
-| `normalization.uncertaintyPenalty` | 0,3 | 0 – 1 | Part de la note retirée à un joueur sans historique, proportionnelle au manque de fiabilité. |
-| `offensiveProfile.ultraPositionBonus` | 0,25 | 0 – 1 | Valeur ajoutée pour un latéral ou un milieu offensif. |
-| `offensiveProfile.assistWeight` | 1 | 0 – 3 | Poids des passes décisives par match. |
-| `weight.<critère>.<G/D/M/A>` | tableau ci-dessus | 0 – 10 | Poids du critère pour le poste (affichés en tableau critère × poste). |
+| Identifiant                           | Défaut            | Plage          | Signification / effet                                                                        |
+| ------------------------------------- | ----------------- | -------------- | -------------------------------------------------------------------------------------------- |
+| `normalization.method`                | 1                 | 0 – 1 (entier) | 0 : rang percentile dans le poste ; 1 : linéaire entre deux quantiles.                       |
+| `normalization.lowQuantile`           | 0,05              | 0 – 0,5        | Valeur ramenée à 0 (méthode linéaire).                                                       |
+| `normalization.highQuantile`          | 0,97              | 0,5 – 1        | Valeur ramenée à 1 (méthode linéaire).                                                       |
+| `normalization.missingValueScore`     | 0,3               | 0 – 1          | Valeur normalisée d'un critère sans donnée (nouveau joueur...).                              |
+| `normalization.uncertaintyPenalty`    | 0,3               | 0 – 1          | Part de la note retirée à un joueur sans historique, proportionnelle au manque de fiabilité. |
+| `offensiveProfile.ultraPositionBonus` | 0,25              | 0 – 1          | Valeur ajoutée pour un latéral ou un milieu offensif.                                        |
+| `offensiveProfile.assistWeight`       | 1                 | 0 – 3          | Poids des passes décisives par match.                                                        |
+| `weight.<critère>.<G/D/M/A>`          | tableau ci-dessus | 0 – 10         | Poids du critère pour le poste (affichés en tableau critère × poste).                        |
 
 ### 3.7 Paramètres du contexte d'évaluation (communs aux deux évaluateurs)
 
@@ -209,34 +209,34 @@ Chaque évaluateur a sa propre copie de ces paramètres. Défaut : valeur de `we
 
 Groupe « Données et saisons » :
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `data.previousSeasonWeight` | 0,35 | 0 – 1 | Poids d'un match de la saison précédente par rapport à un match de la saison en cours (titularisation, buts, note, a priori de poste). |
-| `data.recentMatchCount` | 5 | 1 – 15 (entier) | Nombre de journées de la forme récente (titularisation et note). |
-| `data.recentStartWeight` | 0,35 (0,5) | 0 – 1 | Part de la titularisation récente dans P(jouer). |
-| `data.subAppearanceWeight` | 0 (0,5) | 0 – 1 | Une entrée en jeu compte pour cette part d'une titularisation (un joueur entré en jeu a une note MPG). |
-| `data.goalShrinkMatches` | 5 (15) | 0 – 30 | Matchs fictifs à la moyenne du poste ajoutés au ratio de buts. |
-| `data.ratingShrinkMatches` | 3 (10) | 0 – 30 | Matchs fictifs à la moyenne du poste ajoutés à la note moyenne. |
-| `data.ratingShrinkFactor.G/D/M/A` | 1 | 0 – 30 | Multiplie le lissage de la note pour ce poste (plus la note du poste est imprévisible, plus il faut la tirer vers la moyenne). |
-| `data.luckRemoval` | 0 (1) | 0 – 1 | Part retirée de la note moyenne de l'effet des buts encaissés / marqués par son club au-delà de son niveau (0 = note brute, 1 = correction complète). |
-| `data.luckConceded.G/D/M/A` | 0,75 / 0,52 / 0,26 / 0,16 | 0 – 1,5 | Note perdue par but encaissé par son club (pour la correction de chance). |
-| `data.luckScored.G/D/M/A` | 0,15 / 0,25 / 0,25 / 0,22 | 0 – 1,5 | Note gagnée par but marqué par son club hors ses buts (correction de chance). |
-| `data.penaltyWeight` | 1 | 0 – 1 | Valeur d'un but sur penalty par rapport à un but dans le jeu (0 : penaltys ignorés). |
-| `data.reliableMatchCount` | 15 | 1 – 50 | Matchs (N + N-1 pondéré) pour une fiabilité de 100 %. Influence la pénalité d'incertitude de `weighted` et la mention « Échantillon faible ». |
-| `data.injuredStartFactor` | 0,4 | 0 – 1 | Multiplicateur de P(jouer) d'un blessé (durée inconnue). |
-| `data.absentStartFactor` | 0,5 | 0 – 1 | Multiplicateur de P(jouer) d'un absent (sélection, raison personnelle...). |
-| `data.uncertainStartFactor` | 0,85 | 0 – 1 | Multiplicateur de P(jouer) d'un incertain. |
+| Identifiant                       | Défaut                    | Plage           | Signification / effet                                                                                                                                 |
+| --------------------------------- | ------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data.previousSeasonWeight`       | 0,35                      | 0 – 1           | Poids d'un match de la saison précédente par rapport à un match de la saison en cours (titularisation, buts, note, a priori de poste).                |
+| `data.recentMatchCount`           | 5                         | 1 – 15 (entier) | Nombre de journées de la forme récente (titularisation et note).                                                                                      |
+| `data.recentStartWeight`          | 0,35 (0,5)                | 0 – 1           | Part de la titularisation récente dans P(jouer).                                                                                                      |
+| `data.subAppearanceWeight`        | 0 (0,5)                   | 0 – 1           | Une entrée en jeu compte pour cette part d'une titularisation (un joueur entré en jeu a une note MPG).                                                |
+| `data.goalShrinkMatches`          | 5 (15)                    | 0 – 30          | Matchs fictifs à la moyenne du poste ajoutés au ratio de buts.                                                                                        |
+| `data.ratingShrinkMatches`        | 3 (10)                    | 0 – 30          | Matchs fictifs à la moyenne du poste ajoutés à la note moyenne.                                                                                       |
+| `data.ratingShrinkFactor.G/D/M/A` | 1                         | 0 – 30          | Multiplie le lissage de la note pour ce poste (plus la note du poste est imprévisible, plus il faut la tirer vers la moyenne).                        |
+| `data.luckRemoval`                | 0 (1)                     | 0 – 1           | Part retirée de la note moyenne de l'effet des buts encaissés / marqués par son club au-delà de son niveau (0 = note brute, 1 = correction complète). |
+| `data.luckConceded.G/D/M/A`       | 0,75 / 0,52 / 0,26 / 0,16 | 0 – 1,5         | Note perdue par but encaissé par son club (pour la correction de chance).                                                                             |
+| `data.luckScored.G/D/M/A`         | 0,15 / 0,25 / 0,25 / 0,22 | 0 – 1,5         | Note gagnée par but marqué par son club hors ses buts (correction de chance).                                                                         |
+| `data.penaltyWeight`              | 1                         | 0 – 1           | Valeur d'un but sur penalty par rapport à un but dans le jeu (0 : penaltys ignorés).                                                                  |
+| `data.reliableMatchCount`         | 15                        | 1 – 50          | Matchs (N + N-1 pondéré) pour une fiabilité de 100 %. Influence la pénalité d'incertitude de `weighted` et la mention « Échantillon faible ».         |
+| `data.injuredStartFactor`         | 0,4                       | 0 – 1           | Multiplicateur de P(jouer) d'un blessé (durée inconnue).                                                                                              |
+| `data.absentStartFactor`          | 0,5                       | 0 – 1           | Multiplicateur de P(jouer) d'un absent (sélection, raison personnelle...).                                                                            |
+| `data.uncertainStartFactor`       | 0,85                      | 0 – 1           | Multiplicateur de P(jouer) d'un incertain.                                                                                                            |
 
 Groupe « Clubs et calendrier » :
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `club.shrinkMatches` | 6 (40) | 0 – 80 | Sans ClubElo : matchs fictifs à la moyenne du championnat ajoutés à la force des clubs. |
-| `club.previousSeasonWeight` | 0,35 | 0 – 1 | Sans ClubElo : poids d'un match N-1 dans la force des clubs. |
-| `club.eloScale` | 0,16 | 0 – 0,6 | Force a priori d'après ClubElo : 100 points d'Elo d'écart multiplient l'attaque par exp(valeur) et la faiblesse défensive par exp(-valeur). 0 = ClubElo ignoré. |
-| `club.eloShrinkMatches` | 50 | 0 – 200 | Avec ClubElo : nombre de matchs que « vaut » l'a priori Elo face aux buts réels. |
-| `club.homeAdvantage` | 1,15 | 1 – 1,6 | Rapport buts à domicile / buts à l'extérieur. |
-| `club.defenderCalendarAttackShare` | 0,5 | 0 – 1 | Défenseur : part du calendrier offensif dans son facteur calendrier (affichage et critère `calendar`). |
+| Identifiant                        | Défaut | Plage   | Signification / effet                                                                                                                                           |
+| ---------------------------------- | ------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `club.shrinkMatches`               | 6 (40) | 0 – 80  | Sans ClubElo : matchs fictifs à la moyenne du championnat ajoutés à la force des clubs.                                                                         |
+| `club.previousSeasonWeight`        | 0,35   | 0 – 1   | Sans ClubElo : poids d'un match N-1 dans la force des clubs.                                                                                                    |
+| `club.eloScale`                    | 0,16   | 0 – 0,6 | Force a priori d'après ClubElo : 100 points d'Elo d'écart multiplient l'attaque par exp(valeur) et la faiblesse défensive par exp(-valeur). 0 = ClubElo ignoré. |
+| `club.eloShrinkMatches`            | 50     | 0 – 200 | Avec ClubElo : nombre de matchs que « vaut » l'a priori Elo face aux buts réels.                                                                                |
+| `club.homeAdvantage`               | 1,15   | 1 – 1,6 | Rapport buts à domicile / buts à l'extérieur.                                                                                                                   |
+| `club.defenderCalendarAttackShare` | 0,5    | 0 – 1   | Défenseur : part du calendrier offensif dans son facteur calendrier (affichage et critère `calendar`).                                                          |
 
 ### 3.8 Backtest de l'évaluateur (`--modeltest evaluateur`)
 
@@ -273,30 +273,30 @@ Remarque : l'optimiseur par défaut (`simulated`) n'utilise de ce modèle que le
 
 ### 4.2 Paramètres
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `market.draftedPerCoach.G` | 2 | 1 – 12 | Joueurs de ce poste achetés en moyenne par coach : fixe le niveau remplaçant. Plus haut = remplaçant plus faible = plus de joueurs ont de la valeur. |
-| `market.draftedPerCoach.D` | 7 | 1 – 12 | Idem défenseurs. |
-| `market.draftedPerCoach.M` | 7 | 1 – 12 | Idem milieux. |
-| `market.draftedPerCoach.A` | 5 | 1 – 12 | Idem attaquants. |
-| `market.budgetUsage` | 0,92 | 0,5 – 1 | Part du budget total de la ligue effectivement dépensée. |
-| `market.premiumMin` | 0,15 | 0 – 2 | Surcoût moyen au-dessus de la cote d'un joueur très demandé, ligue à 2 coachs. |
-| `market.premiumMax` | 1,3 | 0 – 3 | Idem, ligue à 10 coachs. |
-| `market.popularityExponent` | 2 | 0,5 – 5 | Concentration de la prime sur les joueurs les mieux cotés. |
-| `market.mpgStats` | oui | booléen | Prix de marché = prix médian observé sur MPGStats quand il est connu. |
-| `value.exponent` | 1,4 | 0,5 – 3 | Convexité de la valeur : > 1 valorise davantage les meilleurs joueurs. |
-| `value.positionWeight.G` | 0,8 | 0 – 3 | Valeur d'un point de note au-dessus du remplaçant pour ce poste (ignoré avec `matchpoints`). |
-| `value.positionWeight.D` | 0,6 | 0 – 3 | Idem ; un poids faible pousse à payer les défenseurs près de leur cote. |
-| `value.positionWeight.M` | 1 | 0 – 3 | Idem. |
-| `value.positionWeight.A` | 1,2 | 0 – 3 | Idem. |
-| `value.belowReplacementFloor` | 0,5 | 0 – 1 | Sous le remplaçant : valeur = cote × max(plancher, note / note du remplaçant). |
-| `bid.bargainShare` | 0,3 | 0 – 1 | Part de la bonne affaire misée au-dessus du prix de marché. |
-| `bid.maxOverFair` | 0,1 | 0 – 1 | Dépassement maximal de la valeur juste (× agressivité du tour). |
-| `turn.aggression1` | 1 | 0 – 2 | Multiplicateur de la prime et du dépassement au 1er tour. |
-| `turn.aggression2` | 0,8 | 0 – 2 | Idem au 2e tour. |
-| `turn.aggressionLater` | 0,6 | 0 – 2 | Idem à partir du 3e tour. |
-| `bid.avoidRoundNumbers` | oui | booléen | +1 crédit aux mises conseillées multiples de 5 pour gagner les égalités. |
-| `budget.reservePerSlot` | 0 | 0 – 20 | Crédits gardés en plus de la cote minimale pour chaque place encore nécessaire à l'effectif minimal. |
+| Identifiant                   | Défaut | Plage   | Signification / effet                                                                                                                                |
+| ----------------------------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `market.draftedPerCoach.G`    | 2      | 1 – 12  | Joueurs de ce poste achetés en moyenne par coach : fixe le niveau remplaçant. Plus haut = remplaçant plus faible = plus de joueurs ont de la valeur. |
+| `market.draftedPerCoach.D`    | 7      | 1 – 12  | Idem défenseurs.                                                                                                                                     |
+| `market.draftedPerCoach.M`    | 7      | 1 – 12  | Idem milieux.                                                                                                                                        |
+| `market.draftedPerCoach.A`    | 5      | 1 – 12  | Idem attaquants.                                                                                                                                     |
+| `market.budgetUsage`          | 0,92   | 0,5 – 1 | Part du budget total de la ligue effectivement dépensée.                                                                                             |
+| `market.premiumMin`           | 0,15   | 0 – 2   | Surcoût moyen au-dessus de la cote d'un joueur très demandé, ligue à 2 coachs.                                                                       |
+| `market.premiumMax`           | 1,3    | 0 – 3   | Idem, ligue à 10 coachs.                                                                                                                             |
+| `market.popularityExponent`   | 2      | 0,5 – 5 | Concentration de la prime sur les joueurs les mieux cotés.                                                                                           |
+| `market.mpgStats`             | oui    | booléen | Prix de marché = prix médian observé sur MPGStats quand il est connu.                                                                                |
+| `value.exponent`              | 1,4    | 0,5 – 3 | Convexité de la valeur : > 1 valorise davantage les meilleurs joueurs.                                                                               |
+| `value.positionWeight.G`      | 0,8    | 0 – 3   | Valeur d'un point de note au-dessus du remplaçant pour ce poste (ignoré avec `matchpoints`).                                                         |
+| `value.positionWeight.D`      | 0,6    | 0 – 3   | Idem ; un poids faible pousse à payer les défenseurs près de leur cote.                                                                              |
+| `value.positionWeight.M`      | 1      | 0 – 3   | Idem.                                                                                                                                                |
+| `value.positionWeight.A`      | 1,2    | 0 – 3   | Idem.                                                                                                                                                |
+| `value.belowReplacementFloor` | 0,5    | 0 – 1   | Sous le remplaçant : valeur = cote × max(plancher, note / note du remplaçant).                                                                       |
+| `bid.bargainShare`            | 0,3    | 0 – 1   | Part de la bonne affaire misée au-dessus du prix de marché.                                                                                          |
+| `bid.maxOverFair`             | 0,1    | 0 – 1   | Dépassement maximal de la valeur juste (× agressivité du tour).                                                                                      |
+| `turn.aggression1`            | 1      | 0 – 2   | Multiplicateur de la prime et du dépassement au 1er tour.                                                                                            |
+| `turn.aggression2`            | 0,8    | 0 – 2   | Idem au 2e tour.                                                                                                                                     |
+| `turn.aggressionLater`        | 0,6    | 0 – 2   | Idem à partir du 3e tour.                                                                                                                            |
+| `bid.avoidRoundNumbers`       | oui    | booléen | +1 crédit aux mises conseillées multiples de 5 pour gagner les égalités.                                                                             |
+| `budget.reservePerSlot`       | 0      | 0 – 20  | Crédits gardés en plus de la cote minimale pour chaque place encore nécessaire à l'effectif minimal.                                                 |
 
 ---
 
@@ -325,53 +325,53 @@ Si aucun effectif ne respecte les contraintes, le plan est déclaré impossible 
 
 **Paramètres**
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `formation.D` | 3 | 3 – 5 (entier) | Défenseurs titulaires de la formation cible (3-4-3 par défaut). |
-| `formation.M` | 4 | 2 – 5 (entier) | Milieux titulaires. |
-| `formation.A` | 3 | 1 – 4 (entier) | Attaquants titulaires. |
-| `defense.bonusValue` | 0,077 | 0 – 0,3 | Points de match par journée d'un point de bonus de défense sur un défenseur titulaire (+0,5 chacun à 4 défenseurs, +1 à 5). 0 : bonus ignoré. Seulement avec `matchpoints`. |
-| `squad.max.G` | 2 | 1 – 12 (entier) | Effectif maximal au poste (le minimum MPG est toujours respecté). |
-| `squad.max.D` | 8 | 1 – 12 | Idem. |
-| `squad.max.M` | 8 | 1 – 12 | Idem. |
-| `squad.max.A` | 6 | 1 – 12 | Idem. |
-| `depth.G` | 1 | 0 – 5 (entier) | Remplaçants jouables minimum au-delà des titulaires : une blessure ne doit pas obliger à aligner un joueur qui ne joue jamais. |
-| `depth.D` / `depth.M` / `depth.A` | 2 | 0 – 5 | Idem. |
-| `depth.minStartProbability` | 0,4 | 0 – 1 | P(jouer) minimale pour compter comme jouable (et pour entrer dans la shortlist de `simulated`). |
-| `depth.inTournament` | oui | booléen | Applique la profondeur aussi en tournoi (effectif fixe pour tout le tournoi). |
-| `gk.rotation` | oui | booléen | Second gardien choisi selon les affiches (voir plus haut). |
-| `weight.G` | 1 | 0 – 3 | Importance d'un point de note au poste (ignoré avec `matchpoints`). |
-| `weight.D` | 0,6 | 0 – 3 | Idem ; faible = défense peu chère. |
-| `weight.M` | 1 | 0 – 3 | Idem. |
-| `weight.A` | 1,2 | 0 – 3 | Idem. |
-| `bench.first.G` | 0,08 | 0 – 1 | Valeur du premier remplaçant du poste (gardien rarement remplacé). |
-| `bench.first.D` | 0,3 | 0 – 1 | Idem. |
-| `bench.first.M` | 0,35 | 0 – 1 | Idem. |
-| `bench.first.A` | 0,35 | 0 – 1 | Idem. |
-| `bench.other` | 0,12 | 0 – 1 | Valeur des remplaçants suivants. |
-| `gk.reliabilityExponent` | 1 | 0 – 4 | Avec `weighted` : la note d'un gardien est multipliée par P(jouer)^exposant. |
-| `price.basis` | 0 | 0 – 1 (entier) | Mise utilisée pour le budget : 0 = conseillée, 1 = maximale. |
-| `budget.unspent` | 0 | 0 – 200 (entier) | Crédits à ne pas engager (mercato d'hiver, rattrapage...). |
-| `budget.maxShare.G` | 0,15 | 0 – 1 | Part maximale du budget consacrée au poste. |
-| `budget.maxShare.D` | 0,25 | 0 – 1 | Idem (`simulated` la multiplie par défenseurs / 3 pour les défenses à 4 ou 5). |
-| `budget.maxShare.M` / `.A` | 1 | 0 – 1 | Idem. |
-| `budget.maxCredits.G` | 45 | 0 – 1000 (entier) | Total maximal des nouvelles mises sur la ligne, surenchères comprises (0 = pas de plafond). Gardiens plafonnés à 45 : leur note est quasi imprévisible d'après leur moyenne. Un plafond trop bas peut rendre l'effectif impossible. |
-| `budget.maxCredits.D/M/A` | 0 | 0 – 1000 | Idem (pas de plafond). |
-| `exclude.injured` | oui | booléen | Exclut blessés et absents (sauf déjà possédés). |
-| `exclude.suspended` | non | booléen | Exclut les suspendus. |
-| `exclude.uncertain` | non | booléen | Exclut les incertains. |
-| `club.maxPlayers` | 3 | 1 – 10 (entier) | Joueurs maximum d'un même club (contrainte souple très pénalisée). En tournoi : la règle de l'organisateur. |
-| `club.starterPairPenalty` | 4 | 0 – 30 | Avec `weighted` : pénalité par paire de titulaires du même club. |
-| `club.pair.GD` | 0,021 | -0,1 – 0,2 | Avec `matchpoints` : points de match perdus par journée quand un gardien et un défenseur titulaires sont du même club (leurs notes montent et baissent ensemble). Mesuré avec `--clubtest`. |
-| `club.pair.GM` | 0,009 | -0,1 – 0,2 | Gardien + milieu. |
-| `club.pair.GA` | 0 | -0,1 – 0,2 | Gardien + attaquant. |
-| `club.pair.DD` | 0 | -0,1 – 0,2 | Défenseur + défenseur. |
-| `club.pair.DM` | 0,009 | -0,1 – 0,2 | Défenseur + milieu. |
-| `club.pair.DA` | 0 | -0,1 – 0,2 | Défenseur + attaquant. |
-| `club.pair.MM` | 0 | -0,1 – 0,2 | Milieu + milieu. |
-| `club.pair.MA` | 0,009 | -0,1 – 0,2 | Milieu + attaquant. |
-| `club.pair.AA` | 0,015 | -0,1 – 0,2 | Attaquant + attaquant. |
-| `candidates.perPosition` | 110 | 20 – 300 (entier) | Joueurs considérés par poste (meilleures notes ; s'y ajoutent les moins chers). Plus haut = plus lent, rarement meilleur. |
+| Identifiant                       | Défaut | Plage             | Signification / effet                                                                                                                                                                                                               |
+| --------------------------------- | ------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formation.D`                     | 3      | 3 – 5 (entier)    | Défenseurs titulaires de la formation cible (3-4-3 par défaut).                                                                                                                                                                     |
+| `formation.M`                     | 4      | 2 – 5 (entier)    | Milieux titulaires.                                                                                                                                                                                                                 |
+| `formation.A`                     | 3      | 1 – 4 (entier)    | Attaquants titulaires.                                                                                                                                                                                                              |
+| `defense.bonusValue`              | 0,077  | 0 – 0,3           | Points de match par journée d'un point de bonus de défense sur un défenseur titulaire (+0,5 chacun à 4 défenseurs, +1 à 5). 0 : bonus ignoré. Seulement avec `matchpoints`.                                                         |
+| `squad.max.G`                     | 2      | 1 – 12 (entier)   | Effectif maximal au poste (le minimum MPG est toujours respecté).                                                                                                                                                                   |
+| `squad.max.D`                     | 10     | 1 – 12            | Idem.                                                                                                                                                                                                                               |
+| `squad.max.M`                     | 10     | 1 – 12            | Idem.                                                                                                                                                                                                                               |
+| `squad.max.A`                     | 7      | 1 – 12            | Idem.                                                                                                                                                                                                                               |
+| `depth.G`                         | 1      | 0 – 5 (entier)    | Remplaçants jouables minimum au-delà des titulaires : une blessure ne doit pas obliger à aligner un joueur qui ne joue jamais.                                                                                                      |
+| `depth.D` / `depth.M` / `depth.A` | 2      | 0 – 5             | Idem.                                                                                                                                                                                                                               |
+| `depth.minStartProbability`       | 0,4    | 0 – 1             | P(jouer) minimale pour compter comme jouable (et pour entrer dans la shortlist de `simulated`).                                                                                                                                     |
+| `depth.inTournament`              | oui    | booléen           | Applique la profondeur aussi en tournoi (effectif fixe pour tout le tournoi).                                                                                                                                                       |
+| `gk.rotation`                     | oui    | booléen           | Second gardien choisi selon les affiches (voir plus haut).                                                                                                                                                                          |
+| `weight.G`                        | 1      | 0 – 3             | Importance d'un point de note au poste (ignoré avec `matchpoints`).                                                                                                                                                                 |
+| `weight.D`                        | 0,6    | 0 – 3             | Idem ; faible = défense peu chère.                                                                                                                                                                                                  |
+| `weight.M`                        | 1      | 0 – 3             | Idem.                                                                                                                                                                                                                               |
+| `weight.A`                        | 1,2    | 0 – 3             | Idem.                                                                                                                                                                                                                               |
+| `bench.first.G`                   | 0,08   | 0 – 1             | Valeur du premier remplaçant du poste (gardien rarement remplacé).                                                                                                                                                                  |
+| `bench.first.D`                   | 0,3    | 0 – 1             | Idem.                                                                                                                                                                                                                               |
+| `bench.first.M`                   | 0,35   | 0 – 1             | Idem.                                                                                                                                                                                                                               |
+| `bench.first.A`                   | 0,35   | 0 – 1             | Idem.                                                                                                                                                                                                                               |
+| `bench.other`                     | 0,12   | 0 – 1             | Valeur des remplaçants suivants.                                                                                                                                                                                                    |
+| `gk.reliabilityExponent`          | 1      | 0 – 4             | Avec `weighted` : la note d'un gardien est multipliée par P(jouer)^exposant.                                                                                                                                                        |
+| `price.basis`                     | 0      | 0 – 1 (entier)    | Mise utilisée pour le budget : 0 = conseillée, 1 = maximale.                                                                                                                                                                        |
+| `budget.unspent`                  | 0      | 0 – 200 (entier)  | Crédits à ne pas engager (mercato d'hiver, rattrapage...).                                                                                                                                                                          |
+| `budget.maxShare.G`               | 0,15   | 0 – 1             | Part maximale du budget consacrée au poste.                                                                                                                                                                                         |
+| `budget.maxShare.D`               | 0,25   | 0 – 1             | Idem (`simulated` la multiplie par défenseurs / 3 pour les défenses à 4 ou 5).                                                                                                                                                      |
+| `budget.maxShare.M` / `.A`        | 1      | 0 – 1             | Idem.                                                                                                                                                                                                                               |
+| `budget.maxCredits.G`             | 45     | 0 – 1000 (entier) | Total maximal des nouvelles mises sur la ligne, surenchères comprises (0 = pas de plafond). Gardiens plafonnés à 45 : leur note est quasi imprévisible d'après leur moyenne. Un plafond trop bas peut rendre l'effectif impossible. |
+| `budget.maxCredits.D/M/A`         | 0      | 0 – 1000          | Idem (pas de plafond).                                                                                                                                                                                                              |
+| `exclude.injured`                 | oui    | booléen           | Exclut blessés et absents (sauf déjà possédés).                                                                                                                                                                                     |
+| `exclude.suspended`               | non    | booléen           | Exclut les suspendus.                                                                                                                                                                                                               |
+| `exclude.uncertain`               | non    | booléen           | Exclut les incertains.                                                                                                                                                                                                              |
+| `club.maxPlayers`                 | 3      | 1 – 10 (entier)   | Joueurs maximum d'un même club (contrainte souple très pénalisée). En tournoi : la règle de l'organisateur.                                                                                                                         |
+| `club.starterPairPenalty`         | 4      | 0 – 30            | Avec `weighted` : pénalité par paire de titulaires du même club.                                                                                                                                                                    |
+| `club.pair.GD`                    | 0,021  | -0,1 – 0,2        | Avec `matchpoints` : points de match perdus par journée quand un gardien et un défenseur titulaires sont du même club (leurs notes montent et baissent ensemble). Mesuré avec `--clubtest`.                                         |
+| `club.pair.GM`                    | 0,009  | -0,1 – 0,2        | Gardien + milieu.                                                                                                                                                                                                                   |
+| `club.pair.GA`                    | 0      | -0,1 – 0,2        | Gardien + attaquant.                                                                                                                                                                                                                |
+| `club.pair.DD`                    | 0      | -0,1 – 0,2        | Défenseur + défenseur.                                                                                                                                                                                                              |
+| `club.pair.DM`                    | 0,009  | -0,1 – 0,2        | Défenseur + milieu.                                                                                                                                                                                                                 |
+| `club.pair.DA`                    | 0      | -0,1 – 0,2        | Défenseur + attaquant.                                                                                                                                                                                                              |
+| `club.pair.MM`                    | 0      | -0,1 – 0,2        | Milieu + milieu.                                                                                                                                                                                                                    |
+| `club.pair.MA`                    | 0,009  | -0,1 – 0,2        | Milieu + attaquant.                                                                                                                                                                                                                 |
+| `club.pair.AA`                    | 0,015  | -0,1 – 0,2        | Attaquant + attaquant.                                                                                                                                                                                                              |
+| `candidates.perPosition`          | 110    | 20 – 300 (entier) | Joueurs considérés par poste (meilleures notes ; s'y ajoutent les moins chers). Plus haut = plus lent, rarement meilleur.                                                                                                           |
 
 ### 5.2 Optimiseur « Formations simulées » (`simulated`, par défaut)
 
@@ -401,29 +401,37 @@ Bruit de simulation : deux candidats sont déclarés à égalité (« = ») si l
 - *Mises simples* (`bids.optimal` désactivé) : `mise = prix de marché + bids.lossShare × perte en crédits`, surenchères réduites proportionnellement pour tenir dans le budget non engagé (réserve comprise), les lignes plafonnées ne prenant que leur marge ; mise maximale = prix de marché + perte entière.
 - `bids.maxPlayerShare` > 0 : aucune mise ne dépasse cette part du budget restant.
 
-**Étape 5 — Risque des enchères** (`risk.enabled`, avec shortlist et mises au gain attendu) : chaque candidat est rejoué sur `risk.draws` issues de mercato tirées au hasard (mêmes tirages pour tous les candidats) : chaque cible est remportée avec sa probabilité, les autres joueurs partent chez un adversaire avec leur taux d'achat au tour, et l'effectif est complété au tour suivant (sac à dos, parts de budget par poste relâchées, plafonds de ligne conservés) avec les crédits rendus, parmi tous les joueurs libres au prix de marché. Perte d'une issue = objectif de l'effectif complet - objectif de l'issue ; une issue sans effectif complet possible compte comme la pire observée. La conversion objectif → points de match est mesurée sur le premier candidat en simulant l'effectif complet, l'issue médiane et l'issue du 9e décile. Pénalité = `échelle × (perte moyenne + risk.aversion × (perte moyenne des 10 % pires issues - perte moyenne))`. Le classement final se fait sur `points moyens - pénalité` ; la distribution des points selon l'issue des enchères est affichée en infobulle.
+**Étape 1 bis — Stratégie sans la star** (`star.enabled`, ligues avec shortlist). Pour chaque formation, si la cible la plus chère de l’effectif (prix de marché, joueur non encore possédé) coûte au moins `(1 + star.gap)` fois le deuxième prix de l’effectif, un candidat supplémentaire « <formation> sans <joueur> » est construit sans elle. Le sac à dos y place les crédits libérés sur d’autres joueurs, puis les mises au gain attendu les redistribuent en surenchères. Pendant les étapes de mises, ce candidat ne peut pas racheter la star (au tour suivant, en revanche, la reconstruction peut l’acheter si elle est restée libre). Il affronte le plan avec la star sur les mêmes marchés et les mêmes références ; il ne sert jamais de référence.
+
+**Étape 4 bis — Optimisation conjointe**. La recherche locale teste les retraits, les substitutions et les transferts de crédits. Elle compare les effectifs reconstruits après deux tours concurrents, puis contrôle la proposition sur des marchés indépendants. Voir [le modèle d’enchères](encheres.md).
+
+**Étape 5 — Risque des enchères**. Avec la shortlist, les mises au gain attendu et `risk.enabled`, chaque stratégie affronte les mêmes offres adverses sur `risk.draws` marchés. Le simulateur rejoue `risk.matches` issues par stratégie sur le terrain. Le nombre d’échecs de reconstruction est prioritaire. À nombre égal, les points de match moyens ajustés du risque départagent le plan initial et la proposition, puis les candidats. L’infobulle montre les points avant ajustement.
 
 **Résultat** : le meilleur candidat devient l'effectif retenu ; tous les candidats restent consultables dans le classement (points, points si toutes les enchères sont remportées, enchères remportées en moyenne, note perdue, mises). Les messages résument formation retenue, shortlist, mises, risque et temps de calcul.
 
 **Paramètres**
 
-| Identifiant | Défaut | Plage | Signification / effet |
-|---|---|---|---|
-| `gameweeks` | 6 | 1 – 10 (entier) | Premières journées de la période jouées par chaque candidat (bornées par la durée de la compétition). Plus = plus lent, plus représentatif du calendrier. |
-| `simulations` | 800 | 100 – 5000 (entier) | Scénarios par match simulé. Plus = moins de bruit, plus lent. |
-| `side` | 0 | 0 – 2 (entier) | Terrain : 0 calendrier MPG réel s'il est connu, sinon alterné ; 1 toujours à domicile ; 2 toujours à l'extérieur. |
-| `hybrids` | oui | booléen | Ajoute les effectifs polyvalents (deux formations). |
-| `shortlist.enabled` | oui | booléen | Ligues : shortlist au prix de marché, effectif pioché dedans, mises selon la perte si la cible échappe. Désactivé : effectifs du sac à dos aux mises du modèle de prix, sans mises ni risque. |
-| `shortlist.tolerance` | 0,10 | 0 – 0,5 | Un joueur jouable reste dans la shortlist si sa note atteint (1 - tolérance) × la meilleure note disponible au même prix de marché ou moins. |
-| `bids.reserve` | 0,08 | 0 – 0,3 | Part du budget non engagée au prix de marché, pour financer les surenchères. |
-| `bids.lossShare` | 0,5 | 0 – 1 | Mises simples : part de la perte (en crédits) ajoutée au prix de marché. |
-| `bids.optimal` | oui | booléen | Mise qui maximise chance de l'emporter × (valeur de la cible - mise), d'après MPGStats. |
-| `bids.maxPlayerShare` | 0 | 0 – 1 | Garde-fou : mise maximale sur un joueur en part du budget restant (0 : pas de limite). |
-| `bids.competition` | 1 | 0,5 – 2 | Multiplie les taux d'achat MPGStats : au-dessus de 1, on se croit moins seul sur chaque joueur (mises plus hautes, risque plus grand). |
-| `bids.lossDraws` | 20 | 0 – 200 (entier) | Tirages pour la perte si une cible échappe (remplaçants partis chez un adversaire). 0 : remplaçants toujours disponibles. Fort impact sur le temps de calcul. |
-| `risk.enabled` | oui | booléen | Classe les candidats en tenant compte des enchères perdues. |
-| `risk.draws` | 100 | 20 – 1000 (entier) | Issues de mercato tirées par candidat. |
-| `risk.aversion` | 0 | 0 – 2 | Pénalité supplémentaire sur la queue de distribution (10 % pires issues). 0 : seule l'espérance compte ; à augmenter si seule la première place compte. |
+| Identifiant           | Défaut | Plage               | Signification / effet                                                                                                                                                                         |
+| --------------------- | ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gameweeks`           | 6      | 1 – 10 (entier)     | Premières journées de la période jouées par chaque candidat (bornées par la durée de la compétition). Plus = plus lent, plus représentatif du calendrier.                                     |
+| `simulations`         | 800    | 100 – 5000 (entier) | Scénarios par match simulé. Plus = moins de bruit, plus lent.                                                                                                                                 |
+| `side`                | 0      | 0 – 2 (entier)      | Terrain : 0 calendrier MPG réel s'il est connu, sinon alterné ; 1 toujours à domicile ; 2 toujours à l'extérieur.                                                                             |
+| `hybrids`             | oui    | booléen             | Ajoute les effectifs polyvalents (deux formations).                                                                                                                                           |
+| `threads` | 0 | 0 – 64 (entier) | Threads de calcul : matchs simulés, mises, recherche conjointe et risque sont répartis par candidat (et par match pour l'arbitrage initial). 0 : nombre de cœurs. Le résultat ne dépend pas du nombre de threads ; les messages donnent le temps de chaque étape. |
+| `shortlist.enabled`   | oui    | booléen             | Ligues : shortlist au prix de marché, effectif pioché dedans, mises selon la perte si la cible échappe. Désactivé : effectifs du sac à dos aux mises du modèle de prix, sans mises ni risque. |
+| `shortlist.tolerance` | 0,10   | 0 – 0,5             | Un joueur jouable reste dans la shortlist si sa note atteint (1 - tolérance) × la meilleure note disponible au même prix de marché ou moins.                                                  |
+| `bids.reserve`        | 0,08   | 0 – 0,3             | Part du budget non engagée au prix de marché, pour financer les surenchères.                                                                                                                  |
+| `bids.lossShare`      | 0,5    | 0 – 1               | Mises simples : part de la perte (en crédits) ajoutée au prix de marché.                                                                                                                      |
+| `bids.optimal`        | oui    | booléen             | Mise qui maximise chance de l'emporter × (valeur de la cible - mise), d'après MPGStats.                                                                                                       |
+| `bids.maxPlayerShare` | 0      | 0 – 1               | Garde-fou : mise maximale sur un joueur en part du budget restant (0 : pas de limite).                                                                                                        |
+| `bids.competition`    | 1      | 0,5 – 2             | Multiplie les taux d'achat MPGStats : au-dessus de 1, on se croit moins seul sur chaque joueur (mises plus hautes, risque plus grand).                                                        |
+| `bids.lossDraws`      | 20     | 0 – 200 (entier)    | Tirages pour la perte si une cible échappe (remplaçants partis chez un adversaire). 0 : remplaçants toujours disponibles. Fort impact sur le temps de calcul.                                 |
+| `star.enabled` | oui | booléen | Ajoute le candidat sans la cible la plus chère quand elle domine nettement le deuxième prix. |
+| `star.gap` | 0,35 | 0 – 2 | Écart minimal : prix de la star ≥ (1 + écart) × deuxième prix de l’effectif. |
+| `risk.enabled`        | oui    | booléen             | Classe les candidats en tenant compte des enchères perdues.                                                                                                                                   |
+| `risk.draws`          | 100    | 20 – 1000 (entier)  | Issues de mercato tirées par candidat.                                                                                                                                                        |
+| `risk.matches` | 12 | 4 – 1000 | Marchés rejoués en matchs, plafonnés à risk.draws. |
+| `risk.aversion`       | 0      | 0 – 2               | Pénalité supplémentaire sur la queue de distribution (10 % pires issues). 0 : seule l'espérance compte ; à augmenter si seule la première place compte.                                       |
 
 ---
 

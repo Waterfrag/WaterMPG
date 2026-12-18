@@ -1,0 +1,65 @@
+// Adaptateur interne du simulateur de mercato, sans interface ni reseau.
+#include "WMPGSimulatedSquadOptimizer.cpp"
+#include <cassert>
+#include <iostream>
+
+int main()
+	{
+	WMPGMercatoDataSet data;
+	data.league.coachCount=2;
+	data.league.budget=10;
+	data.players.resize(20);
+	std::vector<WMPGPlayerEvaluation> eval(20);
+	std::vector<WMPGBidRange> bids(20);
+	std::vector<bool> available(20,true);
+	for (int i=0;i<20;++i)
+		{
+		auto& p=data.players[i];
+		p.id=p.clubId=std::to_string(i);
+		p.position=WMPGPositionFromIndex(i<2 ? 0 : i<8 ? 1 : i<14 ? 2 : 3);
+		p.quotation=10;
+		auto& sample=p.auctionMarket.emplace().samples[0];
+		sample.sales=40;
+		sample.buyRate={1,0,0};
+		sample.quantiles={{0,3},{1,6}};
+		eval[i].startProbability=1;
+		eval[i].score=40-i;
+		bids[i].affordable=true;
+		bids[i].target=bids[i].maximum=10;
+		}
+	WMPGOptimizerInput input{data,eval,bids,available};
+	auto worlds=DrawMarkets(input,1,100,123);
+	for (const auto& w:worlds)
+		{
+		assert(w.residual[0]==0);
+		assert(std::count(w.paid.begin(),w.paid.end(),10)==1);
+		assert(std::count(w.available.begin(),w.available.end(),false)==1);
+		}
+	// Un attaquant est dispute uniquement au tour de repli.
+	data.league.budget=data.mercato.remainingBudget=180;
+	for (auto& p:data.players) p.auctionMarket->samples[0].buyRate={0,1,0};
+	auto w=DrawMarkets(input,1,1,1).front();
+	assert(w.next.size()==20 && w.residual[0]==180);
+	w.next={{14,0,10,true}};
+	auto drawn=data;
+	WMPGKnapsackSquadOptimizer generator;
+	generator.GetParameters().Set("formation.D",4);
+	generator.GetParameters().Set("formation.A",2);
+	for (const auto& key:{"G","D","M","A"}) generator.GetParameters().Set(std::string("budget.maxShare.")+key,1);
+	auto contains=[](const WMPGSquadPlan& plan,int id)
+		{
+		assert(plan.feasible && plan.picks.size()==18);
+		return std::any_of(plan.picks.begin(),plan.picks.end(),[&](const auto& pick){return pick.playerIndex==static_cast<std::size_t>(id);});
+		};
+	assert(!contains(CompleteMarket(input,generator,drawn,bids,w,{}),14));
+	assert(drawn.mercato.remainingBudget==10);
+	w.residual[0]=0;
+	assert(contains(CompleteMarket(input,generator,drawn,bids,w,{}),14));
+	// Si nous remportons le joueur 0, l'adversaire recupere ses 10 pour le tour suivant.
+	w.owner[0]=0;
+	w.paid[0]=10;
+	w.available[0]=false;
+	assert(!contains(CompleteMarket(input,generator,drawn,bids,w,{{0,10}}),14));
+	assert(data.mercato.remainingBudget==180 && data.mercato.ownedPlayers.empty());
+	std::cout<<"Budget and second round OK\n";
+	}

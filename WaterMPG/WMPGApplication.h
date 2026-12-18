@@ -19,7 +19,11 @@
 #include <WUIDockLayout.h>
 
 #include "WMPGAppState.h"
+#include "WMPGScenarioBank.h"
+#include <future>
 #include "WMPGDashboardWindow.h"
+#include "WMPGChampionshipPanel.h"
+#include "WMPGLeagueAnalysisPanel.h"
 #include "WMPGLivePanel.h"
 #include "WMPGMercatoPanel.h"
 #include "WMPGPostMortemPanels.h"
@@ -33,6 +37,7 @@ class WMPGApplication : public Water::WUIApplication
 	{
 	public:
 		WMPGApplication();
+		~WMPGApplication() { m_stopBank=true; if(m_bankJob.valid()) m_bankJob.wait(); }
 
 		bool Create();
 		int Run();
@@ -40,6 +45,15 @@ class WMPGApplication : public Water::WUIApplication
 	private:
 		void Draw();
 		void DrawMenu();
+		void DrawBank();
+		bool m_showBank=false;
+		int m_bankGeneration=-1;
+		WMPGBank::Request m_request;
+		std::atomic<bool> m_stopBank{false};
+		std::future<WMPGBank::Report> m_bankJob;
+		std::string m_bankReport;
+		char m_searchBank[96]={};
+		std::uintmax_t m_diskBytes=0;
 		void SetupLayout();
 		// Affiche l'onglet correspondant a l'etape de la ligue (mercato, preparation, match).
 		void FocusPhasePanel(WMPGLeaguePhase phase);
@@ -60,6 +74,8 @@ class WMPGApplication : public Water::WUIApplication
 		WMPGMercatoPanel m_mercatoPanel;
 		WMPGPreparationPanel m_preparationPanel;
 		WMPGLivePanel m_livePanel;
+		WMPGLeagueAnalysisPanel m_leagueAnalysisPanel;
+		WMPGChampionshipPanel m_championshipPanel;
 		WMPGPlayerPanel m_playerPanel;
 		WMPGSquadPanel m_squadPanel;
 		WMPGSettingsPanel m_settingsPanel;

@@ -11,6 +11,7 @@
 #include "WMPGMercatoData.h"
 #include "WMPGDistribution.h"
 #include "WMPGParameters.h"
+#include "WMPGLeagueAnalysis.h"
 
 #include <atomic>
 #include <optional>
@@ -133,7 +134,7 @@ struct WMPGLineupPlan
 
 	WMPGLineupIds lineup;                       // Compo recommandee (bonus compris).
 	WMPGLineupEvaluation evaluation;            // Avec le bonus recommande.
-	WMPGLineupEvaluation evaluationWithoutBonus;
+	WMPGLineupEvaluation evaluationWithoutBonus; // Audit : meme feuille sans bonus, ou meilleure standard de la recherche pour le 424.
 
 	std::vector<WMPGLineupCompositionOption> compositions;
 	std::vector<WMPGLineupBonusOption> bonuses;
@@ -151,6 +152,7 @@ struct WMPGLineupPlan
 	int simulations = 0;
 	double milliseconds = 0.0;
 	std::vector<std::string> messages;
+	std::vector<std::string> diagnostics;
 
 	const WMPGLineupForecast* FindForecast(const std::string& id) const;
 	};
@@ -164,6 +166,7 @@ struct WMPGLineupInput
 	int simulations = 0;              // 0 : reglage de l'optimiseur.
 	bool explainFormations = false;   // Diagnostic : decomposition des meilleures formations (plan.messages).
 	bool quick = false;               // Evaluation d'un effectif (mercato) : une formation affinee, sans detail par joueur.
+	bool validationLot = false;       // Marches reconstruits, independants du lot des effectifs ideaux.
 	};
 
 class WMPGLineupOptimizer
@@ -179,4 +182,12 @@ class WMPGLineupOptimizer
 
 		// Appele depuis un thread de calcul : ne doit pas modifier les parametres.
 		virtual WMPGLineupPlan Optimize(const WMPGLineupInput& input) const = 0;
+
+		// Analyse de ligue (projection du reste de la saison pour tous les coachs). Appele depuis un thread de calcul.
+		virtual WMPGLeagueAnalysis AnalyzeLeague(const WMPGLeagueAnalysisInput&) const
+			{
+			WMPGLeagueAnalysis analysis;
+			analysis.messages.push_back("Cet optimiseur de compo ne propose pas d'analyse de ligue.");
+			return analysis;
+			}
 	};

@@ -367,16 +367,3 @@ void WMPGAttachClubElo(WMPGMercatoDataSet& dataSet, const WMPGCache& cache, bool
 		}
 	}
 
-// Backtest d'une journee : on ne garde que les notes connues avant son premier match (pas de fuite
-// d'information future). Sans date de match connue pour la journee, rien n'est retire.
-void WMPGTruncateClubElo(WMPGMercatoDataSet& dataSet, int gameweek)
-	{
-	std::string first;
-	for (const WMPGFixture& fixture : dataSet.fixtures)
-		if (fixture.gameweek == gameweek && fixture.date.size() >= 10 && (first.empty() || fixture.date.substr(0, 10) < first))
-			first = fixture.date.substr(0, 10);
-	if (first.empty()) return;
-
-	for (auto& [id, club] : dataSet.clubs)
-		std::erase_if(club.eloHistory, [&](const auto& entry) { return entry.first >= first; });
-	}

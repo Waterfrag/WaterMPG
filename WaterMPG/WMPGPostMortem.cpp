@@ -223,6 +223,11 @@ namespace
 		data.tieBreak = settings.Get("isOneWay").GetBool(false) ? WMPGTieBreak::Attacker : WMPGTieBreak::Home;
 
 		const Water::WUJson liveState = division->Get("liveState");
+		data.seasonLength = ToInt(liveState.Get("totalGameWeeksWithPlayoffs"),ToInt(liveState.Get("totalGameWeeks")));
+		const auto rules = settings.Get("bonusesRules");
+		for (const auto& key : rules.GetKeys())
+			if (auto bonus = WMPGBonusFromApiName(key); bonus != WMPGBonus::None)
+				data.initialBonuses[bonus] = ToInt(rules.Get(key));
 		const int currentGameweek = ToInt(liveState.Get("currentGameWeekWithPlayoffs"), ToInt(liveState.Get("currentGameWeek")));
 
 		// Equipes.
@@ -820,11 +825,22 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 					}
 
 	WMPGLineupInput input { truncated, day, cancel };
+	auto& inventory = day.teams[opponentId].bonuses;
+	inventory = data.initialBonuses;
+	day.bonusHorizon = std::max(1,data.seasonLength-gameweek.gameweek+1);
+	for (const auto& past : data.gameweeks)
+		if (past.gameweek < gameweek.gameweek)
+			if (const auto* game = past.FindMatch(opponentId))
+				day.history[opponentId].push_back(WMPGToLineupIds(game->match,
+					game->match.home.teamId == opponentId ? game->match.home : game->match.away));
+	for (const auto& past : day.history[opponentId])
+		if (inventory[past.bonus] > 0) --inventory[past.bonus];
 	const WMPGLineupPlan plan = optimizer.Optimize(input);
 	if (!plan.valid) return std::nullopt;
 
 	WMPGPostMortemRecommendation recommendation;
 	recommendation.lineup = plan.lineup;
+	recommendation.byFormation = plan.compositions;
 	recommendation.forecast = plan.evaluation;
 	recommendation.messages = plan.messages;
 	recommendation.forecasts.assign(plan.forecasts.begin(), plan.forecasts.begin() + plan.myForecastCount);
@@ -915,31 +931,38 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 	// les titulaires sans note etant remplaces comme dans un vrai match.
 	if (recommendation)
 		{
-		WMPGPostMortemLineup lineup;
-		lineup.recommended = true;
-		lineup.composition = recommendation->lineup.composition;
-		lineup.forecast = recommendation->forecast;
-		lineup.unavailable = recommendation->unavailable;
-		lineup.home = home;
+		auto replay = [&](const WMPGLineupIds& ids, const WMPGLineupEvaluation& prediction)
+			{
+			WMPGPostMortemLineup lineup;
+			lineup.recommended = true;
+			lineup.composition = ids.composition;
+			lineup.forecast = prediction;
+			lineup.unavailable = recommendation->unavailable;
+			lineup.home = home;
 
-		WMPGMatch match;
-		match.tieBreak = data.tieBreak;
-		const WMPGTeamSheet opponent = CopySheet(match, ourFinal, opponentSheet, "them_");
-		for (const auto& [id, player] : gameweek.performances)
-			match.AddPlayer(player);
+			WMPGMatch match;
+			match.tieBreak = data.tieBreak;
+			const WMPGTeamSheet opponent = CopySheet(match, ourFinal, opponentSheet, "them_");
+			for (const auto& [id, player] : gameweek.performances)
+				match.AddPlayer(player);
 
-		WMPGTeamSheet sheet = WMPGToTeamSheet(recommendation->lineup, match);
-		sheet.teamId = teamId;
-		(home ? match.home : match.away) = std::move(sheet);
-		(home ? match.away : match.home) = opponent;
+			WMPGTeamSheet sheet = WMPGToTeamSheet(ids, match);
+			sheet.teamId = teamId;
+			(home ? match.home : match.away) = std::move(sheet);
+			(home ? match.away : match.home) = opponent;
 
-		lineup.result = engine.Play(match, true);
-		lineup.score = Score(lineup.result, home);
-		lineup.match = std::move(match);
-		const WMPGTeamSheet& played = home ? lineup.match.home : lineup.match.away;
-		lineup.complete = std::count(played.starters.begin(), played.starters.end(), -1) == 0;
-		playVersusAll(lineup);
-		analysis.recommended = std::move(lineup);
+			lineup.result = engine.Play(match, true);
+			lineup.score = Score(lineup.result, home);
+			lineup.match = std::move(match);
+			const WMPGTeamSheet& played = home ? lineup.match.home : lineup.match.away;
+			lineup.complete = std::count(played.starters.begin(), played.starters.end(), -1) == 0;
+			playVersusAll(lineup);
+			return lineup;
+			};
+		analysis.recommended = replay(recommendation->lineup, recommendation->forecast);
+		for (const auto& option : recommendation->byFormation)
+			if (option.lineup)
+				analysis.beforeKickoff.push_back(replay(*option.lineup, option.evaluation));
 		}
 
 	// Base des compos optimales : compo finale adverse + joueurs notes de notre effectif (effectif de

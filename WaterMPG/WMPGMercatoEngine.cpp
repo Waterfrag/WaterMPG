@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -20,7 +21,8 @@ namespace
 	{
 	// 2 : evaluateur "points de match attendus" par defaut. 3 : optimiseur "formations simulees" par defaut.
 	// 4 : previsions de l'optimiseur de compo recalibrees par backtest (--modeltest).
-	constexpr int SETTINGS_VERSION = 4;
+	// 5 : plafonds d'effectif par poste releves (squad.max.D / M / A).
+	constexpr int SETTINGS_VERSION = 5;
 
 	template <typename Module>
 	void WriteModules(WMPGJsonWriter& writer, const char* prefix, WMPGModuleList<Module>& modules)
@@ -96,22 +98,31 @@ void WMPGMercatoEngine::ResetContextOverrides()
 	}
 
 // m_owned : deja dans notre effectif. m_available : achetable (ni possede, ni pris par un autre coach).
+// m_pendingBids : notre offre en cours par joueur (0 : aucune).
 void WMPGMercatoEngine::ComputeAvailability()
 	{
-	const std::set<std::string> unavailable(m_dataSet.mercato.unavailablePlayerIds.begin(), m_dataSet.mercato.unavailablePlayerIds.end());
+	const WMPGMercatoState& mercato = m_dataSet.mercato;
+	const std::set<std::string> unavailable(mercato.unavailablePlayerIds.begin(), mercato.unavailablePlayerIds.end());
 
 	std::set<std::string> owned;
-	for (const WMPGOwnedPlayer& player : m_dataSet.mercato.ownedPlayers)
+	for (const WMPGOwnedPlayer& player : mercato.ownedPlayers)
 		owned.insert(player.playerId);
+
+	std::map<std::string, int> pending;
+	for (const WMPGPendingBid& bid : mercato.pendingBids)
+		pending[bid.playerId] = bid.price;
 
 	m_available.assign(m_dataSet.players.size(), true);
 	m_owned.assign(m_dataSet.players.size(), false);
+	m_pendingBids.assign(m_dataSet.players.size(), 0);
 
 	for (std::size_t p = 0; p < m_dataSet.players.size(); ++p)
 		{
 		const std::string& id = m_dataSet.players[p].id;
 		m_owned[p] = owned.contains(id);
 		m_available[p] = !m_owned[p] && !unavailable.contains(id);
+		if (const auto found = pending.find(id); found != pending.end())
+			m_pendingBids[p] = found->second;
 		}
 	}
 
@@ -259,6 +270,11 @@ bool WMPGMercatoEngine::IsInPlan(std::size_t playerIndex) const
 	return m_hasPlan && playerIndex < m_inPlan.size() && m_inPlan[playerIndex];
 	}
 
+int WMPGMercatoEngine::GetPendingBid(std::size_t playerIndex) const
+	{
+	return playerIndex < m_pendingBids.size() ? m_pendingBids[playerIndex] : 0;
+	}
+
 bool WMPGMercatoEngine::SaveSettings(const std::filesystem::path& path) const
 	{
 	auto& self = const_cast<WMPGMercatoEngine&>(*this);
@@ -337,6 +353,16 @@ bool WMPGMercatoEngine::LoadSettings(const std::filesystem::path& path)
 					for (WMPGParameter& parameter : m_evaluators.At(i).GetParameters().GetParameters())
 						if (EVALUATOR_RECALIBRATED.contains(parameter.id))
 							parameter.value = parameter.defaultValue;
+			}
+
+		// Reglages anterieurs a la version 5 : plafonds d'effectif par poste repris a leur nouvelle valeur par defaut.
+		if (root.Get("version").GetInteger(0) < 5)
+			{
+			static const std::set<std::string> RAISED = { "squad.max.D", "squad.max.M", "squad.max.A" };
+			for (std::size_t i = 0; i < m_optimizers.Count(); ++i)
+				for (WMPGParameter& parameter : m_optimizers.At(i).GetParameters().GetParameters())
+					if (RAISED.contains(parameter.id))
+						parameter.value = parameter.defaultValue;
 			}
 		}
 	catch (...)

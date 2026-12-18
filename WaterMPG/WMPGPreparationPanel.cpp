@@ -156,7 +156,9 @@ void WMPGPreparationPanel::DrawContent()
 	const auto& matchDay = engine.GetDataSet().matchDay;
 	if (!matchDay)
 		{
-		ImGui::TextDisabled("Preparation de match indisponible (simulation ou ligue sans token).");
+		const std::string& reason = engine.GetDataSet().matchDayMissingReason;
+		ImGui::TextDisabled("Preparation de match indisponible.");
+		ImGui::TextWrapped("%s", reason.empty() ? "Simulation, ligue sans token ou tournoi non rejoint." : reason.c_str());
 		return;
 		}
 
@@ -221,6 +223,8 @@ void WMPGPreparationPanel::DrawContent()
 	if (!plan.valid)
 		return;
 
+	if (!plan.diagnostics.empty() && ImGui::CollapsingHeader("Robustesse et validation"))
+		for (const auto& row : plan.diagnostics) ImGui::TextWrapped("%s", row.c_str());
 	DrawRecommendation(day);
 	}
 
@@ -533,7 +537,7 @@ void WMPGPreparationPanel::DrawBonuses()
 
 	ImGui::EndTable();
 
-	ImGui::TextDisabled("Gain requis : ce que le bonus rapporterait en le gardant pour les matchs suivants (gains estimes ci-contre, decotes), et au moins le gain minimum. Le bonus conseille est celui qui depasse le plus son gain requis.");
+	ImGui::TextDisabled("Gain requis : ce que le bonus rapporterait en le gardant pour les matchs suivants (gains estimes ci-contre, decotes), et au moins le gain minimum. Choix fait avant audit. Les gains affiches sont reestimes sur les memes tirages, face a la feuille recommandee sans bonus (reference standard pour le 424).");
 	}
 
 const WMPGLineupIds& WMPGPreparationPanel::SelectedLineup() const
