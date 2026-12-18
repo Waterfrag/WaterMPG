@@ -239,8 +239,10 @@ Live, Post mortem).
   - évaluateur « Critères pondérés » : tableau Critère / Valeur brute / Niveau (normalisé par
     poste) / Poids / Points (contribution à la note avant pénalité d'incertitude).
 - **Statistiques** : saison en cours et précédente (matchs du club, joués, titulaire, buts,
-  passes, note moyenne), puis les derniers matchs (adversaire, titulaire / remplaçant / absent,
-  note, buts).
+  passes, note moyenne), puis les matchs (adversaire, titulaire / remplaçant / absent, note,
+  buts). Si le chargement n'a pas récupéré la saison complète du joueur (seulement les derniers
+  matchs du pool), elle est téléchargée en arrière-plan à la sélection (lecture publique, cache
+  12 h) ; elle sert aussi au calcul suivant, qui n'est pas relancé automatiquement.
 - **Calendrier de la période** : adversaires des journées couvertes par la ligue ; les
   journées sans adversaire connu sont comptées comme neutres.
 
@@ -359,16 +361,16 @@ Les compos sont calculées en parallèle : chacune démarre dès que la compo pr
 
 **Simulation.** Des saisons complètes sont ensuite simulées avec ces compos, bonus compris : une seule série de prestations par journée, commune à tous les matchs. Les matchs déjà terminés comptent avec leur score officiel ; une journée en direct est simulée entièrement (les notes déjà tombées sont ignorées). Les scénarios viennent de la banque en cache (lot titre). Le résultat ne dépend pas du nombre de threads.
 
-**Réglages** : *Saisons simulées* (5 000 par défaut, 100 à 50 000) ; *Force (tous contre tous)*, qui ajoute pour chaque saison et chaque journée les matchs de chaque coach contre chacun des autres, avec les mêmes compos sans leur bonus.
+**Réglages** : *Saisons simulées* (5 000 par défaut, 100 à 50 000) ; *Force (tous contre tous)*, décochée par défaut, qui ajoute pour chaque saison et chaque journée les matchs de chaque coach contre chacun des autres, avec les mêmes compos sans leur bonus.
 
 **Onglets**
 
-- **Classement** : classement actuel (points, matchs, V-N-D, différence), puis *Force* = points par match attendus contre chacun des autres coachs, à domicile et à l’extérieur, sans bonus (infobulle : buts marqués et encaissés par match) ; *Calendrier* = points par match attendus sur les matchs restants réels (bonus compris) ; points et différence attendus en fin de saison régulière ; rang moyen ; chance de finir premier (égalités parfaites partagées) ; avec des playoffs, chance de se qualifier et d’être champion ; enfin la distribution du rang final (égalités départagées au hasard). Notre équipe est en bleu.
+- **Classement** : classement actuel (points, matchs, V-N-D, différence), puis *Force* = points par match attendus contre chacun des autres coachs, à domicile et à l’extérieur, sans bonus (infobulle : buts marqués et encaissés par match) ; *Calendrier* = points par match attendus sur les matchs restants réels (bonus compris) ; points et différence attendus en fin de saison régulière ; rang moyen ; avec des playoffs, chance de se qualifier et d’être champion ; enfin la distribution du rang final (égalités départagées au hasard ; la colonne « 1er » donne la chance de finir premier). Notre équipe est en bleu.
 - **Journées** : pour une journée, chaque affiche avec les chances de victoire à domicile, de nul et de victoire à l’extérieur, les buts attendus et le score le plus probable (avec sa fréquence) ; le score réel pour les matchs joués.
 - **Compos** : pour une journée de saison régulière, la compo de chaque coach (ou d’un seul) : formation, adversaire, somme des notes attendues des titulaires (présence comprise), titulaires par ligne, capitaine, banc, remplacements tactiques et bonus. « (optimisée) » : préparation complète ; « (estimée) » : l’optimisation a échoué pour ce coach, compo heuristique et bonus tiré au hasard.
 - **Hypothèses** : rappel des hypothèses du calcul, nombre de compos optimisées, usage du cache de scénarios.
 
-Playoffs (affiches inconnues d’avance) : compos heuristiques ; les 2^r premiers sont qualifiés, le premier rencontre le dernier, chaque équipe utilise le premier bonus de son stock restant et une égalité est tirée au sort.
+Playoffs (affiches inconnues d’avance) : compos heuristiques ; les N premiers sont qualifiés (nombre fixé par la ligue), dans le tableau de MPG (premier contre dernier ; à 6, les deux premiers sont exemptés du barrage), chaque équipe utilise le premier bonus de son stock restant et une égalité est tirée au sort.
 
 ---
 

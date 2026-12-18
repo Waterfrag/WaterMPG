@@ -42,6 +42,12 @@ class WMPGApiDataProvider : public WMPGDataProvider
 
 		WMPGMercatoDataSet Load(const WMPGCompetition& competition, const WMPGLoadOptions& options, const WMPGProgressCallback& progress) override;
 
+		// Detail match par match d'un joueur (/championship-player-stats, lecture publique, cache 12 h), charge a
+		// la demande (fenetre joueur) ; utilisable hors du thread de l'interface. nullopt et error en cas d'echec.
+		std::optional<Water::WUJson> FetchPlayerDetails(const std::string& playerId, int season, std::string& error) const;
+		// Applique ce detail au joueur (saison complete, journees de la competition en Ligue Super).
+		static void ApplyFetchedPlayerDetails(WMPGPlayerProfile& player, const Water::WUJson& details, const WMPGMercatoDataSet& dataSet);
+
 	private:
 		enum class Access
 			{

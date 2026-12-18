@@ -16,8 +16,12 @@
 #include "WMPGLoadTask.h"
 #include "WMPGMercatoEngine.h"
 
+#include <WUJson.h>
+
 #include <filesystem>
+#include <future>
 #include <optional>
+#include <map>
 #include <string>
 
 class WMPGAppState
@@ -64,6 +68,18 @@ class WMPGAppState
 		bool IsLoading() const { return m_loadTask.IsRunning(); }
 		void GetLoadProgress(std::string& step, float& progress) const { m_loadTask.GetProgress(step, progress); }
 
+		// Saison complete d'un joueur (detail match par match) chargee a la demande, en arriere-plan : le
+		// chargement ne la recupere que pour certains joueurs (effectifs du match, cibles du mercato).
+		// Sans effet si elle est deja la, en cours, ou a deja echoue pour ce jeu de donnees.
+		void RequestPlayerDetails(const std::string& playerId);
+		bool IsLoadingPlayerDetails(const std::string& playerId) const { return m_playerDetailsTask.valid() && m_playerDetailsId == playerId; }
+		// Echec du chargement de ce joueur pour le jeu de donnees courant (nullptr sinon).
+		const std::string* GetPlayerDetailsError(const std::string& playerId) const
+			{
+			const auto iterator = m_playerDetailsFailed.find(playerId);
+			return iterator == m_playerDetailsFailed.end() ? nullptr : &iterator->second;
+			}
+
 		// A appeler a chaque image : recupere le resultat du chargement.
 		void Update();
 
@@ -88,6 +104,17 @@ class WMPGAppState
 
 	private:
 		WMPGLoadTask m_loadTask;
+
+		struct PlayerDetailsResult
+			{
+			std::optional<Water::WUJson> details;
+			std::string error;
+			};
+		std::future<PlayerDetailsResult> m_playerDetailsTask;
+		std::string m_playerDetailsId;
+		int m_playerDetailsGeneration = 0;            // dataGeneration au lancement (resultat ignore apres un rechargement).
+		std::map<std::string, std::string> m_playerDetailsFailed;  // Echecs du jeu de donnees courant (pas de nouvel essai a chaque image).
+		void PollPlayerDetails();
 
 		std::filesystem::path m_dataDirectory;
 		std::filesystem::path m_settingsPath;

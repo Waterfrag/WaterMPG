@@ -23,6 +23,22 @@ double TitleShare(const std::vector<Standing>& table, int mine)
 	return 1.0/tied;
 	}
 
+// Playoffs MPG (verifie dans l'app MPG, 2026-12-18) : les N premiers (2, 4, 6 ou 8), premier contre dernier
+// puis tableau fixe (8 : 1-8, 4-5, 3-6, 2-7 ; demies 1-8/4-5 et 3-6/2-7). Tableau complete a 2^rounds par
+// des places vides (-1) : a 6, les 2 premiers sont exemptes, barrages 4-5 et 3-6, puis 1 contre le
+// vainqueur de 4-5 et 2 contre celui de 3-6.
+bool ValidPlayoffs(int rounds, int contestants, std::size_t teams)
+	{
+	return contestants >= 2 && static_cast<std::size_t>(contestants) <= teams && rounds <= 10 && contestants <= (1 << rounds);
+	}
+
+// players : equipes triees par classement final ; garde les qualifies et complete le tableau.
+void SeedPlayoffs(std::vector<int>& players, int contestants, int rounds)
+	{
+	players.resize(std::min(players.size(), static_cast<std::size_t>(contestants)));
+	players.resize(std::size_t{1} << rounds, -1);
+	}
+
 std::vector<double> TitleProbabilities(const WMPGLineupInput& input, const Settings& settings,
 	const std::vector<WMPGLineupIds>& finalists)
 	{
@@ -32,7 +48,8 @@ std::vector<double> TitleProbabilities(const WMPGLineupInput& input, const Setti
 	const int rounds = input.dataSet.league.playoffGameweeks;
 	const int regular = day.totalGameweeks - rounds;
 	if (rounds < 0 || rounds > 10 || regular < day.divisionGameweek ||
-		(rounds && (std::size_t{1} << rounds) > day.teams.size())) return {};
+		(rounds && !ValidPlayoffs(rounds, input.dataSet.league.PlayoffContestants(), day.teams.size()))) return {};
+	const int contestants = input.dataSet.league.PlayoffContestants();
 	std::map<std::string,int> ids;
 	std::vector<Squad> squads;
 	WMPGMatch match;
@@ -146,7 +163,7 @@ std::vector<double> TitleProbabilities(const WMPGLineupInput& input, const Setti
 				}
 			if (knockout)
 				{
-				// Hypothese : top 2^r, premier contre dernier puis tableau fixe.
+				// Tableau MPG (PlayoffBracket) : N premiers, premier contre dernier puis tableau fixe.
 				// Memes tirages de bonus et de departage quelle que soit la decision testee.
 				match.tieBreak = WMPGTieBreak::Attacker;
 				std::vector<WMPGBonus> use(ids.size(),WMPGBonus::None);
@@ -173,12 +190,13 @@ std::vector<double> TitleProbabilities(const WMPGLineupInput& input, const Setti
 							if (table[a].Key() != table[b].Key()) return table[a].Key() > table[b].Key();
 							return luck[a] > luck[b];
 							});
-						players.resize(std::size_t{1} << rounds);
+						SeedPlayoffs(players, contestants, rounds);
 						}
 					std::vector<int> winners;
 					for (std::size_t j=0; j<players.size()/2; ++j)
 						{
 						const int h=players[j], a=players[players.size()-1-j];
+						if (h < 0 || a < 0) { winners.push_back(std::max(h, a)); continue; }   // Exempte.
 						match.home = sheets[h]; match.away = sheets[a];
 						AssignBonus(match.home,use[h],sheets[a],forecast,builder,squads[h]);
 						AssignBonus(match.away,use[a],sheets[h],forecast,builder,squads[a]);

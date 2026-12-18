@@ -67,6 +67,10 @@ void WMPGPlayerPanel::DrawContent()
 	const WMPGPlayerEvaluation& evaluation = engine.GetEvaluations()[index];
 	const WMPGBidRange& bid = engine.GetBids()[index];
 
+	// Saison complete a la demande : le pool ne donne que les derniers matchs (applique a une image suivante).
+	if (!player.currentSeason.matchesComplete && player.currentSeason.HasData())
+		m_state.RequestPlayerDetails(player.id);
+
 	// --- En-tete --------------------------------------------------------------
 	ImGui::Text("%s %s", player.firstName.c_str(), player.lastName.c_str());
 	ImGui::TextDisabled("%s - %s (%s) - cote %d", dataSet.GetClubName(player.clubId).c_str(),
@@ -174,9 +178,17 @@ void WMPGPlayerPanel::DrawContent()
 			ImGui::EndTable();
 			}
 
+		if (!player.currentSeason.matchesComplete && player.currentSeason.HasData())
+			{
+			if (m_state.IsLoadingPlayerDetails(player.id))
+				ImGui::TextDisabled("Chargement de la saison complete...");
+			else if (const std::string* error = m_state.GetPlayerDetailsError(player.id))
+				ImGui::TextDisabled("Saison complete indisponible (%s).", error->c_str());
+			}
+
 		if (!player.currentSeason.matches.empty())
 			{
-			ImGui::TextUnformatted("Derniers matchs :");
+			ImGui::TextUnformatted(player.currentSeason.matchesComplete ? "Matchs de la saison :" : "Derniers matchs :");
 
 			for (auto iterator = player.currentSeason.matches.rbegin(); iterator != player.currentSeason.matches.rend(); ++iterator)
 				{

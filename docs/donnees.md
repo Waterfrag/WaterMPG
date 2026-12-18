@@ -254,6 +254,7 @@ Le pool ne donne que les totaux de la saison et les 3 derniers matchs. Le détai
 - Option « Détail match par match » (`loadPlayerDetails`) : tous les joueurs ayant joué (plusieurs centaines de requêtes, cache 12 h) ; apporte aussi les résultats de tous les matchs.
 - Sinon, au mercato : détail ciblé sur les **titulaires habituels ayant manqué des matchs** (au moins un match joué, au moins un match du club manqué, titulaire dans ≥ 60 % de ses matchs joués), les 150 plus fortes cotes au plus.
 - En préparation de journée : les joueurs des deux effectifs du match à préparer.
+- À la demande : le joueur sélectionné dans la fenêtre Joueur, s'il n'a pas encore son détail (téléchargé en arrière-plan, appliqué au jeu de données chargé jusqu'au prochain chargement).
 
 ### 4.4 Statuts (blessures, suspensions)
 

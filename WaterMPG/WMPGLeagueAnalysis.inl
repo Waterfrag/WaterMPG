@@ -25,8 +25,9 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 	const int rounds = input.dataSet.league.playoffGameweeks;
 	const int total = std::max(day.totalGameweeks, day.schedule.rbegin()->first);
 	const int regular = total - rounds;
-	if (rounds < 0 || rounds > 10 || regular < 1 || (rounds && (std::size_t{1} << rounds) > day.teams.size()))
+	if (rounds < 0 || rounds > 10 || regular < 1 || (rounds && !ValidPlayoffs(rounds, input.dataSet.league.PlayoffContestants(), day.teams.size())))
 		return fail("Playoffs incoherents avec le nombre d'equipes.");
+	const int contestants = rounds ? input.dataSet.league.PlayoffContestants() : 0;
 
 	// Equipes et joueurs de la simulation (un WMPGMatch commun, un index par joueur).
 	std::map<std::string, int> ids;
@@ -263,7 +264,7 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 				std::mt19937 rng(settings.latentSeed ^ (0x9e3779b9u * static_cast<unsigned>(w)) ^ (0x85ebca6bu * static_cast<unsigned>(s + 1)));
 				if (knockout)
 					{
-					// Hypothese : top 2^r, premier contre dernier puis tableau fixe ; premier bonus du stock.
+					// Tableau MPG (PlayoffBracket) : N premiers, premier contre dernier puis tableau fixe ; premier bonus du stock.
 					local.tieBreak = WMPGTieBreak::Attacker;
 					auto& players = bracket[s];
 					if (w == regular + 1)
@@ -275,16 +276,18 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 							if (tables[s][a].Key() != tables[s][b].Key()) return tables[s][a].Key() > tables[s][b].Key();
 							return luck[s][a] > luck[s][b];
 							});
-						players.resize(std::size_t{1} << rounds);
+						SeedPlayoffs(players, contestants, rounds);
 						}
 					std::vector<WMPGBonus> use(teamCount, WMPGBonus::None);
 					for (int t : players)
+						if (t >= 0)
 						for (auto& [b, q] : stocks[s][t])
 							if (q > 0 && b != WMPGBonus::None) { use[t] = b; --q; break; }
 					std::vector<int> winners;
 					for (std::size_t j = 0; j < players.size() / 2; ++j)
 						{
 						const int h = players[j], a = players[players.size() - 1 - j];
+						if (h < 0 || a < 0) { winners.push_back(std::max(h, a)); continue; }   // Exempte.
 						local.home = sheets[h];
 						local.away = sheets[a];
 						AssignBonus(local.home, use[h], sheets[a], forecast, builder, squads[h]);
@@ -420,7 +423,7 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 			auto& team = result.teams[order[rank]];
 			team.rankShare[rank] += 1.0 / n;
 			team.expectedRank += (rank + 1.0) / n;
-			if (rounds && rank < (1 << rounds)) team.playoffs += 1.0 / n;
+			if (rounds && rank < contestants) team.playoffs += 1.0 / n;
 			}
 		for (int t = 0; t < teamCount; ++t)
 			{
@@ -463,7 +466,7 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 		"de l'adversaire est celle calculee pour lui a la journee d'avant. Statuts actuels jusqu'a la journee a preparer, tous les joueurs disponibles ensuite.");
 	result.messages.push_back("Force (tous contre tous) : memes compos, sans leur bonus, contre chacun des autres coachs a domicile et a l'exterieur.");
 	if (rounds)
-		result.messages.push_back("Playoffs (affiches inconnues d'avance) : compos heuristiques, les 2^r premiers, premier contre dernier, premier bonus du stock restant, egalite tiree au sort.");
+		result.messages.push_back("Playoffs (affiches inconnues d'avance) : compos heuristiques, les " + std::to_string(contestants) + " premiers (tableau MPG : premier contre dernier, a 6 les 2 premiers exemptes du barrage), premier bonus du stock restant, egalite tiree au sort.");
 	if (settings.useBank)
 		{
 		const auto bank = WMPGBank::Stats();

@@ -2,6 +2,7 @@
 
 #include "WMPGApiDataProvider.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -47,6 +48,7 @@ void WMPGAppState::StartLoad(const WMPGCompetition& selectedCompetition)
 void WMPGAppState::Update()
 	{
 	engine.PollOptimization();
+	PollPlayerDetails();
 
 	if (auto error = m_loadTask.TakeError())
 		loadError = *error;
@@ -58,7 +60,64 @@ void WMPGAppState::Update()
 		Recalculate();
 		forceRefresh = false;
 		dataGeneration++;
+		m_playerDetailsFailed.clear();
 		inputGeneration++;
+		}
+	}
+
+void WMPGAppState::RequestPlayerDetails(const std::string& playerId)
+	{
+	if (m_playerDetailsTask.valid() || !engine.HasData() || m_playerDetailsFailed.count(playerId))
+		return;
+
+	const WMPGMercatoDataSet& dataSet = engine.GetDataSet();
+	const auto index = FindPlayerIndex(playerId);
+	if (!index || dataSet.players[*index].currentSeason.matchesComplete)
+		return;
+
+	// Copies, comme pour le chargement : le token peut changer pendant la requete.
+	const WMPGClient apiClient = client;
+	const std::filesystem::path cacheDirectory = m_dataDirectory / "cache";
+	const int season = dataSet.league.season;
+
+	m_playerDetailsId = playerId;
+	m_playerDetailsGeneration = dataGeneration;
+	m_playerDetailsTask = std::async(std::launch::async, [apiClient, cacheDirectory, playerId, season]()
+		{
+		PlayerDetailsResult result;
+		try
+			{
+			WMPGApiDataProvider provider(apiClient, WMPGCache(cacheDirectory));
+			result.details = provider.FetchPlayerDetails(playerId, season, result.error);
+			}
+		catch (const std::exception& exception) { result.error = exception.what(); }
+		return result;
+		});
+	}
+
+// Resultat applique sur le thread de l'interface : les calculs en arriere-plan travaillent sur des
+// copies du jeu de donnees. Pas de recalcul automatique : le detail sert a l'affichage, et sera
+// pris en compte au prochain calcul (titularisation hors blessures et suspensions).
+void WMPGAppState::PollPlayerDetails()
+	{
+	if (!m_playerDetailsTask.valid() || m_playerDetailsTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+		return;
+
+	PlayerDetailsResult result = m_playerDetailsTask.get();
+	if (m_playerDetailsGeneration != dataGeneration || !engine.HasData())
+		return;   // Donnees rechargees entre-temps : la fenetre redemandera si besoin.
+
+	const auto index = FindPlayerIndex(m_playerDetailsId);
+	if (!index) return;
+
+	WMPGMercatoDataSet& dataSet = engine.GetDataSet();
+	WMPGPlayerProfile& player = dataSet.players[*index];
+	if (result.details)
+		WMPGApiDataProvider::ApplyFetchedPlayerDetails(player, *result.details, dataSet);
+
+	if (!player.currentSeason.matchesComplete)
+		{
+		m_playerDetailsFailed[m_playerDetailsId] = (result.error.empty() ? "detail sans matchs pour ce championnat" : result.error);
 		}
 	}
 

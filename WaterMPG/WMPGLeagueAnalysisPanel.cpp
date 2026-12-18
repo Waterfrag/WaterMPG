@@ -218,7 +218,7 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 	const WMPGLeagueAnalysis& analysis = *m_analysis;
 	const int teamCount = static_cast<int>(analysis.teams.size());
 	const bool playoffs = analysis.playoffRounds > 0;
-	const int fixed = 11 + (playoffs ? 2 : 0);
+	const int fixed = 10 + (playoffs ? 2 : 0);
 	constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit
 		| ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
 	if (!ImGui::BeginTable("##Standings", fixed + teamCount, flags)) return;
@@ -233,7 +233,6 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 	ImGui::TableSetupColumn("Calendrier");
 	ImGui::TableSetupColumn("Pts finaux");
 	ImGui::TableSetupColumn("Rang moyen");
-	ImGui::TableSetupColumn("1er");
 	if (playoffs)
 		{
 		ImGui::TableSetupColumn("Playoffs");
@@ -248,7 +247,6 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 			{ 7, "Points par match attendus sur ses matchs restants (adversaires reels, bonus compris)." },
 			{ 8, "Points attendus a la fin de la saison reguliere." },
 			{ 9, "Rang moyen a la fin de la saison reguliere." },
-			{ 10, "Chance de finir premier de la saison reguliere (egalites parfaites partagees)." },
 		};
 	ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
 	for (int column = 0; column < fixed + teamCount; ++column)
@@ -285,8 +283,7 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 		ImGui::TableSetColumnIndex(8); ImGui::Text("%.1f", team.expectedPoints);
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Difference de buts attendue : %+.1f", team.expectedDifference);
 		ImGui::TableSetColumnIndex(9); ImGui::Text("%.1f", team.expectedRank);
-		ImGui::TableSetColumnIndex(10); ShadeCell(team.first, ImVec4(0.95f, 0.75f, 0.2f, 1.0f)); Percent(team.first);
-		int column = 11;
+		int column = 10;
 		if (playoffs)
 			{
 			ImGui::TableSetColumnIndex(column++); ShadeCell(team.playoffs, ImVec4(0.3f, 0.8f, 0.4f, 1.0f)); Percent(team.playoffs);

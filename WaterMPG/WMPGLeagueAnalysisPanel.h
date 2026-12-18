@@ -49,7 +49,7 @@ class WMPGLeagueAnalysisPanel : public Water::WUIPanel
 
 		// Reglages du calcul.
 		int m_draws = 5000;
-		bool m_strength = true;
+		bool m_strength = false;   // Decoche par defaut : allonge nettement le calcul.
 
 		// Affichage.
 		int m_resultsGameweek = 0;

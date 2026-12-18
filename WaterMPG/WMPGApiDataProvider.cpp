@@ -708,6 +708,19 @@ void WMPGApiDataProvider::LoadSquadDetails(const std::set<std::string>& squadIds
 		}
 	}
 
+std::optional<Water::WUJson> WMPGApiDataProvider::FetchPlayerDetails(const std::string& playerId, int season, std::string& error) const
+	{
+	WMPGMercatoDataSet scratch;   // Recoit les avertissements de Fetch.
+	auto details = Fetch("/championship-player-stats/" + playerId + "/" + std::to_string(season), Access::Public, 12 * HOUR, false, WMPGLoadOptions{}, scratch);
+	if (!details && !scratch.warnings.empty()) error = scratch.warnings.back();
+	return details;
+	}
+
+void WMPGApiDataProvider::ApplyFetchedPlayerDetails(WMPGPlayerProfile& player, const Water::WUJson& details, const WMPGMercatoDataSet& dataSet)
+	{
+	ApplyDetailsInCompetition(player, details, dataSet);
+	}
+
 WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition, const WMPGLoadOptions& options, const WMPGProgressCallback& progress)
 	{
 	auto report = [&](const std::string& step, float value) { if (progress) progress(step, value); };
@@ -774,6 +787,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		if (settings.Get("arePlayoffsEnabled").GetBool(false))
 			{
 			const int contestants = ToInt(settings.Get("playoffsContestantsQuantity"), 0);
+			league.playoffContestants = contestants;
 			for (int remaining = contestants; remaining > 1; remaining = (remaining + 1) / 2)
 				playoffGameweeks++;
 			}

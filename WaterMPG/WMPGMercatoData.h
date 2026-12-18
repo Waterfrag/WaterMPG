@@ -228,6 +228,11 @@ struct WMPGLeagueContext
 	int firstGameweek = 1;
 	int lastGameweek = 1;
 	int playoffGameweeks = 0;
+	// Qualifies pour les playoffs (gameSettings.playoffsContestantsQuantity : 2, 4, 6 ou 8). Tableau MPG : premier
+	// contre dernier, tableau fixe ; a 6, les 2 premiers sont exemptes du barrage (3-6, 4-5). 0 si inconnu.
+	int playoffContestants = 0;
+	// Qualifies retenus : playoffContestants, sinon 2^playoffGameweeks (ancienne hypothese).
+	int PlayoffContestants() const { return playoffContestants > 0 ? playoffContestants : (playoffGameweeks > 0 && playoffGameweeks < 31 ? 1 << playoffGameweeks : 0); }
 
 	// Aller simple (gameSettings.isOneWay) : l'attaquant gagne les egalites des deux cotes.
 	bool oneWay = false;
