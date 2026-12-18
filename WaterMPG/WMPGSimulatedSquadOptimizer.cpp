@@ -159,6 +159,9 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 	m_parameters.AddBool("bids.optimal", "Mises au gain attendu", true,
 		"Mise qui maximise chance de l'emporter x (valeur de la cible - mise), la chance venant des encheres observees sur MPGStats "
 		"(taille de ligue et tour). Desactive : prix de marche + part de la perte ci-dessus.");
+	m_parameters.AddFloat("bids.flatTolerance", "Tolerance du gain attendu", 0.05, 0.0, 0.3,
+		"Parmi les mises dont le gain attendu est a moins de cette part du meilleur, la plus haute est retenue : quand la courbe est plate, "
+		"quelques credits de plus achetent des chances de l'emporter pour un cout d'opportunite negligeable (0 : mise au gain strictement maximal).");
 
 	m_parameters.AddFloat("bids.maxPlayerShare", "Mise max sur un joueur (part du budget)", 0.0, 0.0, 1.0,
 		"Garde-fou : aucune mise ne depasse cette part du budget restant (0 : pas de limite). Limite une cible dont la valeur est surestimee "
@@ -653,6 +656,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			const int coachCount = dataSet.league.coachCount;
 			// Mise maximale sur un seul joueur (garde-fou) : jamais sous sa cote.
 			const double playerShare = m_parameters.Get("bids.maxPlayerShare");
+			const double flatTolerance = m_parameters.Get("bids.flatTolerance");
 			const int playerCap = playerShare > 0.0 ? static_cast<int>(std::floor(playerShare * dataSet.mercato.remainingBudget)) : 1 << 20;
 			const int turn = std::max(1, dataSet.mercato.turn);
 
@@ -690,15 +694,20 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			std::vector<int> bids(targets.size());
 			auto bestBid = [&](const Target& t, double penalty)
 				{
-				int best = t.low;
+				// Gain attendu maximal, puis la plus haute mise a moins de flatTolerance de ce gain : sur une courbe plate,
+				// la mise la plus basse ne vaut pas mieux que les autres au bruit des estimations pres, et les credits de
+				// plus augmentent la chance d'avoir la cible.
+				std::size_t argmax = 0;
 				double bestScore = -1e300;
+				auto score = [&](std::size_t k) { return t.chance[k] * (t.value - (t.low + static_cast<int>(k))) - penalty * (t.low + static_cast<int>(k)); };
 				for (std::size_t k = 0; k < t.chance.size(); ++k)
-					{
-					const int b = t.low + static_cast<int>(k);
-					const double score = t.chance[k] * (t.value - b) - penalty * b;
-					if (score > bestScore + 1e-12) { bestScore = score; best = b; }
-					}
-				return best;
+					if (score(k) > bestScore + 1e-12) { bestScore = score(k); argmax = k; }
+				const double gain = t.chance[argmax] * (t.value - (t.low + static_cast<int>(argmax)));
+				const double threshold = bestScore - flatTolerance * std::max(0.0, gain);
+				std::size_t chosen = argmax;
+				for (std::size_t k = t.chance.size(); k-- > argmax;)
+					if (score(k) >= threshold) { chosen = k; break; }
+				return t.low + static_cast<int>(chosen);
 				};
 			auto lineTotal = [&](std::size_t line, double penalty)
 				{
@@ -976,61 +985,84 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		for (std::size_t p=0;p<fallback.size();++p)
 			if (fallback[p].affordable)
 				fallback[p].target=fallback[p].maximum=MarketPrice(dataSet.players[p],fallback[p]);
-		// Points d'un effectif reconstruit, partages entre candidats : le premier thread qui le rencontre le simule,
-		// les autres attendent son resultat (valeur deterministe, donc identique quel que soit l'ordre).
-		std::mutex cacheMutex;
-		std::map<std::pair<std::size_t,std::vector<std::string>>,std::shared_future<double>> cache;
-		auto assess=[&](Candidate& candidate,WMPGKnapsackSquadOptimizer& completion,WMPGMercatoDataSet& drawn)
+		// Trois temps, chacun reparti sur tous les threads :
+		//   1. pour chaque audit (candidat, et son plan initial s'il a ete modifie), les marches tires et l'effectif
+		//      reconstruit de chacun ; les effectifs a rejouer en matchs sont mis en commun (meme effectif, meme
+		//      reference : une seule simulation, partagee entre candidats) ;
+		//   2. la simulation de chaque effectif distinct ;
+		//   3. le bilan de chaque audit, puis le choix entre proposition et plan initial.
+		// Chaque valeur est deterministe : le resultat ne depend ni de l'ordre ni du nombre de threads.
+		struct Audit
 			{
-			std::vector<int> wins(candidate.plan.picks.size());
+			Candidate* candidate = nullptr;
+			std::size_t index = 0;          // Candidat d'origine.
+			std::vector<int> wins;
+			std::vector<int> squads;        // Par marche rejoue : effectif distinct (-1 : pas d'effectif complet).
+			};
+		std::vector<Audit> audits;
+		for (std::size_t index=0;index<candidates.size();++index)
+			{
+			audits.push_back({&candidates[index],index,{},{}});
+			if (originals[index]) audits.push_back({&*originals[index],index,{},{}});
+			}
+		std::mutex squadsMutex;
+		std::map<std::pair<std::size_t,std::vector<std::string>>,int> squadIndex;
+		std::vector<std::pair<std::size_t,std::vector<std::string>>> squads;
+		ParallelFor(audits.size(),threads,[&](std::size_t a)
+			{
+			Audit& audit=audits[a];
+			Candidate& candidate=*audit.candidate;
+			auto completion=sharedCompletion;
+			auto& config=completion.GetParameters();
+			config.Set("formation.D",candidates[audit.index].variant->defenders);
+			config.Set("formation.M",candidates[audit.index].variant->midfielders);
+			config.Set("formation.A",candidates[audit.index].variant->attackers);
+			auto drawn=dataSet;
+			audit.wins.assign(candidate.plan.picks.size(),0);
 			for (int d=0;d<draws;++d)
 				{
 				ThrowIfCancelled();
 				const auto& w=worlds[d];
 				std::vector<std::pair<std::size_t,int>> acquisitions;
-				for (std::size_t i=0;i<wins.size();++i)
+				for (std::size_t i=0;i<audit.wins.size();++i)
 					{
 					const auto& pick=candidate.plan.picks[i];
 					if (!pick.owned && w.Wins(pick.playerIndex,pick.price))
 						{
-						++wins[i];
+						++audit.wins[i];
 						acquisitions.emplace_back(pick.playerIndex,pick.price);
 						}
 					}
 				const auto squad=CompleteMarket(input,completion,drawn,fallback,w,acquisitions);
 				if (!squad.feasible) ++candidate.failures;
 				if (d>=samples) continue;
-				double points=0;
-				if (squad.feasible)
-					{
-					std::vector<std::string> ids;
-					for (const auto& pick:squad.picks) ids.push_back(dataSet.players[pick.playerIndex].id);
-					std::sort(ids.begin(),ids.end());
-					// Equilibrer les references entre marches, identiques pour chaque strategie.
-					const auto ref=static_cast<std::size_t>(d)%m_lastReferences.size();
-					std::promise<double> promise;
-					std::shared_future<double> value;
-					bool mine=false;
-					{
-					std::lock_guard lock(cacheMutex);
-					auto [it,inserted]=cache.try_emplace(std::make_pair(ref,ids));
-					if (inserted) { it->second=promise.get_future().share(); mine=true; }
-					value=it->second;
-					}
-					if (mine)
-						{
-						try { promise.set_value(Simulate(dataSet,ids,{m_lastReferences[ref]},side,gameweeks,simulations,1,true).Average()); }
-						catch (...) { promise.set_exception(std::current_exception()); throw; }
-						}
-					points=value.get();
-					}
-				candidate.matchPoints.push_back(static_cast<float>(points));
+				if (!squad.feasible) { audit.squads.push_back(-1); continue; }
+				std::vector<std::string> ids;
+				for (const auto& pick:squad.picks) ids.push_back(dataSet.players[pick.playerIndex].id);
+				std::sort(ids.begin(),ids.end());
+				// Equilibrer les references entre marches, identiques pour chaque strategie.
+				auto key=std::make_pair(static_cast<std::size_t>(d)%m_lastReferences.size(),std::move(ids));
+				std::lock_guard lock(squadsMutex);
+				auto [it,inserted]=squadIndex.try_emplace(key,static_cast<int>(squads.size()));
+				if (inserted) squads.push_back(std::move(key));
+				audit.squads.push_back(it->second);
 				}
-			for (std::size_t i=0;i<wins.size();++i)
+			});
+		std::vector<double> squadPoints(squads.size());
+		ParallelFor(squads.size(),threads,[&](std::size_t s)
+			{
+			ThrowIfCancelled();
+			squadPoints[s]=Simulate(dataSet,squads[s].second,{m_lastReferences[squads[s].first]},side,gameweeks,simulations,1,true).Average();
+			});
+		auto conclude=[&](Audit& audit)
+			{
+			Candidate& candidate=*audit.candidate;
+			for (const int s:audit.squads) candidate.matchPoints.push_back(static_cast<float>(s>=0 ? squadPoints[s] : 0.0));
+			for (std::size_t i=0;i<audit.wins.size();++i)
 				if (!candidate.plan.picks[i].owned)
 					{
-					candidate.plan.picks[i].winProbability=double(wins[i])/draws;
-					candidate.expectedWins+=double(wins[i])/draws;
+					candidate.plan.picks[i].winProbability=double(audit.wins[i])/draws;
+					candidate.expectedWins+=double(audit.wins[i])/draws;
 					}
 			double spend=0;
 			for (const auto& pick:candidate.plan.picks)
@@ -1045,31 +1077,22 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			candidate.lossShare=candidate.Average()>0 ? (candidate.Average()-mean)/candidate.Average() : 0;
 			if (candidate.failures) candidate.notes.push_back(Format("%d marches sur %d sans effectif complet.",candidate.failures,draws));
 			};
+		for (Audit& audit:audits) conclude(audit);
 		auto better=[](const Candidate& a,const Candidate& b)
 			{
 			return a.failures!=b.failures ? a.failures<b.failures : a.Score()>b.Score();
 			};
-		ParallelFor(candidates.size(),threads,[&](std::size_t index)
-			{
-			auto& candidate=candidates[index];
-			auto completion=sharedCompletion;
-			auto& config=completion.GetParameters();
-			config.Set("formation.D",candidate.variant->defenders);
-			config.Set("formation.M",candidate.variant->midfielders);
-			config.Set("formation.A",candidate.variant->attackers);
-			auto drawn=dataSet;
-			assess(candidate,completion,drawn);
+		for (std::size_t index=0;index<candidates.size();++index)
 			if (originals[index])
 				{
+				auto& candidate=candidates[index];
 				auto& original=*originals[index];
-				assess(original,completion,drawn);
 				const double before=original.Score(),after=candidate.Score();
 				const bool accept=better(candidate,original);
 				if (!accept) candidate=std::move(original);
 				candidate.notes.push_back(Format("Scores MPG ajustes : initial %.3f, proposition %.3f. %s",before,after,
 					accept ? "Proposition retenue." : "Plan initial conserve."));
 				}
-			});
 		std::stable_sort(candidates.begin(),candidates.end(),better);
 		endStage("risque");
 		riskNotes.push_back(Format("%d marches communs, dont %d rejoues en matchs. Une reference par marche en rotation. Priorite au nombre minimal d'echecs puis aux points moyens (aversion %.2f).",draws,samples,aversion));

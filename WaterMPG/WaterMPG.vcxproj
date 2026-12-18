@@ -156,6 +156,7 @@
     <ClCompile Include="WMPGMonteCarloLineupOptimizer.cpp" />
     <ClCompile Include="WMPGPreparationPanel.cpp" />
     <ClCompile Include="WMPGChampionshipPanel.cpp" />
+    <ClCompile Include="WMPGLineupOptimizer.cpp" />
     <ClCompile Include="WMPGLeagueAnalysisPanel.cpp" />
     <ClCompile Include="WMPGLivePanel.cpp" />
     <ClCompile Include="WMPGMatchView.cpp" />

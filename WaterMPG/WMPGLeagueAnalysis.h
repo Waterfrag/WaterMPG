@@ -13,8 +13,12 @@
 #include "WMPGMercatoData.h"
 
 #include <atomic>
+#include <map>
 #include <string>
 #include <vector>
+
+// Compos de la preparation de match : [journee de ligue][coach].
+using WMPGLeagueLineups = std::map<int, std::map<std::string, WMPGLineupIds>>;
 
 struct WMPGLeagueAnalysisInput
 	{

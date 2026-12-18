@@ -25,8 +25,7 @@ void WMPGSquadPanel::DrawContent()
 		return;
 		}
 
-	// En mercato l'optimisation est relancee a chaque recalcul ; une fois la saison lancee,
-	// seulement a la demande (bouton). Un clic pendant un calcul le relance a son retour.
+	// Optimisation seulement a la demande (bouton), jamais au chargement. Un clic pendant un calcul le relance a son retour.
 	if (ImGui::Button("Optimiser"))
 		engine.RunOptimizationAsync();
 	if (engine.IsOptimizing())

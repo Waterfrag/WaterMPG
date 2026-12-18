@@ -47,7 +47,7 @@ fenêtre principale sont retenus d'une session à l'autre.
 - **Fichier** : vide pour l'instant.
 - **Paramètres**
   - *Recalcul automatique* : si coché, toute modification d'un paramètre ou du contexte de
-    ligue relance le calcul (même case que dans le panneau Paramètres).
+    ligue relance le calcul (même case que dans le panneau Paramètres). Décoché par défaut : le calcul est long, on modifie plusieurs réglages puis on clique sur *Recalculer*.
   - *Recalculer* : relance le pipeline (évaluation, cotation, effectif) sur les données chargées.
   - *Recharger les paramètres* : relit `settings.json` (utile après une modification à la main)
     puis recalcule.
@@ -191,7 +191,7 @@ Effectif proposé par l'optimiseur d'effectif (onglet *Effectif* des Paramètres
 tourne en arrière-plan : en phase mercato il est relancé à chaque recalcul ; une fois la
 saison lancée (ou pour un tournoi rejoint), seulement à la demande.
 
-- **Optimiser** : relance le calcul (un clic pendant un calcul le relance à son retour).
+- **Optimiser** : lance le calcul de l'effectif, seul moyen de le déclencher (rien n'est calculé au chargement ni après une modification ; un clic pendant un calcul le relance à son retour).
   *Optimisation en cours…* s'affiche pendant le calcul.
 - **Copier les mises** : copie dans le presse-papiers la liste des joueurs à acheter
   (poste, nom, club, mise), pour la formation affichée.

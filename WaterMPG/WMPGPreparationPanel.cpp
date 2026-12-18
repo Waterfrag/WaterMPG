@@ -80,7 +80,9 @@ void WMPGPreparationPanel::StartComputation()
 	m_cancel = cancel;
 	m_future = std::async(std::launch::async, [dataSet, cancel, optimizer]()
 		{
-		return optimizer->Optimize({ *dataSet, *dataSet->matchDay, cancel.get() });
+		WMPGLineupInput input{ *dataSet, *dataSet->matchDay, cancel.get() };
+		input.threads = 0;   // Calcul seul : scenarios evalues sur tous les coeurs.
+		return optimizer->Optimize(input);
 		});
 	}
 

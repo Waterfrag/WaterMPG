@@ -35,7 +35,7 @@ class WMPGAppState
 		bool forceRefresh = false;
 		bool loadPlayerDetails = false;
 		// Recalcul du pipeline a chaque modification de parametre (sinon a la demande).
-		bool autoRecalculate = true;
+		bool autoRecalculate = false;   // Faux par defaut : le calcul est long, plusieurs reglages modifies d'affilee lanceraient autant de calculs.
 
 		std::string loadError;
 

@@ -9,7 +9,7 @@
 // optimized[journee][coach] : compo de la preparation de match complete (bonus compris). Elle remplace l'heuristique ;
 // un coach sans compo optimisee (echec) garde l'heuristique et un bonus tire au hasard dans son stock.
 WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const Settings& settings,
-	const std::map<int, std::map<std::string, WMPGLineupIds>>& optimized)
+	const WMPGLeagueLineups& optimized)
 	{
 	using Clock = std::chrono::steady_clock;
 	const auto start = Clock::now();

@@ -97,11 +97,9 @@ void WMPGAppState::Recalculate()
 	if (!engine.HasData())
 		return;
 
-	// Ligue lancee ou tournoi rejoint : l'effectif existe deja, l'optimisation (longue) ne se lance qu'a la demande.
-	if (GetPhase() == WMPGLeaguePhase::Mercato)
-		engine.RunAsync();
-	else
-		engine.Run(false);
+	// Evaluation et prix seulement : l'optimisation de l'effectif (longue) ne se lance qu'au clic sur Optimiser,
+	// jamais au chargement ni apres une modification.
+	engine.Run(false);
 	}
 
 void WMPGAppState::SaveSettings()

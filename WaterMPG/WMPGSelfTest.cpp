@@ -581,6 +581,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			if (!day.divisionMatchId.empty())
 				{
 				WMPGLineupInput lineupInput{ data, day, nullptr };
+				lineupInput.threads = 0;
 				lineupInput.explainFormations = std::find(args.begin(), args.end(), std::wstring(L"explain")) != args.end();
 				for (const std::wstring& arg : args)
 					if (arg.rfind(L"gkmarge=", 0) == 0)

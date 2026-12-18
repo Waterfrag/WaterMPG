@@ -240,7 +240,7 @@ void WMPGChampionshipPanel::DrawContent()
 	const float rowHeight = ImGui::GetTextLineHeightWithSpacing() + 2.0f;
 	const float tableHeight = std::min(rowHeight * (table.rows.size() + 1.5f), ImGui::GetContentRegionAvail().y * (m_club.empty() ? 1.0f : 0.45f));
 	const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
-	if (ImGui::BeginTable("##ChampionshipTable", 14, flags, ImVec2(0.0f, tableHeight)))
+	if (ImGui::BeginTable("##ChampionshipTable", 15, flags, ImVec2(0.0f, tableHeight)))
 		{
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("#");

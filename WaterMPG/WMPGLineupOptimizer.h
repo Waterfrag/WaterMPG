@@ -167,6 +167,9 @@ struct WMPGLineupInput
 	bool explainFormations = false;   // Diagnostic : decomposition des meilleures formations (plan.messages).
 	bool quick = false;               // Evaluation d'un effectif (mercato) : une formation affinee, sans detail par joueur.
 	bool validationLot = false;       // Marches reconstruits, independants du lot des effectifs ideaux.
+	// Threads pour evaluer les scenarios de chaque compo (0 : nombre de coeurs). 1 (sequentiel) quand l'appelant
+	// lance deja plusieurs optimisations en parallele (mercato, post mortem) : evite d'empiler les threads.
+	int threads = 1;
 	};
 
 class WMPGLineupOptimizer
@@ -183,11 +186,13 @@ class WMPGLineupOptimizer
 		// Appele depuis un thread de calcul : ne doit pas modifier les parametres.
 		virtual WMPGLineupPlan Optimize(const WMPGLineupInput& input) const = 0;
 
-		// Analyse de ligue (projection du reste de la saison pour tous les coachs). Appele depuis un thread de calcul.
-		virtual WMPGLeagueAnalysis AnalyzeLeague(const WMPGLeagueAnalysisInput&) const
-			{
-			WMPGLeagueAnalysis analysis;
-			analysis.messages.push_back("Cet optimiseur de compo ne propose pas d'analyse de ligue.");
-			return analysis;
-			}
+		// Analyse de ligue (projection du reste de la saison pour tous les coachs), commune a tous les optimiseurs.
+		// Chaque compo de chaque coach a chaque journee de saison reguliere est celle de Optimize (preparation de
+		// match complete) ; les journees s'enchainent (stock de bonus, compo precedente de l'adversaire). Les
+		// saisons sont ensuite simulees par SimulateLeague. Appele depuis un thread de calcul.
+		WMPGLeagueAnalysis AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const;
+
+		// Simulation des saisons avec les compos calculees (propre au modele de match de l'optimiseur).
+		virtual bool SimulatesLeague() const { return false; }
+		virtual WMPGLeagueAnalysis SimulateLeague(const WMPGLeagueAnalysisInput&, const WMPGLeagueLineups&) const { return {}; }
 	};

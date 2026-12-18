@@ -108,6 +108,9 @@
     <ClCompile Include="WMPGChampionshipPanel.cpp">
       <Filter>Match</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGLineupOptimizer.cpp">
+      <Filter>Match</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGLeagueAnalysisPanel.cpp">
       <Filter>Match</Filter>
     </ClCompile>
