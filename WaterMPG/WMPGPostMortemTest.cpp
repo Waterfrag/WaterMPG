@@ -163,6 +163,7 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 			WMPGLoadOptions loadOptions;
 			loadOptions.loadPlayerDetails = true;
 			loadOptions.clubEloHistory = true;
+			loadOptions.externalStatuses = false;
 			const auto before = std::chrono::steady_clock::now();
 			full = WMPGApiDataProvider(client, WMPGCache(WMPGGetDataDirectory() / "cache")).Load(competition, loadOptions, {});
 			report << Format("Donnees du championnat : %d joueurs, %.1f s\n", static_cast<int>(full->players.size()),

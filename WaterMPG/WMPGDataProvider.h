@@ -4,7 +4,7 @@
 // Une nouvelle source (autre API, fichiers, scraping...) = une nouvelle
 // implementation, sans impact sur l'evaluation, la cotation ou l'optimisation.
 //
-// Seule implementation actuelle : WMPGApiDataProvider (API MPG + MPGStats + ClubElo).
+// Seule implementation actuelle : WMPGApiDataProvider (API MPG + MPGStats + ClubElo + Betinf).
 // Load est appele sur le thread de chargement (WMPGLoadTask) : il ne doit toucher a aucun
 // etat partage avec l'interface.
 
@@ -20,6 +20,7 @@ struct WMPGLoadOptions
 	bool forceRefresh = false;          // Ignore le cache (sauf en secours si le reseau echoue).
 	bool loadPlayerDetails = false;     // Detail match par match de chaque joueur (une requete par joueur).
 	bool clubEloHistory = false;        // Classement ClubElo de la veille de chaque journee jouee (backtests).
+	bool externalStatuses = true;       // Blessures et suspensions Betinf (etat actuel : a couper pour les backtests).
 	const std::atomic<bool>* cancelRequested = nullptr;   // Annulation demandee (testee entre les requetes) ; nullptr : jamais.
 	};
 

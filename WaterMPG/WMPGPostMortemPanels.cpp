@@ -507,6 +507,7 @@ void WMPGPostMortemState::StartAnalysis()
 				WMPGLoadOptions loadOptions;
 				loadOptions.loadPlayerDetails = true;
 				loadOptions.clubEloHistory = true;
+				loadOptions.externalStatuses = false;
 				loadOptions.cancelRequested = &job->cancel;
 
 				WMPGApiDataProvider provider(client, WMPGCache(WMPGGetDataDirectory() / "cache"));

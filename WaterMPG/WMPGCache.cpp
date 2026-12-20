@@ -68,7 +68,9 @@ std::optional<std::string> WMPGCache::Get(const std::string& key, long long maxA
 void WMPGCache::Put(const std::string& key, const std::string& content) const
 	{
 	const std::filesystem::path path = GetPath(key);
-	const std::filesystem::path temporary = path.string() + ".tmp";
+	// Fichier temporaire propre au thread : deux chargements en parallele (match en direct d'une autre
+	// competition) peuvent ecrire la meme entree.
+	const std::filesystem::path temporary = path.string() + "." + std::to_string(GetCurrentThreadId()) + ".tmp";
 
 	{
 	std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);

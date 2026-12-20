@@ -185,6 +185,7 @@ std::vector<WMPGPlayerEvaluation> WMPGWeightedEvaluator::Evaluate(const WMPGMerc
 		evaluation.startProbability = playerMetrics.startRate;
 		evaluation.injuredMatches = playerMetrics.injuredMatches;
 		evaluation.suspendedMatches = playerMetrics.suspendedMatches;
+		evaluation.previousUnavailableMatches = playerMetrics.previousUnavailableMatches;
 		evaluation.expectedGoals = playerMetrics.expectedGoals;
 		evaluation.expectedRating = playerMetrics.rating.value_or(0.0);
 		evaluation.calendarFactor = playerMetrics.calendarFactor;

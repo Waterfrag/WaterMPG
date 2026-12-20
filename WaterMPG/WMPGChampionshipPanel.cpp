@@ -434,7 +434,7 @@ void WMPGChampionshipPanel::DrawContent()
 			ImGui::TableNextColumn(); ImGui::Text("%d", player.quotation);
 			ImGui::TableNextColumn();
 			if (const char* status = WMPGAvailabilityName(player.availability); *status != '\0')
-				ImGui::TextColored(COLOR_STATUS, "%s%s", status, player.mpgAvailability && *player.mpgAvailability != player.availability ? " (corrige)" : "");
+				ImGui::TextColored(COLOR_STATUS, "%s%s", status, player.SourceAvailability() != player.availability ? " (corrige)" : "");
 			ImGui::TableNextColumn();
 			if (entry.mine) ImGui::TextColored(COLOR_MINE, "%s", entry.owner.c_str());
 			else ImGui::TextUnformatted(entry.owner.c_str());

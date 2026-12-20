@@ -81,6 +81,19 @@ struct WMPGPlayerSeasonStats
 	std::vector<WMPGPlayerMatchStats> matches;
 	bool matchesComplete = false;   // matches couvre toute la saison (detail joueur charge), sinon seulement les derniers matchs.
 
+	// Statuts MPG publies avant chaque journee jouee (/championship-players-statuses) : journee -> 1 incertain,
+	// 2 blesse, 3 suspendu, 6 absent. Un joueur non liste etait disponible. Saison en cours : meme numerotation
+	// que matches (journee de la competition en Ligue Super) ; saison N-1 : journee du championnat reel.
+	std::map<int, int> statusHistory;
+	int statusHistoryGameweeks = 0;   // Journees dont la liste a ete lue (0 : historique non charge).
+
+	// Statut publie avant la journee (0 si non liste).
+	int StatusAt(int gameweek) const
+		{
+		const auto found = statusHistory.find(gameweek);
+		return found != statusHistory.end() ? found->second : 0;
+		}
+
 	bool HasData() const { return matchesPlayed > 0 || !matches.empty(); }
 	};
 
@@ -96,6 +109,21 @@ enum class WMPGPlayerAvailability
 	};
 
 const char* WMPGAvailabilityName(WMPGPlayerAvailability availability);
+
+// Statut d'une source externe de blessures et suspensions (Betinf : www.betinf.com), rapproche du joueur MPG.
+// MPG reste la reference : la source ne fait que completer un joueur que MPG donne disponible (liste MPG de la
+// journee a venir souvent partielle en debut de semaine), jamais l'inverse.
+struct WMPGExternalStatus
+	{
+	std::string source;             // "Betinf".
+	std::string marker;             // Marqueur de la source : "?+" probable, "?" incertain, "?-" peu probable, "-" forfait, "s" suspendu, "" blesse sans pronostic.
+	std::string reason;             // Blessure ou motif ("Hamstring", "Knee"...), vide si inconnu.
+	std::string date;               // Mise a jour de l'entree (AAAA-MM-JJ).
+	std::string sourceUpdated;      // Mise a jour de la page source ("19.12.2026 07:15 GMT").
+	WMPGPlayerAvailability availability = WMPGPlayerAvailability::Available;   // Traduction du marqueur.
+	bool outdated = false;          // Le joueur a joue (ou le club, pour une suspension) depuis : entree ignoree.
+	bool applied = false;           // A remplace le statut MPG "disponible".
+	};
 
 // Encheres observees sur MPGStats (www.mpgstats.fr) pour un joueur : par taille de ligue, part des ligues
 // ou il est achete a chaque tour et distribution du prix paye au premier tour (quand il est achete).
@@ -145,6 +173,17 @@ struct WMPGPlayerProfile
 	// Valeurs MPG avant corrections manuelles (gardees par WMPGApplyCorrections).
 	std::optional<WMPGPlayerAvailability> mpgAvailability;
 	std::optional<WMPGPlayerPosition> mpgPosition;
+
+	// Statut d'une source externe (Betinf), si le joueur y figure. Quand applied, availability en vient
+	// (mpgAvailability garde la valeur MPG, a laquelle se rapportent les corrections manuelles).
+	std::optional<WMPGExternalStatus> externalStatus;
+
+	// Statut avant corrections manuelles : MPG, complete par la source externe.
+	WMPGPlayerAvailability SourceAvailability() const
+		{
+		if (externalStatus && externalStatus->applied) return externalStatus->availability;
+		return mpgAvailability.value_or(availability);
+		}
 
 	std::optional<WMPGAuctionMarket> auctionMarket;  // Encheres MPGStats (ligues), si connues.
 
@@ -222,7 +261,19 @@ struct WMPGLeagueContext
 	int budget = 500;
 
 	std::array<int, WMPG_POSITION_COUNT> minimumPlayers = { 2, 6, 6, 4 };
+	// Option de ligue "Limiter les effectifs" (gameSettings.squadRestrictions) : effectif total maximal
+	// (totalMaximumPlayers, 18 a 50 ; 30 sans l'option) ou maximum par poste (byPositions, 0 = pas de limite).
+	// MPG compte les offres du tour en cours avec l'effectif.
 	int maximumSquadSize = 30;
+	std::array<int, WMPG_POSITION_COUNT> maximumPlayers = { 0, 0, 0, 0 };
+	bool squadRestricted = false; // L'option est active dans la ligue.
+
+	// Plafond du poste : min(maximum de l'optimiseur, limite de la ligue), jamais sous le minimum MPG.
+	int PositionMaximum(std::size_t position, int optimizerMaximum) const
+		{
+		const int limit = maximumPlayers[position] > 0 ? (std::min)(optimizerMaximum, maximumPlayers[position]) : optimizerMaximum;
+		return (std::max)(minimumPlayers[position], limit);
+		}
 
 	// Journees reelles couvertes par la competition MPG, playoffs inclus.
 	int firstGameweek = 1;

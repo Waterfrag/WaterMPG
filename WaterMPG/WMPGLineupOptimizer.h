@@ -13,7 +13,10 @@
 #include "WMPGParameters.h"
 #include "WMPGLeagueAnalysis.h"
 
+#include <array>
 #include <atomic>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -56,6 +59,7 @@ struct WMPGLineupForecast
 		double seasonPlayRate = -1.0;   // Taux de la saison, saison precedente incluse (lissage).
 		int injuredMatches = 0;         // Matchs manques sur blessure (exclus du calcul).
 		int suspendedMatches = 0;       // Matchs manques sur suspension (exclus du calcul).
+		int previousUnavailable = 0;    // Saison precedente : matchs manques sur blessure ou suspension (retires des matchs du club).
 		bool detailed = false;          // Detail match par match disponible (sinon : totaux de la saison).
 		int trailingAbsences = 0;       // Derniers matchs du club manques d'affilee (blessure ou suspension).
 		int trailingAbsenceStatus = 0;  // 4 blessure, 5 suspension.
@@ -172,6 +176,86 @@ struct WMPGLineupInput
 	int threads = 1;
 	};
 
+// Prediction du score d'un match MPG en cours (panneau Live). Les prestations connues remplacent
+// la prevision : note et buts d'un match reel termine tels quels ; match reel en cours : note
+// provisoire et buts deja marques, plus des buts supplementaires tires selon les buts attendus du
+// joueur sur le temps restant ; match a venir : note et buts attendus.
+//
+// En deux temps : PrepareLive calcule une fois les previsions des joueurs du match et tire les
+// scenarios (notes et buts attendus) ; PredictLive, appele a chaque mise a jour du match, ne fait que
+// remplacer dans ces memes scenarios ce qui est connu. Les previsions ne bougent donc pas pendant le direct.
+struct WMPGLivePredictionInput
+	{
+	const WMPGMercatoDataSet& dataSet;
+	const WMPGMatchDay& day;
+	const WMPGMatch& match;             // Joueurs du match (detail division-match).
+	int realGameweek = 0;               // Journee reelle du match (0 : celle de day).
+	const std::atomic<bool>* cancelRequested = nullptr;
+	};
+
+// Previsions figees d'un match (resultat de PrepareLive).
+struct WMPGLiveForecast
+	{
+	std::map<std::string, int> index;           // Identifiant de joueur -> indice dans forecasts.
+	std::vector<WMPGLineupForecast> forecasts;
+	std::vector<std::vector<float>> ratings;    // [scenario][joueur], < 0 : ne joue pas.
+	std::vector<std::vector<int>> goals;        // [scenario][joueur].
+	double ratingPerGoal = 1.25;                // Note par but supplementaire.
+	unsigned seed = 1;                          // Tirages des buts supplementaires (resultats stables).
+	std::string message;
+	};
+
+struct WMPGLivePrediction
+	{
+	bool valid = false;
+	int simulations = 0;
+
+	double homeWin = 0.0, draw = 0.0, awayWin = 0.0;
+	double homeGoals = 0.0, awayGoals = 0.0;            // Score attendu.
+	double homeMpgGoals = 0.0, awayMpgGoals = 0.0;      // Dont buts MPG.
+
+	struct Score { int home = 0, away = 0; double probability = 0.0; };
+	std::vector<Score> scores;                          // Scores les plus probables, decroissants.
+
+	double homeRealGoals = 0.0, awayRealGoals = 0.0;    // Dont buts reels comptes.
+
+	// Par joueur (indice de WMPGMatch::players), independamment des compos : prestation reelle simulee.
+	std::vector<double> playProbability;                // A une note.
+	std::vector<double> realRating;                     // Note reelle moyenne quand il a une note (-1 : jamais).
+
+	// Par equipe (0 domicile, 1 exterieur : en tournoi un joueur peut etre dans les deux) et par joueur
+	// (indice de WMPGMatch::players). Probabilites : toutes simulations confondues (absence comprise).
+	struct PlayerEstimate
+		{
+		double onPitch = 0.0;           // Dans la compo finale.
+		double mpgGoal = 0.0;           // But MPG (non annule).
+		double goal = 0.0;              // Au moins un but reel compte.
+		double realGoals = 0.0;         // Buts reels attendus (connus + a venir).
+		double rating = -1.0;           // Sachant qu'il est dans la compo finale (-1 s'il n'y est jamais) :
+		double finalRating = -1.0;      // note (malus de poste compris) et note finale.
+		double tacticalOut = 0.0;       // Sorti par un remplacement tactique.
+		};
+	std::array<std::vector<PlayerEstimate>, 2> players;
+
+	// Issues de chaque poste (case 0..10 de la compo, dans l'ordre de WMPGTeamResult::lineup) : occupant de la
+	// compo finale (indice de WMPGMatch::players, -1 : Rotaldo) et part des simulations, decroissante.
+	struct SlotOutcome { int player = -1; double probability = 0.0; };
+	std::array<std::vector<std::vector<SlotOutcome>>, 2> slots;
+	const PlayerEstimate* Find(bool home, int player) const
+		{
+		const auto& side = players[home ? 0 : 1];
+		return player >= 0 && player < static_cast<int>(side.size()) ? &side[player] : nullptr;
+		}
+
+	std::string message;
+	};
+
+// Match en cours, "notes reelles + estimees" : les joueurs notes gardent leur note, les joueurs en attente
+// prennent leur note reelle estimee (realRating) s'ils jouent dans au moins 50 % des simulations, sinon
+// sont absents (sauf buteur deja connu). Le moteur MPG joue ensuite ce match (remplacements, bonus...).
+// Renvoie source inchange si prediction ne correspond pas (tailles differentes).
+WMPGMatch WMPGEstimatedLiveMatch(const WMPGMatch& source, const WMPGLivePrediction& prediction);
+
 class WMPGLineupOptimizer
 	{
 	public:
@@ -195,4 +279,11 @@ class WMPGLineupOptimizer
 		// Simulation des saisons avec les compos calculees (propre au modele de match de l'optimiseur).
 		virtual bool SimulatesLeague() const { return false; }
 		virtual WMPGLeagueAnalysis SimulateLeague(const WMPGLeagueAnalysisInput&, const WMPGLeagueLineups&) const { return {}; }
+
+		// Prediction du score d'un match en cours (propre au modele de prevision de l'optimiseur).
+		// Appele depuis un thread de calcul.
+		virtual bool PredictsLive() const { return false; }
+		virtual std::shared_ptr<const WMPGLiveForecast> PrepareLive(const WMPGLivePredictionInput&) const { return nullptr; }
+		// Commun a tous les optimiseurs : n'utilise que les previsions figees et le moteur de match.
+		static WMPGLivePrediction PredictLive(const WMPGLiveForecast& forecast, const WMPGMatch& match, const std::atomic<bool>* cancelRequested = nullptr);
 	};

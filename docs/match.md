@@ -159,8 +159,8 @@ Sont pris en compte les matchs **terminés** du détail match par match ; les ma
 
 **Probabilité d'avoir une note.**
 
-1. Saison en cours : avec le détail complet, `joués` = matchs avec une note parmi les matchs où il était disponible ; sinon totaux de la saison moins les absences connues.
-2. Taux précédent `r_p` = matchs joués / matchs du club la saison précédente.
+1. Saison en cours : avec le détail complet, `joués` = matchs avec une note parmi les matchs où il était disponible ; sinon totaux de la saison moins les absences connues. Avec `statusHistory` (défaut : activé), est aussi une absence toute journée où la liste MPG publiée avant la journée le donnait blessé ou suspendu et où il n'a pas joué ([données, 4.4](donnees.md)).
+2. Taux précédent `r_p` = matchs joués / matchs du club la saison précédente ; avec `statusHistory`, les journées manquées sur blessure ou suspension (même règle) sont retirées des matchs du club : un titulaire blessé la moitié de la saison n'est plus vu comme un remplaçant (Nuamah, Lyon : 3 / 34 → 3 / 5).
 3. Taux de saison : `(joués + k · r_p) / (matchs + k)`, `k = previousSeasonMatches` ; sans saison précédente `joués / matchs` ; sans saison en cours `r_p` ; sans rien `unknownPlayProbability`.
 4. Forme : `P = (1 − recentPlayWeight) · taux + recentPlayWeight · (joués / matchs sur les recentMatches derniers matchs)`.
 5. Plafond `maxPlayProbability`.
@@ -240,6 +240,7 @@ Défauts calibrés par backtest (`--modeltest`, championnat 4, 2026) et par post
 | ------------------------ | ------ | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `recentMatches`          | 3      | 0–10  | Derniers matchs pris en compte pour la forme (note) et le temps de jeu récent.                                                                           |
 | `previousSeasonMatches`  | 6      | 0–30  | Poids (en matchs) de la saison précédente dans le taux de jeu, et nombre maximum de matchs équivalents de la saison précédente dans la note et les buts. |
+| `statusHistory`          | activé | case  | Retire du taux de jeu (N et N-1) les journées où MPG donnait le joueur blessé ou suspendu et où il n'a pas joué. Backtest du 2026-12-20 (activé / désactivé), Brier de présence : Ligue 1 J4-J14 0,1056 / 0,1063 ; Premier League J4-J16 0,1101 / 0,1108. |
 | `recentPlayWeight`       | 0,4    | 0–1   | Part des derniers matchs dans la probabilité d'avoir une note.                                                                                           |
 | `uncertainFactor`        | 0,6    | 0–1   | Facteur de la probabilité de jouer d'un joueur au statut incertain.                                                                                      |
 | `unknownPlayProbability` | 0,3    | 0–1   | Probabilité de jouer sans aucune donnée de temps de jeu.                                                                                                 |

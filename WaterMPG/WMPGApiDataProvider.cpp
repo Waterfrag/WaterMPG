@@ -10,6 +10,7 @@
 #include "WMPGCorrections.h"
 #include "WMPGMatchParser.h"
 #include "WMPGStatsSource.h"
+#include "WMPGBetinfSource.h"
 
 #include <WUJson.h>
 
@@ -762,7 +763,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		competitionJson = Fetch("/tournament/" + competition.id, Access::Authenticated, FRESH, false, options, dataSet);
 
 	// Champs lus : gameSettings { championshipId, budget, mode, isOneWay, arePlayoffsEnabled,
-	// playoffsContestantsQuantity }, mercatoState.turn, usersTeams { userId: teamId }, liveState
+	// playoffsContestantsQuantity, squadRestrictions }, mercatoState.turn, usersTeams { userId: teamId }, liveState
 	// { firstRealGameWeek, totalGameWeeks, totalGameWeeksWithPlayoffs, currentGameWeek }.
 	// Un champ absent garde la valeur par defaut de WMPGLeagueContext.
 	if (competitionJson)
@@ -782,6 +783,25 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 
 		oneWay = settings.Get("isOneWay").GetBool(false);
 		league.oneWay = oneWay;
+
+		// "Limiter les effectifs" (verifie 2026-12-19, Calcio) : squadRestrictions absent si l'option est coupee,
+		// sinon { totalMaximumPlayers } ou { byPositions { 1..4 { maximumPlayers } } } (bundle web).
+		const Water::WUJson restrictions = settings.Get("squadRestrictions");
+		if (restrictions.IsObject())
+			{
+			league.squadRestricted = true;
+			if (restrictions.Get("totalMaximumPlayers").IsNumber())
+				league.maximumSquadSize = ToInt(restrictions.Get("totalMaximumPlayers"));
+			const Water::WUJson byPositions = restrictions.Get("byPositions");
+			int total = 0;
+			for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+				{
+				league.maximumPlayers[position] = std::max(0, ToInt(byPositions.Get(std::to_string(position + 1)).Get("maximumPlayers"), 0));
+				total += league.maximumPlayers[position];
+				}
+			if (!restrictions.Get("totalMaximumPlayers").IsNumber() && total > 0 && std::ranges::all_of(league.maximumPlayers, [](int value) { return value > 0; }))
+				league.maximumSquadSize = total;
+			}
 
 		// Playoffs : elimination directe entre N qualifies -> log2(N) journees.
 		if (settings.Get("arePlayoffsEnabled").GetBool(false))
@@ -1493,6 +1513,13 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 
 	dataSet.players = std::move(current.players);
 
+	// --- Historique des statuts MPG (saison en cours et precedente) --------------------------
+	if (m_client.IsAuthenticated())
+		{
+		report("Historique des statuts MPG", 0.993f);
+		LoadStatusHistory(options, progress, dataSet);
+		}
+
 	// --- Journee en cours (preparation / direct) -------------------------------------------
 	if (m_client.IsAuthenticated() && competition.type == WMPGCompetitionType::League && competitionJson && !competition.teamId.empty())
 		{
@@ -1528,12 +1555,129 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	report("Classement ClubElo", 0.998f);
 	WMPGAttachClubElo(dataSet, m_cache, options.forceRefresh, options.clubEloHistory);
 
+	// --- Blessures et suspensions Betinf : completent les statuts MPG (pages relues apres 6 h) ----
+	if (options.externalStatuses)
+		{
+		report("Blessures Betinf", 0.999f);
+		WMPGAttachBetinfStatuses(dataSet, m_cache, options.forceRefresh);
+		}
+
 	dataSet.sourceDescription = "API MPG - championnat " + league.championshipId + ", saison " + std::to_string(league.season) + "-" + std::to_string(league.season + 1)
 		+ " (" + std::to_string(dataSet.players.size()) + " joueurs, " + std::to_string(dataSet.fixtures.size()) + " matchs)";
 
 	report("Termine", 1.0f);
 
 	return dataSet;
+	}
+
+void WMPGApiDataProvider::LoadStatusHistory(const WMPGLoadOptions& options, const WMPGProgressCallback& progress, WMPGMercatoDataSet& dataSet) const
+	{
+	// /championship-players-statuses/{championnat}/season/{saison}/game-week/{journee}, une liste par journee
+	// (verifie 2026-12-20 : repond aussi pour les saisons 2024 et 2025). Championnats nationaux 1 a 5 ; en Ligue Super,
+	// le championnat reel de chaque club. Les journees passees ne changent plus : cache de 30 jours (saison en cours,
+	// sauf la derniere journee jouee : 6 h) ou permanent (saison precedente), jamais relues par "Forcer le rafraichissement".
+	int leagueChampionship = 0;
+	try { leagueChampionship = std::stoi(dataSet.league.championshipId); }
+	catch (...) { return; }
+
+	const auto covered = [](int championship) { return championship >= 1 && championship <= 5; };
+	const auto championshipOf = [&](const std::string& clubId)
+		{
+		const WMPGClubProfile* club = dataSet.FindClub(clubId);
+		return club && club->realChampionshipId > 0 ? club->realChampionshipId : leagueChampionship;
+		};
+
+	// Saison en cours : journees reelles jouees de chaque championnat -> journee de la competition.
+	std::map<int, std::map<int, int>> playedGameweeks;
+	for (const WMPGFixture& fixture : dataSet.fixtures)
+		{
+		if (!fixture.IsPlayed()) continue;
+		const int championship = fixture.championshipId > 0 ? fixture.championshipId : leagueChampionship;
+		if (!covered(championship)) continue;
+		playedGameweeks[championship][fixture.realGameweek > 0 ? fixture.realGameweek : fixture.gameweek] = fixture.gameweek;
+		}
+
+	std::set<int> championships;
+	for (const auto& [id, club] : dataSet.clubs)
+		if (const int championship = club.realChampionshipId > 0 ? club.realChampionshipId : leagueChampionship; covered(championship))
+			championships.insert(championship);
+	if (championships.empty()) return;
+
+	std::map<std::string, WMPGPlayerProfile*> players;
+	for (WMPGPlayerProfile& player : dataSet.players) players[player.id] = &player;
+
+	// Journees de la saison precedente (18 clubs en Ligue 1 et Ligue 2 depuis 2023-2024 / 2024-2025).
+	const auto previousSeasonLength = [](int championship) { return championship == 1 || championship == 4 ? 34 : 38; };
+
+	int total = 0;
+	for (const int championship : championships)
+		total += static_cast<int>(playedGameweeks[championship].size()) + previousSeasonLength(championship);
+
+	WMPGLoadOptions historyOptions = options;
+	historyOptions.forceRefresh = false;
+	WMPGMercatoDataSet scratch;     // Avertissements de Fetch regroupes en un seul.
+	int done = 0, failures = 0;
+
+	const auto read = [&](int championship, int season, int gameweek, long long maxAge) -> std::optional<std::map<std::string, int>>
+		{
+		if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
+		if (progress && done % 10 == 0)
+			progress("Historique des statuts MPG (" + std::to_string(done) + " / " + std::to_string(total) + ")", 0.993f);
+		done++;
+
+		const auto json = Fetch("/championship-players-statuses/" + std::to_string(championship) + "/season/" + std::to_string(season)
+			+ "/game-week/" + std::to_string(gameweek), Access::Authenticated, maxAge, false, historyOptions, scratch);
+		if (!json)
+			{
+			failures++;
+			return std::nullopt;
+			}
+		std::map<std::string, int> statuses;
+		CollectStatuses(*json, statuses);
+		return statuses;
+		};
+
+	std::map<int, int> currentRead, previousRead;   // Listes lues par championnat.
+	const int season = dataSet.league.season;
+
+	for (const int championship : championships)
+		{
+		// Saison en cours, journees jouees.
+		const auto& gameweeks = playedGameweeks[championship];
+		const int lastPlayed = gameweeks.empty() ? 0 : gameweeks.rbegin()->first;
+		for (const auto& [realGameweek, gameweek] : gameweeks)
+			{
+			const auto statuses = read(championship, season, realGameweek, realGameweek < lastPlayed ? 30 * DAY : 6 * HOUR);
+			if (!statuses) continue;
+			currentRead[championship]++;
+			for (const auto& [id, status] : *statuses)
+				if (const auto found = players.find(id); found != players.end())
+					found->second->currentSeason.statusHistory[gameweek] = status;
+			}
+
+		// Saison precedente, toutes les journees.
+		for (int gameweek = 1; gameweek <= previousSeasonLength(championship); ++gameweek)
+			{
+			const auto statuses = read(championship, season - 1, gameweek, -1);
+			if (!statuses) continue;
+			previousRead[championship]++;
+			for (const auto& [id, status] : *statuses)
+				if (const auto found = players.find(id); found != players.end() && found->second->previousSeason)
+					found->second->previousSeason->statusHistory[gameweek] = status;
+			}
+		}
+
+	// Journees couvertes : celles du championnat du club actuel (indicatif pour la saison precedente : transferts).
+	for (WMPGPlayerProfile& player : dataSet.players)
+		{
+		const int championship = championshipOf(player.clubId);
+		player.currentSeason.statusHistoryGameweeks = currentRead[championship];
+		if (player.previousSeason) player.previousSeason->statusHistoryGameweeks = previousRead[championship];
+		}
+
+	if (failures > 0)
+		dataSet.warnings.push_back("Historique des statuts MPG : " + std::to_string(failures) + " liste(s) sur " + std::to_string(total)
+			+ " indisponible(s)" + (scratch.warnings.empty() ? std::string() : " (" + scratch.warnings.back() + ")") + ".");
 	}
 
 void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const

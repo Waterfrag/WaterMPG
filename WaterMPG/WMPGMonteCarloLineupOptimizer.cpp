@@ -14,6 +14,7 @@
 
 #include "WMPGMatchEngine.h"
 #include "WMPGClubEloSource.h"
+#include "WMPGCorrections.h"
 
 #include "WMPGScenarioBank.h"
 #include <fstream>
@@ -24,6 +25,8 @@
 #include <type_traits>
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cstdlib>
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
@@ -76,6 +79,7 @@ namespace
 
 		int recentMatches = 3;
 		double previousSeasonMatches = 6.0;
+		bool statusHistory = true;
 		double ratingShrinkMatches = 6.0;
 		double goalShrinkMatches = 8.0;
 		std::array<double, 4> goalPrior = { 0.0, 0.035, 0.10, 0.18 };
@@ -133,6 +137,7 @@ namespace
 		s.stress = p.Get("stress");
 		s.recentMatches = p.GetInt("recentMatches");
 		s.previousSeasonMatches = p.Get("previousSeasonMatches");
+		s.statusHistory = p.GetBool("statusHistory");
 		s.ratingShrinkMatches = p.Get("ratingShrinkMatches");
 		s.goalShrinkMatches = p.Get("goalShrinkMatches");
 		for (int line = 1; line < 4; ++line) s.goalPrior[line] = p.Get(std::string("goalPrior") + LINE_KEYS[line]);
@@ -331,23 +336,43 @@ namespace
 					if (!m_unplayed.count({ player.clubId, entry.gameweek }))
 						allMatches.push_back(entry);
 
+				// Absence d'un match : raison MPG du match (4 blesse, 5 suspendu), sinon (statusHistory) statut publie
+				// avant la journee (2 blesse, 3 suspendu) s'il n'a pas joue. 0 : disponible.
+				const auto absence = [&](const WMPGPlayerSeasonStats& season, int gameweek, const WMPGPlayerMatchStats* entry)
+					{
+					if (entry && entry->Unavailable()) return entry->absenceStatus;
+					if (!m_settings.statusHistory || (entry && entry->played)) return 0;
+					const int status = season.StatusAt(gameweek);
+					return status == 2 ? 4 : status == 3 ? 5 : 0;
+					};
+
 				// Matchs ou il etait disponible : les matchs manques sur blessure ou suspension ne comptent pas.
 				std::vector<WMPGPlayerMatchStats> matches;
 				for (const WMPGPlayerMatchStats& entry : allMatches)
 					{
-					if (entry.Unavailable())
+					if (const int status = absence(current, entry.gameweek, &entry))
 						{
-						(entry.absenceStatus == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
+						(status == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
 						continue;
 						}
 					matches.push_back(entry);
 					}
 
+				// Sans detail complet, journees jouees par le club hors des derniers matchs connus : statuts publies seulement.
+				if (m_settings.statusHistory && !current.matchesComplete)
+					for (const auto& [gameweek, status] : current.statusHistory)
+						if (!m_unplayed.count({ player.clubId, gameweek })
+							&& std::none_of(allMatches.begin(), allMatches.end(), [&](const WMPGPlayerMatchStats& entry) { return entry.gameweek == gameweek; }))
+							if (const int reason = absence(current, gameweek, nullptr))
+								(reason == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
+
 				// Absences en cours (affichage) : derniers matchs manques d'affilee.
-				for (auto it = allMatches.rbegin(); it != allMatches.rend() && it->Unavailable(); ++it)
+				for (auto it = allMatches.rbegin(); it != allMatches.rend(); ++it)
 					{
+					const int status = absence(current, it->gameweek, &*it);
+					if (status == 0) break;
 					detail.trailingAbsences++;
-					detail.trailingAbsenceStatus = it->absenceStatus;
+					detail.trailingAbsenceStatus = status;
 					}
 
 				int seasonPlayed = current.matchesPlayed;
@@ -369,9 +394,26 @@ namespace
 				double previousRate = -1.0;
 				if (player.previousSeason && player.previousSeason->clubMatches > 0)
 					{
-					detail.previousPlayed = player.previousSeason->matchesPlayed;
-					detail.previousClubMatches = player.previousSeason->clubMatches;
-					previousRate = std::clamp(static_cast<double>(detail.previousPlayed) / detail.previousClubMatches, 0.0, 1.0);
+					const WMPGPlayerSeasonStats& previous = *player.previousSeason;
+					detail.previousPlayed = previous.matchesPlayed;
+					detail.previousClubMatches = previous.clubMatches;
+
+					// Journees manquees sur blessure / suspension (raisons des matchs, statuts publies) retirees des matchs du club.
+					if (m_settings.statusHistory)
+						{
+						std::set<int> unavailable;
+						for (const WMPGPlayerMatchStats& entry : previous.matches)
+							if (absence(previous, entry.gameweek, &entry)) unavailable.insert(entry.gameweek);
+						for (const auto& [gameweek, status] : previous.statusHistory)
+							{
+							const auto entry = std::find_if(previous.matches.begin(), previous.matches.end(), [&](const WMPGPlayerMatchStats& match) { return match.gameweek == gameweek; });
+							if (absence(previous, gameweek, entry != previous.matches.end() ? &*entry : nullptr)) unavailable.insert(gameweek);
+							}
+						detail.previousUnavailable = static_cast<int>(unavailable.size());
+						detail.previousClubMatches = std::max(detail.previousPlayed, detail.previousClubMatches - detail.previousUnavailable);
+						}
+					if (detail.previousClubMatches > 0)
+						previousRate = std::clamp(static_cast<double>(detail.previousPlayed) / detail.previousClubMatches, 0.0, 1.0);
 					}
 
 				// Taux de la saison : (joues + k x taux precedent) / (matchs + k), k = previousSeasonMatches.
@@ -1204,6 +1246,7 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.SetCurrentGroup("Temps de jeu");
 	p.AddInt("recentMatches", "Derniers matchs", 3, 0, 10, "Nombre de derniers matchs du joueur pris en compte pour sa forme et son temps de jeu recent.");
 	p.AddFloat("previousSeasonMatches", "Poids de la saison precedente", 6.0, 0.0, 30.0, "Le taux de matchs joues de la saison precedente compte comme ce nombre de matchs dans celui de la saison en cours. Evite qu'une absence ponctuelle (carton rouge...) pese trop quand la saison compte peu de matchs.");
+	p.AddBool("statusHistory", "Historique des statuts MPG", true, "Retire du taux de jeu (saison en cours et precedente) les journees ou MPG donnait le joueur blesse ou suspendu et ou il n'a pas joue : un titulaire blesse la moitie de la saison n'est plus vu comme un remplacant.");
 	p.AddFloat("recentPlayWeight", "Poids du temps de jeu recent", 0.4, 0.0, 1.0, "Part des derniers matchs dans la probabilite d'avoir une note (le reste : toute la saison).");
 	p.AddFloat("uncertainFactor", "Facteur joueur incertain", 0.6, 0.0, 1.0, "Probabilite de jouer multipliee par ce facteur pour un joueur au statut incertain.");
 	p.AddFloat("unknownPlayProbability", "Probabilite sans historique", 0.3, 0.0, 1.0, "Probabilite d'avoir une note pour un joueur sans aucune donnee de temps de jeu.");
@@ -1825,6 +1868,55 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	return plan;
 	}
 
+// Previsions de chaque joueur du match (modele de compo) et scenarios tires une fois pour toutes :
+// le direct ne fait ensuite que remplacer ce qui est connu (WMPGLineupOptimizer::PredictLive).
+std::shared_ptr<const WMPGLiveForecast> WMPGMonteCarloLineupOptimizer::PrepareLive(const WMPGLivePredictionInput& input) const
+	{
+	auto live = std::make_shared<WMPGLiveForecast>();
+	const Settings settings = ReadSettings(m_parameters);
+	live->ratingPerGoal = settings.ratingPerGoal;
+	live->seed = static_cast<unsigned>(settings.seed) ^ 0x2545f491u;
+
+	WMPGMatchDay day = input.day;
+	if (input.realGameweek > 0) day.realGameweek = input.realGameweek;
+	const Forecaster forecaster(input.dataSet, day, settings);
+	if (!forecaster.HasFixtures())
+		live->message = "Affiches de la journee " + std::to_string(day.realGameweek) + " inconnues : adversaires et terrain ignores.";
+
+	int unknown = 0;
+	for (const WMPGMatchPlayer& player : input.match.players)
+		{
+		if (live->index.count(player.id)) continue;
+		live->index[player.id] = static_cast<int>(live->forecasts.size());
+		if (const WMPGPlayerProfile* profile = input.dataSet.FindPlayer(player.id))
+			live->forecasts.push_back(forecaster.Forecast(*profile));
+		else
+			{
+			// Joueur absent du jeu de donnees : ne joue pas, sauf prestation connue.
+			WMPGLineupForecast forecast;
+			forecast.id = player.id;
+			forecast.position = player.position;
+			forecast.playProbability = 0.0;
+			forecast.meanRating = forecast.baseRating = settings.defaultRating;
+			live->forecasts.push_back(forecast);
+			unknown++;
+			}
+		}
+	if (unknown > 0)
+		live->message += (live->message.empty() ? "" : " ") + std::to_string(unknown) + " joueur(s) inconnu(s) du jeu de donnees : supposes absents sauf note connue.";
+
+	std::vector<Scenario> scenarios = GenerateScenarios(settings.simulations, live->forecasts, forecaster.GetFixtures(), settings, input.cancelRequested);
+	if (input.cancelRequested && input.cancelRequested->load()) return nullptr;
+	live->ratings.reserve(scenarios.size());
+	live->goals.reserve(scenarios.size());
+	for (Scenario& scenario : scenarios)
+		{
+		live->ratings.push_back(std::move(scenario.ratings));
+		live->goals.push_back(std::move(scenario.goals));
+		}
+	return live;
+	}
+
 const WMPGLineupPlayerImpact* WMPGLineupPlan::FindImpact(const std::string& id) const
 	{
 	for (const WMPGLineupPlayerImpact& impact : impacts)
@@ -1983,7 +2075,10 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 
 	for (WMPGPlayerProfile& player : data.players)
 		{
-		player.availability = WMPGPlayerAvailability::Available;
+		// Statut publie par MPG avant la journee (connu avant le match) ; disponible si l'historique n'est pas charge.
+		player.availability = WMPGAvailabilityFromMpgStatus(player.currentSeason.StatusAt(gameweek));
+		player.externalStatus.reset();
+		player.mpgAvailability.reset();
 		player.forcedPlayProbability.reset();
 		WMPGPlayerSeasonStats& season = player.currentSeason;
 		if (!season.matchesComplete) { season={}; continue; }
@@ -1993,6 +2088,9 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 		for (const WMPGPlayerMatchStats& entry : season.matches)
 			if (entry.gameweek < gameweek) kept.push_back(entry);
 		season.matches = std::move(kept);
+		// Statuts publies : seulement ceux des journees deja jouees (aucune information future).
+		std::erase_if(season.statusHistory, [&](const auto& entry) { return entry.first >= gameweek; });
+		season.statusHistoryGameweeks = std::min(season.statusHistoryGameweeks, std::max(0, gameweek - 1));
 
 		season.clubMatches = static_cast<int>(season.matches.size());
 		season.matchesPlayed = season.matchesStarted = season.goals = season.penaltyGoals = season.assists = 0;

@@ -179,6 +179,18 @@ void WMPGMercatoPanel::DrawContext()
 		edited |= InputContextInt(WMPGPositionShortName(WMPGPositionFromIndex(position)), league.minimumPlayers[position], 0, 15, nullptr);
 		ImGui::PopID();
 		}
+	ImGui::SameLine();
+	edited |= InputContextInt("Effectif max", league.maximumSquadSize, 18, 50,
+		"Effectif total maximal, offres du tour comprises. Option de ligue \"Limiter les effectifs\" (sinon 30).");
+	if (league.squadRestricted)
+		{
+		std::string limits;
+		for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+			if (league.maximumPlayers[position] > 0)
+				limits += std::string(limits.empty() ? "" : ", ") + WMPGPositionShortName(WMPGPositionFromIndex(position)) + " " + std::to_string(league.maximumPlayers[position]);
+		ImGui::SameLine();
+		ImGui::TextDisabled("%s", limits.empty() ? "(limite de la ligue)" : ("(limite de la ligue : " + limits + ")").c_str());
+		}
 
 	ImGui::Text("Joueurs deja dans l'effectif : %d   -   joueurs pris par d'autres coachs : %d",
 		static_cast<int>(mercato.ownedPlayers.size()), static_cast<int>(mercato.unavailablePlayerIds.size()));

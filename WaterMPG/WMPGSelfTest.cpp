@@ -192,6 +192,7 @@ int WMPGRunScenarioCommand(const std::vector<std::wstring>& args)
 		options.forceRefresh=command.refresh;
 		options.loadPlayerDetails=command.details;
 		options.clubEloHistory=command.details && command.request.first>0;
+		options.externalStatuses=!options.clubEloHistory;
 		auto data=provider.Load(competition,options,{});
 		WMPGCorrectionSet corrections;
 		corrections.Load(std::atoi(data.league.championshipId.c_str()));
@@ -286,12 +287,32 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		report << Format("Periode : J%d a J%d, %d coachs, budget %d\n", dataSet.league.firstGameweek, dataSet.league.lastGameweek, dataSet.league.coachCount, dataSet.league.budget);
 		report << Format("Mercato : tour %d, budget restant %d, %d joueurs possedes, %d offres en cours (%d engages)\n", dataSet.mercato.turn, dataSet.mercato.remainingBudget,
 			static_cast<int>(dataSet.mercato.ownedPlayers.size()), static_cast<int>(dataSet.mercato.pendingBids.size()), dataSet.mercato.PendingBidsTotal());
+		if (dataSet.league.squadRestricted)
+			report << Format("Limiter les effectifs : %d joueurs max (par poste : %d / %d / %d / %d, 0 = libre)\n", dataSet.league.maximumSquadSize,
+				dataSet.league.maximumPlayers[0], dataSet.league.maximumPlayers[1], dataSet.league.maximumPlayers[2], dataSet.league.maximumPlayers[3]);
 
 		if (dataSet.tournament)
 			for (const std::string& constraint : dataSet.tournament->constraints)
 				report << "  [tournoi] " << constraint << "\n";
 		for (const std::string& warning : dataSet.warnings)
 			report << "  [avertissement] " << warning << "\n";
+
+		// Statuts Betinf rapproches : statut MPG (avant Betinf), entree Betinf, et ce qui en est retenu.
+		for (const WMPGPlayerProfile& player : dataSet.players)
+			if (const auto& external = player.externalStatus)
+				{
+				const char* mpg = WMPGAvailabilityName(player.mpgAvailability.value_or(player.availability));
+				std::string lastPlayed = "-";   // Date du dernier match joue (controle de la regle "a rejoue depuis").
+				for (const WMPGPlayerMatchStats& match : player.currentSeason.matches)
+					if (match.played)
+						for (const WMPGFixture& fixture : dataSet.fixtures)
+							if (fixture.gameweek == match.gameweek && (fixture.homeClubId == player.clubId || fixture.awayClubId == player.clubId) && fixture.date.size() >= 10
+								&& (lastPlayed == "-" || fixture.date.substr(0, 10) > lastPlayed))
+								lastPlayed = fixture.date.substr(0, 10);
+				report << Format("  [betinf] %-24s %-5s MPG %-10s | %s %-3s %-14s maj %s, a joue le %s -> %s\n", player.GetDisplayName().c_str(), dataSet.GetClubName(player.clubId).c_str(),
+					*mpg ? mpg : "dispo", external->source.c_str(), external->marker.c_str(), external->reason.c_str(), external->date.c_str(), lastPlayed.c_str(),
+					external->outdated ? "a rejoue, ignore" : (external->applied ? "applique" : "MPG prime"));
+				}
 
 		// Options de reglage, appliquees dans l'ordre : choix de l'optimiseur, base:, sim:, eval:, exclure=.
 		WMPGMercatoEngine engine;
@@ -411,6 +432,19 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 						player.previousSeason ? player.previousSeason->matchesPlayed : -1, player.previousSeason ? player.previousSeason->matchesStarted : -1,
 						evaluations[p].startProbability * 100.0, evaluations[p].expectedRating, evaluations[p].score);
 					report << "[joueur]  " << detail << "\n";
+
+					// Statuts publies par MPG avant chaque journee (B blesse, S suspendu, I incertain, A absent).
+					const auto history = [](const WMPGPlayerSeasonStats& stats)
+						{
+						std::string text = Format("%d journees lues :", stats.statusHistoryGameweeks);
+						for (const auto& [gameweek, status] : stats.statusHistory)
+							text += Format(" J%d:%s", gameweek, status == 1 ? "I" : status == 2 ? "B" : status == 3 ? "S" : status == 6 ? "A" : status == 4 || status == 5 ? "R" : "?");
+						return text;
+						};
+					report << "[joueur]  statuts MPG N : " << history(season) << "\n";
+					if (player.previousSeason)
+						report << "[joueur]  statuts MPG N-1 : " << history(*player.previousSeason) << " ; matchs N-1 retires du calcul : "
+							<< evaluations[p].previousUnavailableMatches << "\n";
 					}
 		const auto& bids = engine.GetBids();
 
@@ -576,6 +610,74 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 							entry.player >= 0 ? liveSheet.players[entry.player].name.c_str() : "Rotaldo", entry.pending ? "ATTENTE" : "       ", entry.rating, entry.bonus, entry.finalRating, entry.goals, entry.mpgGoal ? "BUT MPG" : "");
 					for (const std::string& event : team->events) report << "    > " << event << "\n";
 					}
+
+				// Prediction du panneau Live : etat actuel, puis sans aucune prestation connue (avant match).
+				const WMPGLineupOptimizer& model = engine.GetLineupOptimizers().Selected();
+				if (model.PredictsLive())
+					{
+					WMPGMatch blank = day.liveMatch->match;
+					for (WMPGMatchPlayer& player : blank.players)
+						{
+						player.state = WMPGPerformanceState::Pending;
+						player.rating = 0.0;
+						player.goals = player.ownGoals = 0;
+						player.matchLive = false;
+						}
+					// Mi-temps simulee : notes connues devenues provisoires (45'), buts deja marques gardes.
+					WMPGMatch halfTime = day.liveMatch->match;
+					for (WMPGMatchPlayer& player : halfTime.players)
+						if (player.state == WMPGPerformanceState::Played)
+							{
+							player.matchLive = true;
+							player.matchTime = "45' +2";
+							}
+					// Previsions calculees une fois (comme le panneau), reutilisees pour chaque etat du match.
+					const auto forecast = model.PrepareLive({ data, day, blank, day.liveMatch->realGameweek, nullptr });
+					const std::pair<const char*, const WMPGMatch*> cases[] = { { "etat actuel", &day.liveMatch->match }, { "mi-temps", &halfTime }, { "avant match", &blank } };
+					for (const auto& [label, sheet] : cases)
+						{
+						const WMPGLivePrediction p = forecast ? WMPGLineupOptimizer::PredictLive(*forecast, *sheet) : WMPGLivePrediction{};
+						report << Format("  Prediction (%s) : %s %.2f - %.2f (MPG %.2f / %.2f) V/N/D %.0f/%.0f/%.0f %% %s\n", label, p.valid ? "" : "ECHEC",
+							p.homeGoals, p.awayGoals, p.homeMpgGoals, p.awayMpgGoals, 100 * p.homeWin, 100 * p.draw, 100 * p.awayWin, p.message.c_str());
+						for (const WMPGLivePrediction::Score& s : p.scores) report << Format("    %d-%d %.1f %%\n", s.home, s.away, 100 * s.probability);
+						if (p.valid && sheet == &day.liveMatch->match)
+							{
+							// Score du panneau Live : buts reels connus + buts MPG avec notes reelles + estimees.
+							const WMPGMatch estimatedSheet = WMPGEstimatedLiveMatch(*sheet, p);
+							const WMPGMatchResult est = WMPGMatchEngine().Play(estimatedSheet, true);
+							report << Format("  Notes reelles + estimees : %d - %d (affiche : %d (+%d) - %d (+%d))\n", est.home.score, est.away.score,
+								live.home.score - live.home.mpgGoals, est.home.mpgGoals, live.away.score - live.away.mpgGoals, est.away.mpgGoals);
+							for (const WMPGTeamResult* team : { &est.home, &est.away })
+								{
+								report << Format("    reels %d MPG %d CSC concedes %d CSC Rotaldos %d moyenne %.2f\n", team->realGoals, team->mpgGoals, team->ownGoalsConceded, team->rotaldoOwnGoals, team->average);
+								for (const WMPGLineupEntry& entry : team->lineup)
+									{
+									const std::string replaced = entry.origin != WMPGLineupOrigin::Starter && entry.replaced >= 0 ? "(remplace " + estimatedSheet.players[entry.replaced].name + ")" : "";
+									report << Format("    %s %-22.22s note %.2f bonus %+.1f finale %.2f buts %d lignes %d/%d %s %s\n", WMPGPositionShortName(entry.line),
+										entry.player >= 0 ? estimatedSheet.players[entry.player].name.c_str() : "Rotaldo", entry.rating, entry.bonus, entry.finalRating, entry.goals,
+										entry.linesPassed, entry.linesToPass, entry.mpgGoal ? (entry.mpgGoalCanceled ? "BUT MPG annule" : "BUT MPG") : "", replaced.c_str());
+									}
+								for (const std::string& event : team->events) report << "    > " << event << "\n";
+								}
+							}
+						if (p.valid && sheet == &day.liveMatch->match)
+							for (int side = 0; side < 2; ++side)
+								for (std::size_t slot = 0; slot < p.slots[side].size(); ++slot)
+									if (p.slots[side][slot].size() > 1)
+										{
+										std::string text;
+										for (const WMPGLivePrediction::SlotOutcome& o : p.slots[side][slot])
+											text += Format(" %s %.0f%%", o.player >= 0 ? sheet->players[o.player].name.c_str() : "Rotaldo", 100 * o.probability);
+										report << Format("    %s poste %zu :%s\n", side == 0 ? "DOM" : "EXT", slot + 1, text.c_str());
+										}
+						if (p.valid && sheet == &day.liveMatch->match)
+							for (int side = 0; side < 2; ++side)
+								for (std::size_t i = 0; i < p.players[side].size(); ++i)
+									if (const auto& e = p.players[side][i]; e.onPitch > 0.0)
+										report << Format("    %s %-22.22s joue %3.0f %% note reelle %.2f / terrain %3.0f %% sorti tact. %3.0f %% finale %.2f but %3.0f %% MPG %3.0f %%\n", side == 0 ? "DOM" : "EXT",
+											sheet->players[i].name.c_str(), 100 * p.playProbability[i], p.realRating[i], 100 * e.onPitch, 100 * e.tacticalOut, e.finalRating, 100 * e.goal, 100 * e.mpgGoal);
+						}
+					}
 				}
 
 			if (!day.divisionMatchId.empty())
@@ -672,6 +774,7 @@ int WMPGRunModelTest(const std::wstring& commandLine)
 		WMPGLoadOptions options;
 		options.loadPlayerDetails = true;
 		options.clubEloHistory = true;
+		options.externalStatuses = false;
 		const WMPGMercatoDataSet dataSet = provider.Load(competition, options, {});
 		report << dataSet.sourceDescription << "\n";
 

@@ -129,6 +129,7 @@ std::vector<WMPGPlayerEvaluation> WMPGMatchPointsEvaluator::Evaluate(const WMPGM
 		evaluation.scorePerPoint = scale;
 		evaluation.startProbability = metrics.startRate;
 		evaluation.injuredMatches = metrics.injuredMatches;
+		evaluation.previousUnavailableMatches = metrics.previousUnavailableMatches;
 		evaluation.suspendedMatches = metrics.suspendedMatches;
 		evaluation.expectedGoals = metrics.expectedGoals;
 		evaluation.expectedRating = metrics.rating.value_or(0.0);

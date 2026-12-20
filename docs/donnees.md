@@ -2,9 +2,9 @@
 
 [Ajouts du 17 décembre 2026 — simulation, validation et post mortem](decision.md)
 
-Ce document décrit comment WaterMPG obtient ses données : les sources (API MPG, MPGStats, ClubElo), le cache disque, les fichiers locaux (token, corrections manuelles), la séquence de chargement d'une compétition, les règles métier appliquées pendant la lecture, les structures de données produites et toutes les options qui influencent le chargement.
+Ce document décrit comment WaterMPG obtient ses données : les sources (API MPG, MPGStats, ClubElo, Betinf), le cache disque, les fichiers locaux (token, corrections manuelles), la séquence de chargement d'une compétition, les règles métier appliquées pendant la lecture, les structures de données produites et toutes les options qui influencent le chargement.
 
-Code concerné : `WMPGClient`, `WMPGCache`, `WMPGDataProvider` / `WMPGApiDataProvider`, `WMPGStatsSource`, `WMPGClubEloSource`, `WMPGMatchParser`, `WMPGCorrections`, `WMPGJsonWriter`, `WMPGLoadTask`, `WMPGAppState`, `WMPGCompetition`, `WMPGMatchDay`.
+Code concerné : `WMPGClient`, `WMPGCache`, `WMPGDataProvider` / `WMPGApiDataProvider`, `WMPGStatsSource`, `WMPGClubEloSource`, `WMPGBetinfSource`, `WMPGMatchParser`, `WMPGCorrections`, `WMPGJsonWriter`, `WMPGLoadTask`, `WMPGAppState`, `WMPGCompetition`, `WMPGMatchDay`.
 
 ---
 
@@ -21,6 +21,7 @@ Code concerné : `WMPGClient`, `WMPGCache`, `WMPGDataProvider` / `WMPGApiDataPro
                            |-- API MPG (WMPGClient + WMPGCache)
                            |-- MPGStats (WMPGStatsSource)    -> enchères observées
                            |-- ClubElo (WMPGClubEloSource)   -> force a priori des clubs
+                           |-- Betinf (WMPGBetinfSource)     -> blessures et suspensions (complément des statuts MPG)
                            v
                     WMPGMercatoDataSet (+ WMPGMatchDay, + règles de tournoi)
                                    |
@@ -138,13 +139,28 @@ Pays par championnat : 1 et 4 → FRA, 2 → ENG, 3 → ESP, 5 → ITA. En Ligue
 
 `WMPGTruncateClubElo(dataSet, journée)` retire, pour un backtest, toutes les notes datées du jour du premier match de la journée ou après (aucune information future).
 
+### 2.3 bis Betinf (betinf.com)
+
+Liste des blessés et suspendus par championnat, maintenue par le site (mise à jour environ une fois par jour). Sert à compléter les statuts MPG, souvent partiels en début de semaine (voir 4.4). Code : `WMPGBetinfSource`.
+
+- Pages HTML statiques : `https://www.betinf.com/{france|england|spain|italy}_injured.htm` (championnats MPG 1, 2, 3, 5). **Pas de page Ligue 2** ni Ligue des champions : rien n'est chargé pour ces championnats. En Ligue Super, une page par championnat réel des clubs.
+- Structure : un `<h3>` par club suivi d'un tableau, une ligne par joueur : date de mise à jour de l'entrée (`JJ.MM`, l'année est déduite de la date de la page « Last updated JJ.MM.AAAA HH:MM GMT »), « Prénom Nom (poste) » sans accents, matchs joués, buts-passes, blessure (texte libre en anglais), marqueur.
+- Marqueur → statut : `s` suspendu ; `?` incertain ; `?-` (peu probable), `-` (forfait) ou aucun marqueur avec une blessure → blessé ; ni marqueur ni blessure → absent ; `?+` (probable) → disponible (affiché seulement).
+- Cache : clé `betinf_<page>` (HTML brut). Une page est **relue quand sa copie a plus de 6 h** (`WMPG_BETINF_MAX_AGE_SECONDS`), ou à chaque chargement avec « Forcer le rafraîchissement ». En cas d'échec, la copie périmée sert de secours (avertissement).
+- Politesse : le `robots.txt` du site demande 60 s entre deux requêtes. Une page qui viendrait moins de 60 s après la précédente n'est pas demandée : la copie périmée est utilisée et la page est relue à un chargement suivant (avertissement « reporté »). En pratique, le premier chargement d'une Ligue Super ne lit qu'une page sur quatre.
+- Option `externalStatuses` de `WMPGLoadOptions` (vrai par défaut) : coupée pour le post mortem et les backtests, car Betinf ne donne que l'état actuel.
+
+**Rapprochement des clubs** : alias (Betinf « Paris » = Paris FC, « PSG » = Paris ; Manchester City / United → Man. City / United ; Deportivo La Coruna → La Corogne ; Racing Santander → Santander ; « Ossasuna », coquille du site → Osasuna), puis nom normalisé identique (même normalisation que ClubElo), puis seul club dont les mots contiennent ceux de l'autre (Rayo / Rayo Vallecano). Club non reconnu : avertissement, ses joueurs sont cherchés par nom complet dans tout le championnat.
+
+**Rapprochement des joueurs**, dans le club, chaque règle devant désigner un seul joueur : nom complet normalisé ; nom MPG seul (joueurs à un nom) ; nom MPG en fin du nom Betinf avec la même initiale de prénom ; nom MPG contenu dans le nom Betinf ; surnom Betinf égal au prénom MPG (Juanlu, Kike). Sinon, nom complet dans tout le championnat (transfert). Les entrées non rapprochées sont listées dans un avertissement (souvent des joueurs absents du pool MPG). Constaté le 2026-12-20 : 347 entrées rapprochées sur 354 en Ligue Super.
+
 ### 2.4 Cache disque
 
 **Emplacement.** Toutes les données locales sont dans `WaterMPGData`, **à côté de l'exécutable** (ex. `x64/Release/WaterMPGData`), créé au besoin :
 
 | Chemin                                           | Contenu                                                     |
 | ------------------------------------------------ | ----------------------------------------------------------- |
-| `WaterMPGData/cache/`                            | Réponses brutes de l'API MPG, de MPGStats et de ClubElo     |
+| `WaterMPGData/cache/`                            | Réponses brutes de l'API MPG, de MPGStats, de ClubElo et de Betinf |
 | `WaterMPGData/token.txt`                         | Token MPG (en clair, à ne pas partager)                     |
 | `WaterMPGData/settings.json`                     | Paramètres des modules (évaluation, cotation, optimisation) |
 | `WaterMPGData/corrections/championnat_<id>.json` | Corrections manuelles                                       |
@@ -213,10 +229,12 @@ Le chargement tourne sur un thread dédié (`WMPGLoadTask`) ; l'interface affich
 11. **Matchs journée par journée** (92 → 99 %, avec token) — de la J1 à la fin de la période : résultats passés et affiches à venir.
 12. **Ligue Super** — renumérotation des prestations des joueurs (voir 4.2).
 13. **Statuts MPG** (99 %, avec token) — blessures, suspensions (voir 4.4).
+13 bis. **Historique des statuts MPG** (99,3 %, avec token) — listes publiées avant chaque journée jouée de la saison en cours et de toutes les journées de la saison précédente (voir 4.4). Premier chargement : environ 50 requêtes pour un championnat national, 200 en Ligue Super (25 s constatées) ; ensuite lues en cache.
 14. **Clubs du championnat et bilans** — voir 4.5.
 15. **Journée en cours** (99,5 %) — ligue avec token et équipe : `WMPGMatchDay` (voir 4.7) ; tournoi rejoint : match du tour en cours.
 16. **Enchères MPGStats** (99,7 %) — ligues seulement.
 17. **Classement ClubElo** (99,8 %).
+18. **Blessures Betinf** (99,9 %) — si `externalStatuses` ; voir 2.3 bis et 4.4.
 
 Après le chargement, sur le thread de l'interface : application des corrections manuelles, puis recalcul du pipeline (au mercato, l'optimisation de l'effectif est lancée en arrière-plan ; aux autres étapes, évaluation et cotation seulement, l'optimisation de compo se lance à la demande). L'option « Forcer le rafraîchissement » retombe à faux après un chargement réussi.
 
@@ -261,7 +279,9 @@ Le pool ne donne que les totaux de la saison et les 3 derniers matchs. Le détai
 - **Source officielle** : liste MPG de la prochaine journée (`/championship-players-statuses/.../game-week/{n}`, repli sur `current-game-week`). Elle remplace tout statut déduit.
 - **Liste incomplète** : MPG remplit la liste de la journée à venir progressivement (constaté : 16 joueurs en début de semaine contre 75 la semaine précédente). Un joueur absent de la liste garde donc son statut incertain / blessé / absent de la journée **précédente** s'il n'a pas rejoué depuis (une suspension, elle, est considérée comme purgée). Avertissement avec le nombre de statuts repris.
 - **Sans aucune liste** (pas de token, ou erreur) : statut de secours déduit du dernier match joué par le club dans le pool : blessé, suspendu, ou absent (« hors du groupe » seulement pour un titulaire habituel, titulaire dans au moins la moitié des matchs du club).
-- Les corrections manuelles s'appliquent ensuite (2.5).
+- **Complément Betinf** (2.3 bis) : chaque entrée rapprochée est gardée dans `WMPGPlayerProfile::externalStatus` (affichée dans le panneau Joueur). MPG reste la référence : Betinf ne s'applique qu'à un joueur que MPG donne **disponible**, et jamais pour le rendre disponible. L'entrée est ignorée (« a rejoué ») si le joueur a joué un match daté après la mise à jour de l'entrée, ou, pour une suspension, si son club a joué depuis (suspension purgée). Le statut MPG d'origine reste dans `mpgAvailability`. Avertissement avec le nombre de joueurs complétés.
+- **Historique** (`WMPGApiDataProvider::LoadStatusHistory`) : la même liste pour chaque journée **jouée** de la saison en cours, et pour toutes les journées de la saison précédente (34 en Ligue 1 et Ligue 2, 38 ailleurs ; vérifié le 2026-12-20 : l'endpoint répond pour 2024 et 2025). Championnats 1 à 5 ; en Ligue Super, le championnat réel de chaque club, les journées réelles étant converties en journées de la compétition pour la saison en cours. Résultat : `WMPGPlayerSeasonStats::statusHistory` (journée → 1 incertain, 2 blessé, 3 suspendu, 4 / 5 match reporté / avancé, 6 absent ; joueur non listé = disponible) et `statusHistoryGameweeks` (listes lues). Cache : saison précédente sans limite ; saison en cours 30 jours, 6 h pour la dernière journée jouée. « Forcer le rafraîchissement » ne relit pas ces listes. Les échecs sont regroupés en un seul avertissement. Les backtests (`WMPGTruncateSeason`) retirent les journées à partir de la journée testée. Utilisation : paramètre `data.statusHistory` de l'évaluation ([mercato, 3.4](mercato.md)).
+- Les corrections manuelles s'appliquent ensuite (2.5). Elles se rapportent toujours au statut **MPG** (une correction n'est pas « contredite » parce que Betinf a complété le statut) ; sans correction, le statut retenu est celui de MPG complété par Betinf (`SourceAvailability()`).
 
 ### 4.5 Bilans des clubs
 
@@ -313,7 +333,7 @@ Une **simulation de ligue** (`simulation_<championnat>`) n'a ni division ni équ
 
 | Champ                                | Contenu                                                                                                                                                                                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `league` (`WMPGLeagueContext`)       | compétition, championnat, saison, coachs (8 par défaut), budget (500), effectif minimal par poste (2/6/6/4), effectif maximal (30), période (`firstGameweek`, `lastGameweek`, `playoffGameweeks`), aller simple, calendrier domicile / extérieur connu |
+| `league` (`WMPGLeagueContext`)       | compétition, championnat, saison, coachs (8 par défaut), budget (500), effectif minimal par poste (2/6/6/4), effectif maximal (30, ou `gameSettings.squadRestrictions` : total ou par poste), période (`firstGameweek`, `lastGameweek`, `playoffGameweeks`), aller simple, calendrier domicile / extérieur connu |
 | `mercato` (`WMPGMercatoState`)       | tour de mercato, budget restant, joueurs possédés (avec prix payé), joueurs déjà pris par d'autres coachs, budget restant de chaque adversaire, nos offres du tour en cours                                                                                                                                              |
 | `players` (`WMPGPlayerProfile`)      | tous les joueurs du championnat                                                                                                                                                                                                                        |
 | `clubs` (`WMPGClubProfile`)          | clubs du championnat, par identifiant                                                                                                                                                                                                                  |
@@ -325,7 +345,7 @@ Une **simulation de ligue** (`simulation_<championnat>`) n'a ni division ni équ
 
 ### `WMPGPlayerProfile`
 
-Identité (`id`, prénom, nom, club), poste MPG et poste fin, cote (≥ 1), statistiques de la saison en cours et de la précédente (`WMPGPlayerSeasonStats` : matchs du club, matchs joués, titularisations, minutes, note moyenne, buts dont penaltys, passes, clean sheets, détail par match du plus ancien au plus récent, `matchesComplete` si le détail couvre toute la saison), disponibilité, valeurs MPG avant corrections, marché des enchères MPGStats.
+Identité (`id`, prénom, nom, club), poste MPG et poste fin, cote (≥ 1), statistiques de la saison en cours et de la précédente (`WMPGPlayerSeasonStats` : matchs du club, matchs joués, titularisations, minutes, note moyenne, buts dont penaltys, passes, clean sheets, détail par match du plus ancien au plus récent, `matchesComplete` si le détail couvre toute la saison, historique des statuts MPG publiés `statusHistory`), disponibilité, valeurs MPG avant corrections, marché des enchères MPGStats.
 
 Chaque match (`WMPGPlayerMatchStats`) : journée (de la compétition), adversaire, domicile, joué, titulaire, minutes, note, buts, penaltys, CSC, passes, raison de l'absence (4 blessé, 5 suspendu, 6 hors du groupe). `Unavailable()` : absent sur blessure ou suspension.
 

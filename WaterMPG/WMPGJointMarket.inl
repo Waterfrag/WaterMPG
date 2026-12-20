@@ -162,7 +162,7 @@ WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput&
 		{
 		depth[k]=base.GetInt(std::string("depth.")+"GDMA"[k]);
 		limits[k]=base.GetInt(std::string("budget.maxCredits.")+"GDMA"[k]);
-		maximum[k]=std::max(data.league.minimumPlayers[k],base.GetInt(std::string("squad.max.")+"GDMA"[k]));
+		maximum[k]=data.league.PositionMaximum(k,base.GetInt(std::string("squad.max.")+"GDMA"[k]));
 		}
 	const int cap=maxShare>0 ? static_cast<int>(std::floor(maxShare*data.mercato.remainingBudget)) : plan.budget;
 	std::vector<Target> targets;

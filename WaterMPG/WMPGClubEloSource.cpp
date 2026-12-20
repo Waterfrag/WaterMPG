@@ -367,3 +367,8 @@ void WMPGAttachClubElo(WMPGMercatoDataSet& dataSet, const WMPGCache& cache, bool
 		}
 	}
 
+
+std::string WMPGNormalizeName(const std::string& text)
+	{
+	return Normalize(text);
+	}

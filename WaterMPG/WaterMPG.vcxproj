@@ -175,6 +175,7 @@
     <ClCompile Include="WMPGValuePricingModel.cpp" />
     <ClCompile Include="WMPGStatsSource.cpp" />
     <ClCompile Include="WMPGClubEloSource.cpp" />
+    <ClCompile Include="WMPGBetinfSource.cpp" />
     <ClCompile Include="WMPGWeightedEvaluator.cpp" />
     <ClCompile Include="WMPGEvaluationCriteria.cpp" />
     <ClCompile Include="WMPGEvaluationContext.cpp" />
@@ -239,6 +240,7 @@
     <ClInclude Include="WMPGValuePricingModel.h" />
     <ClInclude Include="WMPGStatsSource.h" />
     <ClInclude Include="WMPGClubEloSource.h" />
+    <ClInclude Include="WMPGBetinfSource.h" />
     <ClInclude Include="WMPGPricing.h" />
     <ClInclude Include="WMPGWeightedEvaluator.h" />
     <ClInclude Include="WMPGEvaluationCriteria.h" />

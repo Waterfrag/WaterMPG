@@ -819,10 +819,12 @@ void WMPGPreparationPanel::DrawExplanation(const std::string& playerId)
 	if (b.injuredMatches + b.suspendedMatches > 0)
 		ImGui::BulletText("Non comptes : %d match(s) manque(s) sur blessure, %d sur suspension", b.injuredMatches, b.suspendedMatches);
 	if (!b.detailed)
-		ImGui::TextDisabled("    (detail match par match indisponible : seules les absences des derniers matchs sont connues)");
+		ImGui::TextDisabled("    (detail match par match indisponible : absences des derniers matchs et statuts MPG publies)");
 	if (b.previousClubMatches > 0)
 		ImGui::BulletText("Saison precedente : %d / %d (%.0f%%), comptee pour %.0f matchs", b.previousPlayed, b.previousClubMatches,
 			100.0 * b.previousPlayed / b.previousClubMatches, parameter("previousSeasonMatches", 6.0));
+	if (b.previousUnavailable > 0)
+		ImGui::TextDisabled("    (%d match(s) manque(s) sur blessure ou suspension retire(s) des matchs du club)", b.previousUnavailable);
 	if (b.seasonPlayRate >= 0.0)
 		ImGui::BulletText("=> taux de la saison : %.0f%%", b.seasonPlayRate * 100.0);
 	if (b.recentCount > 0)

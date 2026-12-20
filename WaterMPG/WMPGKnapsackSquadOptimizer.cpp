@@ -493,7 +493,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		candidates[position] = std::move(selected);
 
 		settings.minimum[position] = std::max(league.minimumPlayers[position], static_cast<int>(forced.size()));
-		settings.maximum[position] = std::max(settings.minimum[position], m_parameters.GetInt(std::string("squad.max.") + PositionKey(position)));
+		settings.maximum[position] = std::max(settings.minimum[position], league.PositionMaximum(position, m_parameters.GetInt(std::string("squad.max.") + PositionKey(position))));
 		// Tournoi : effectif exact (18 joueurs : 2 G, 6 D, 6 M, 4 A).
 		if (dataSet.tournament)
 			settings.maximum[position] = settings.minimum[position];
@@ -506,30 +506,56 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		}
 
 	// --- 1. Programmation dynamique par poste ------------------------------
-	// bestByBudget[poste][b] : meilleure valeur du poste pour exactement b credits, avec un nombre de joueurs
-	// entre le minimum et le maximum du poste et le besoin de profondeur atteint ; b plafonne par la part de
-	// budget et la mise maximale de la ligne.
+	// bestByBudget[poste][e][b] : meilleure valeur du poste pour exactement b credits, avec minimum + e joueurs
+	// (e = joueurs au-dela du minimum du poste) et le besoin de profondeur atteint ; b plafonne par la part de
+	// budget et la mise maximale de la ligne. Sans limite d'effectif total active, une seule tranche e = 0
+	// garde le meilleur nombre de joueurs du poste.
+	//
+	// Limite d'effectif (option de ligue "Limiter les effectifs") : si la somme des maximums par poste depasse
+	// l'effectif total autorise, la combinaison des postes suit aussi le nombre de joueurs au-dela des minimums
+	// (slack = effectif maximal - somme des minimums).
+	int minimumTotal = 0, maximumTotal = 0;
+	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
+		{
+		minimumTotal += settings.minimum[position];
+		maximumTotal += settings.maximum[position];
+		}
+	const bool countLimited = !dataSet.tournament && maximumTotal > league.maximumSquadSize;
+	if (countLimited && minimumTotal > league.maximumSquadSize)
+		{
+		plan.feasible = false;
+		plan.messages.push_back("Effectif deja trop grand pour la limite de la ligue (" + std::to_string(league.maximumSquadSize) + " joueurs max).");
+		return plan;
+		}
+	const int slack = countLimited ? league.maximumSquadSize - minimumTotal : 0;
+	const int slots = slack + 1;
+	const std::size_t row = static_cast<std::size_t>(plan.budget) + 1;
+
 	std::array<PositionTable, WMPG_POSITION_COUNT> tables;
-	std::array<std::vector<double>, WMPG_POSITION_COUNT> bestByBudget;
-	std::array<std::vector<int>, WMPG_POSITION_COUNT> bestCountByBudget;
+	std::array<std::vector<double>, WMPG_POSITION_COUNT> bestByBudget;   // [e][b]
+	std::array<std::vector<int>, WMPG_POSITION_COUNT> bestCountByBudget; // [e][b]
 
 	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 		{
 		const int maxBudget = std::min(plan.budget, settings.budgetCap[position]);
 		tables[position] = SolvePosition(candidates[position], position, settings.maximum[position], settings.Need(position), maxBudget, settings);
 
-		bestByBudget[position].assign(plan.budget + 1, NEG_INFINITY);
-		bestCountByBudget[position].assign(plan.budget + 1, -1);
+		bestByBudget[position].assign(slots * row, NEG_INFINITY);
+		bestCountByBudget[position].assign(slots * row, -1);
 
 		for (int b = 0; b <= maxBudget; ++b)
 			for (int k = settings.minimum[position]; k <= settings.maximum[position]; ++k)
 				{
-				const double value = tables[position].At(k, settings.Need(position), b);
+				const int extra = countLimited ? k - settings.minimum[position] : 0;
+				if (extra >= slots) break;
 
-				if (value > bestByBudget[position][b])
+				const double value = tables[position].At(k, settings.Need(position), b);
+				const std::size_t cell = extra * row + b;
+
+				if (value > bestByBudget[position][cell])
 					{
-					bestByBudget[position][b] = value;
-					bestCountByBudget[position][b] = k;
+					bestByBudget[position][cell] = value;
+					bestCountByBudget[position][cell] = k;
 					}
 				}
 		}
@@ -541,7 +567,8 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 	int forcedKeepers = 0;
 	for (const Candidate& keeper : keepers) if (keeper.owned) forcedKeepers++;
 
-	const bool usable = settings.keeperRotation && settings.minimum[0] <= 2 && settings.maximum[0] >= 2 && forcedKeepers <= 2
+	const int pairExtra = countLimited ? 2 - settings.minimum[0] : 0;
+	const bool usable = settings.keeperRotation && settings.minimum[0] <= 2 && settings.maximum[0] >= 2 && forcedKeepers <= 2 && pairExtra < slots
 		&& std::all_of(keepers.begin(), keepers.end(), [](const Candidate& keeper) { return HasGameweekScores(keeper); });
 
 	if (usable)
@@ -568,57 +595,75 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 				}
 
 		// Deux gardiens exactement (le minimum MPG est de 2).
+		std::fill(bestByBudget[0].begin(), bestByBudget[0].end(), NEG_INFINITY);
+		std::fill(bestCountByBudget[0].begin(), bestCountByBudget[0].end(), -1);
 		for (int b = 0; b <= plan.budget; ++b)
 			{
-			bestByBudget[0][b] = pairBest[b];
-			bestCountByBudget[0][b] = pairBest[b] == NEG_INFINITY ? -1 : 2;
+			const std::size_t cell = pairExtra * row + b;
+			bestByBudget[0][cell] = pairBest[b];
+			bestCountByBudget[0][cell] = pairBest[b] == NEG_INFINITY ? -1 : 2;
 			}
 		}
 	}
 
 	// --- 2. Combinaison des postes sous le budget ---------------------------
-	// Sac a dos par groupes : combined[t] = meilleure valeur des postes deja traites pour exactement t credits ;
-	// pour chaque poste, on essaie chaque depense possible (bestByBudget du poste). spentChoice garde la
-	// depense retenue pour reconstruire l'effectif du dernier poste au premier.
-	std::vector<double> combined(plan.budget + 1, NEG_INFINITY);
+	// Sac a dos par groupes : combined[e][t] = meilleure valeur des postes deja traites pour exactement t credits
+	// et e joueurs au-dela des minimums ; pour chaque poste, on essaie chaque depense et chaque nombre de joueurs
+	// possibles. spentChoice / extraChoice gardent le choix retenu pour reconstruire l'effectif du dernier poste
+	// au premier.
+	std::vector<double> combined(slots * row, NEG_INFINITY);
 	combined[0] = 0.0;
 	std::array<std::vector<int>, WMPG_POSITION_COUNT> spentChoice;
+	std::array<std::vector<int>, WMPG_POSITION_COUNT> extraChoice;
 
 	for (std::size_t position = 0; position < WMPG_POSITION_COUNT; ++position)
 		{
-		std::vector<double> next(plan.budget + 1, NEG_INFINITY);
-		spentChoice[position].assign(plan.budget + 1, -1);
+		std::vector<double> next(slots * row, NEG_INFINITY);
+		spentChoice[position].assign(slots * row, -1);
+		extraChoice[position].assign(slots * row, -1);
 
-		for (int total = 0; total <= plan.budget; ++total)
-			{
-			if (combined[total] == NEG_INFINITY) continue;
-
-			for (int spent = 0; spent + total <= plan.budget; ++spent)
+		for (int used = 0; used < slots; ++used)
+			for (int total = 0; total <= plan.budget; ++total)
 				{
-				const double value = bestByBudget[position][spent];
-				if (value == NEG_INFINITY) continue;
+				const double base = combined[used * row + total];
+				if (base == NEG_INFINITY) continue;
 
-				if (combined[total] + value > next[total + spent])
-					{
-					next[total + spent] = combined[total] + value;
-					spentChoice[position][total + spent] = spent;
-					}
+				for (int extra = 0; used + extra < slots; ++extra)
+					for (int spent = 0; spent + total <= plan.budget; ++spent)
+						{
+						const double value = bestByBudget[position][extra * row + spent];
+						if (value == NEG_INFINITY) continue;
+
+						const std::size_t cell = (used + extra) * row + total + spent;
+						if (base + value > next[cell])
+							{
+							next[cell] = base + value;
+							spentChoice[position][cell] = spent;
+							extraChoice[position][cell] = extra;
+							}
+						}
 				}
-			}
 
 		combined = std::move(next);
 		}
 
-	int bestTotal = -1;
-	for (int total = 0; total <= plan.budget; ++total)
-		if (combined[total] != NEG_INFINITY && (bestTotal < 0 || combined[total] > combined[bestTotal]))
-			bestTotal = total;
+	int bestTotal = -1, bestUsed = 0;
+	for (int used = 0; used < slots; ++used)
+		for (int total = 0; total <= plan.budget; ++total)
+			{
+			const double value = combined[used * row + total];
+			if (value != NEG_INFINITY && (bestTotal < 0 || value > combined[bestUsed * row + bestTotal]))
+				{
+				bestTotal = total;
+				bestUsed = used;
+				}
+			}
 
 	if (bestTotal < 0)
 		{
 		plan.feasible = false;
-		plan.messages.push_back("Aucun effectif ne respecte les contraintes (budget, effectif minimal, profondeur, parts de budget par poste). "
-			"Essayez d'augmenter les parts de budget max ou de reduire les effectifs max.");
+		plan.messages.push_back("Aucun effectif ne respecte les contraintes (budget, effectif minimal, profondeur, parts de budget par poste"
+			+ std::string(countLimited ? ", effectif maximal de la ligue" : "") + "). Essayez d'augmenter les parts de budget max ou de reduire les effectifs max.");
 		return plan;
 		}
 
@@ -626,12 +671,15 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 	std::array<std::vector<const Candidate*>, WMPG_POSITION_COUNT> squad;
 
 	int remaining = bestTotal;
+	int remainingExtra = bestUsed;
 	for (std::size_t position = WMPG_POSITION_COUNT; position-- > 0;)
 		{
-		const int spent = spentChoice[position][remaining];
-		const int count = bestCountByBudget[position][spent];
+		const std::size_t cell = remainingExtra * row + remaining;
+		const int spent = spentChoice[position][cell];
+		const int extra = extraChoice[position][cell];
+		const int count = bestCountByBudget[position][extra * row + spent];
 
-		if (position == 0 && keeperPairs[spent].first >= 0)
+		if (position == 0 && keeperPairs[spent].first >= 0 && count == 2)
 			{
 			squad[0].push_back(&candidates[0][keeperPairs[spent].first]);
 			squad[0].push_back(&candidates[0][keeperPairs[spent].second]);
@@ -641,6 +689,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 				squad[position].push_back(&candidates[position][item]);
 
 		remaining -= spent;
+		remainingExtra -= extra;
 		}
 
 	// --- 3. Recherche locale : diversification des clubs --------------------

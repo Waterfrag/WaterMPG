@@ -81,6 +81,8 @@ void WMPGEvaluationContext::DeclareParameters(WMPGParameterSet& parameters)
 		"Multiplicateur applique a la titularisation d'un joueur absent (selection, raison personnelle...).");
 	parameters.AddFloat("data.uncertainStartFactor", "Facteur incertain", 0.85, 0.0, 1.0,
 		"Multiplicateur applique a la titularisation d'un joueur incertain.");
+	parameters.AddBool("data.statusHistory", "Historique des statuts MPG", true,
+		"Retire des matchs du club, pour le taux de titularisation (saison en cours et N-1), les journees ou MPG donnait le joueur blesse ou suspendu et ou il n'a pas joue.");
 
 	parameters.SetCurrentGroup("Clubs et calendrier");
 
@@ -135,6 +137,7 @@ void WMPGEvaluationContext::Build(const WMPGMercatoDataSet& dataSet, const WMPGP
 	m_injuredStartFactor = parameters.Get("data.injuredStartFactor");
 	m_absentStartFactor = parameters.Get("data.absentStartFactor");
 	m_uncertainStartFactor = parameters.Get("data.uncertainStartFactor");
+	m_useStatusHistory = parameters.GetBool("data.statusHistory");
 	m_clubShrinkMatches = parameters.Get("club.shrinkMatches");
 	m_clubPreviousSeasonWeight = parameters.Get("club.previousSeasonWeight");
 	m_clubEloScale = parameters.Get("club.eloScale");
@@ -446,13 +449,33 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 
 	// Seuls les matchs ou le joueur etait disponible comptent : un match manque sur blessure
 	// ou suspension ne dit rien de sa place dans l'equipe.
+	// Absence : raison MPG du match (4 blesse, 5 suspendu), sinon, avec data.statusHistory, statut publie avant la
+	// journee (2 blesse, 3 suspendu) si le joueur n'a pas joue ce jour-la. 0 : disponible.
+	const auto absence = [&](const WMPGPlayerSeasonStats& season, int gameweek, const WMPGPlayerMatchStats* match)
+		{
+		if (match && match->Unavailable()) return match->absenceStatus;
+		if (!m_useStatusHistory || (match && match->played)) return 0;
+		const int status = season.StatusAt(gameweek);
+		return status == 2 ? 4 : status == 3 ? 5 : 0;
+		};
+
 	std::set<int> unavailableGameweeks;
+	const auto addUnavailable = [&](int gameweek, int status)
+		{
+		if (status == 0 || !unavailableGameweeks.insert(gameweek).second) return;
+		(status == 4 ? metrics.injuredMatches : metrics.suspendedMatches)++;
+		};
 	for (const WMPGPlayerMatchStats& match : current.matches)
-		if (match.Unavailable())
-			{
-			unavailableGameweeks.insert(match.gameweek);
-			(match.absenceStatus == 4 ? metrics.injuredMatches : metrics.suspendedMatches)++;
-			}
+		addUnavailable(match.gameweek, absence(current, match.gameweek, &match));
+	if (m_useStatusHistory)
+		{
+		// Journees hors du detail joueur : seulement celles que le club a jouees (match reporte...).
+		const auto& clubGameweeks = metrics.club.playedGameweeks;
+		for (const auto& [gameweek, status] : current.statusHistory)
+			if (std::none_of(current.matches.begin(), current.matches.end(), [&](const WMPGPlayerMatchStats& match) { return match.gameweek == gameweek; })
+				&& (clubGameweeks.empty() || std::find(clubGameweeks.begin(), clubGameweeks.end(), gameweek) != clubGameweeks.end()))
+				addUnavailable(gameweek, absence(current, gameweek, nullptr));
+		}
 
 	double currentClubMatches = current.clubMatches;
 	if (currentClubMatches <= 0.0) currentClubMatches = static_cast<double>(metrics.club.playedGameweeks.size());
@@ -466,7 +489,7 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 		currentClubMatches = 0.0;
 		currentStarts = 0.0;
 		for (const WMPGPlayerMatchStats& match : current.matches)
-			if (!match.Unavailable())
+			if (!unavailableGameweeks.contains(match.gameweek))
 				{
 				currentClubMatches += 1.0;
 				if (match.started) currentStarts += 1.0;
@@ -479,6 +502,21 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 	double previousClubMatches = previous.clubMatches;
 	if (previousClubMatches <= 0.0 && previous.HasData()) previousClubMatches = defaultSeasonLength;
 	previousClubMatches = std::max(previousClubMatches, static_cast<double>(previous.matchesPlayed));
+
+	// Saison N-1 : journees manquees sur blessure / suspension retirees aussi (statuts publies, raisons des matchs).
+	if (m_useStatusHistory && previous.HasData())
+		{
+		std::set<int> previousUnavailable;
+		for (const WMPGPlayerMatchStats& match : previous.matches)
+			if (absence(previous, match.gameweek, &match) != 0) previousUnavailable.insert(match.gameweek);
+		for (const auto& [gameweek, status] : previous.statusHistory)
+			{
+			const auto match = std::find_if(previous.matches.begin(), previous.matches.end(), [&](const WMPGPlayerMatchStats& entry) { return entry.gameweek == gameweek; });
+			if (absence(previous, gameweek, match != previous.matches.end() ? &*match : nullptr) != 0) previousUnavailable.insert(gameweek);
+			}
+		metrics.previousUnavailableMatches = static_cast<int>(previousUnavailable.size());
+		previousClubMatches = std::max(static_cast<double>(previous.matchesPlayed), previousClubMatches - metrics.previousUnavailableMatches);
+		}
 
 	metrics.seasonStartRate = Blend(
 		Ratio(currentStarts, currentClubMatches), currentClubMatches,
@@ -501,7 +539,7 @@ WMPGPlayerMetrics WMPGEvaluationContext::ComputeMetrics(const WMPGPlayerProfile&
 		// Sans calendrier du club, on se contente des journees du detail joueur.
 		if (gameweeks.empty())
 			for (const WMPGPlayerMatchStats& match : current.matches)
-				if (!match.Unavailable())
+				if (!unavailableGameweeks.contains(match.gameweek))
 					gameweeks.push_back(match.gameweek);
 
 		std::sort(gameweeks.begin(), gameweeks.end());

@@ -69,6 +69,9 @@
     <ClCompile Include="WMPGClubEloSource.cpp">
       <Filter>Mercato\Cotation</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGBetinfSource.cpp">
+      <Filter>Mercato\Cotation</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGStatsSource.cpp">
       <Filter>Mercato\Cotation</Filter>
     </ClCompile>
@@ -215,6 +218,9 @@
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGClubEloSource.h">
+      <Filter>Mercato\Cotation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGBetinfSource.h">
       <Filter>Mercato\Cotation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGStatsSource.h">

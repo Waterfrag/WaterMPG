@@ -76,11 +76,25 @@ void WMPGPlayerPanel::DrawContent()
 	ImGui::TextDisabled("%s - %s (%s) - cote %d", dataSet.GetClubName(player.clubId).c_str(),
 		WMPGPositionName(player.position), WMPGUltraPositionShortName(player.ultraPosition), player.quotation);
 
-	const bool availabilityCorrected = player.mpgAvailability && *player.mpgAvailability != player.availability;
+	const bool availabilityCorrected = player.SourceAvailability() != player.availability;
+	const bool fromBetinf = player.externalStatus && player.externalStatus->applied;
 	if (const char* status = WMPGAvailabilityName(player.availability); *status != '\0')
-		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), availabilityCorrected ? "Statut corrige : %s" : "Statut MPG : %s", status);
+		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), availabilityCorrected ? "Statut corrige : %s" : (fromBetinf ? "Statut Betinf : %s" : "Statut MPG : %s"), status);
 	else if (availabilityCorrected)
 		ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Statut corrige : Disponible");
+
+	// Entree Betinf : affichee meme quand MPG prime (statut deja connu) ou qu'elle est perimee (le joueur a rejoue).
+	if (const auto& external = player.externalStatus)
+		{
+		const std::string detail = (external->reason.empty() ? std::string("sans motif") : external->reason)
+			+ (external->marker.empty() ? "" : ", " + external->marker) + ", maj " + external->date;
+		const char* note = external->outdated ? " - a rejoue depuis, ignore" : (external->applied ? "" : " - MPG prime");
+		ImGui::TextColored(external->outdated ? ImVec4(0.6f, 0.6f, 0.6f, 1.0f) : ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "%s : %s (%s)%s",
+			external->source.c_str(), *WMPGAvailabilityName(external->availability) ? WMPGAvailabilityName(external->availability) : "Disponible", detail.c_str(), note);
+		if (ImGui::IsItemHovered() && !external->sourceUpdated.empty())
+			ImGui::SetTooltip("Page %s mise a jour le %s. Marqueurs : ?+ probable, ? incertain, ?- peu probable, - forfait, s suspendu ; sans marqueur : blesse (absent sans motif).",
+				external->source.c_str(), external->sourceUpdated.c_str());
+		}
 	if (player.mpgPosition && *player.mpgPosition != player.position)
 		ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Poste corrige : %s (MPG : %s)", WMPGPositionName(player.position), WMPGPositionName(*player.mpgPosition));
 
@@ -104,6 +118,36 @@ void WMPGPlayerPanel::DrawContent()
 
 	if (evaluation.injuredMatches + evaluation.suspendedMatches > 0)
 		ImGui::TextDisabled("Titularisation calculee hors matchs manques sur blessure (%d) et suspension (%d).", evaluation.injuredMatches, evaluation.suspendedMatches);
+	if (evaluation.previousUnavailableMatches > 0)
+		ImGui::TextDisabled("Saison precedente : %d match(s) manque(s) sur blessure ou suspension retire(s) du calcul.", evaluation.previousUnavailableMatches);
+
+	// Historique des statuts publies par MPG avant chaque journee (saison en cours et precedente).
+	const auto drawStatusHistory = [](const char* label, const WMPGPlayerSeasonStats& season)
+		{
+		if (season.statusHistoryGameweeks == 0) return;
+		int counts[7] = {};
+		for (const auto& [gameweek, status] : season.statusHistory)
+			if (status >= 0 && status < 7) counts[status]++;
+		if (season.statusHistory.empty())
+			{
+			ImGui::TextDisabled("Statuts MPG %s : jamais liste (%d journees)", label, season.statusHistoryGameweeks);
+			return;
+			}
+		ImGui::TextDisabled("Statuts MPG %s : %d blesse, %d suspendu, %d incertain, %d absent (sur %d journees)", label,
+			counts[2], counts[3], counts[1], counts[6], season.statusHistoryGameweeks);
+		if (ImGui::IsItemHovered())
+			{
+			std::string detail;
+			for (const auto& [gameweek, status] : season.statusHistory)
+				{
+				const char* code = status == 1 ? "I" : status == 2 ? "B" : status == 3 ? "S" : status == 6 ? "A" : status == 4 || status == 5 ? "R" : "?";
+				detail += (detail.empty() ? "" : "  ") + std::string("J") + std::to_string(gameweek) + ":" + code;
+				}
+			ImGui::SetTooltip("Liste publiee par MPG avant chaque journee (B blesse, S suspendu, I incertain, A absent, R match reporte / avance) :\n%s", detail.c_str());
+			}
+		};
+	drawStatusHistory("cette saison", player.currentSeason);
+	if (player.previousSeason) drawStatusHistory("saison precedente", *player.previousSeason);
 
 	ImGui::Spacing();
 	ImGui::Text("Mise : min %d   cible %d   max %d", bid.minimum, bid.target, bid.maximum);

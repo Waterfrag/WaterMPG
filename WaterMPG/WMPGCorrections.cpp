@@ -195,7 +195,7 @@ WMPGCorrectionReport WMPGApplyCorrections(const WMPGCorrectionSet& corrections, 
 		{
 		if (!player.mpgAvailability) player.mpgAvailability = player.availability;
 		if (!player.mpgPosition) player.mpgPosition = player.position;
-		player.availability = *player.mpgAvailability;
+		player.availability = player.SourceAvailability();   // MPG complete par Betinf.
 		player.position = *player.mpgPosition;
 
 		const auto found = byPlayer.find(player.id);

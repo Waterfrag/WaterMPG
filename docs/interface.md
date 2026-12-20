@@ -126,6 +126,7 @@ compte à la fin de la saisie (et relance le calcul si le recalcul automatique e
 | Budget restant                 | Plafond des mises, moins la réserve nécessaire pour compléter l'effectif minimal.                                    |
 | 1re journée / Dernière journée | Journées réelles couvertes par la compétition (playoffs compris) ; le nombre de journées et de playoffs est affiché. |
 | Effectif minimal G / D / M / A | Nombre minimal de joueurs par poste.                                                                                 |
+| Effectif max                   | Effectif total maximal (30 par défaut ; option de ligue « Limiter les effectifs », offres du tour comprises). La limite lue de la ligue est rappelée à côté. |
 
 Sont aussi affichés : joueurs déjà dans votre effectif, joueurs pris par d'autres coachs.
 
@@ -227,11 +228,17 @@ par poste) et le **tableau de l'effectif** :
 Détail du joueur sélectionné dans n'importe quel tableau (Mercato, Effectif, Préparation,
 Live, Post mortem).
 
-- **En-tête** : nom, club, poste, cote ; statut MPG (ou *Statut corrigé*), *Poste corrigé* le
-  cas échéant ; *Déjà dans l'effectif*, *Acheté par un autre coach* ou *Dans l'effectif
+- **En-tête** : nom, club, poste, cote ; statut MPG (ou *Statut Betinf* quand Betinf complète un
+  joueur disponible selon MPG, ou *Statut corrigé*), *Poste corrigé* le cas échéant ; ligne
+  *Betinf* si le joueur figure sur la liste du site : statut, blessure, marqueur, date de mise à
+  jour, avec *MPG prime* (MPG donne déjà un statut) ou *a rejoué depuis, ignoré* (grisé) ;
+  l'infobulle donne la date de la page et la légende des marqueurs ; *Déjà dans l'effectif*, *Acheté par un autre coach* ou *Dans l'effectif
   optimal* ; notes de l'évaluateur.
 - **Synthèse** : note (barre), titularisation, buts attendus, note MPG, calendrier, fiabilité ;
-  matchs exclus du calcul de titularisation (blessure, suspension) ; mise min / cible / max,
+  matchs exclus du calcul de titularisation (blessure, suspension ; saison précédente à part) ;
+  *Statuts MPG cette saison / saison précédente* : nombre de journées où MPG le listait blessé,
+  suspendu, incertain, absent, sur le nombre de listes lues (infobulle : statut journée par journée) ;
+  mise min / cible / max,
   valeur estimée, prix de marché, commentaire.
 - **Décomposition de la note** :
   - évaluateur « Points de match attendus » : une ligne par contribution (en points de match
@@ -389,17 +396,67 @@ Menu *Affichage > Championnats*. Lecture seule, à partir des données chargées
 
 ## 7. Onglet « Match en direct »
 
-Suit le match MPG de la journée en cours (ou le dernier match joué), recalculé par le moteur
-de match de WaterMPG à partir des notes réelles.
+Suit les matchs MPG en direct de **toutes les ligues et tous les tournois du compte**,
+indépendamment de la compétition chargée, recalculés par le moteur de match de WaterMPG à partir
+des notes réelles.
 
-- **Rafraîchir** : recharge le détail du match depuis MPG (en arrière-plan). Pendant un match
-  non terminé : **Auto** (rafraîchissement automatique) toutes les *s* secondes (15 s minimum,
-  60 s par défaut). Le rafraîchissement automatique n'a lieu que si l'onglet est visible.
-  Heure de la dernière mise à jour ou *Mise à jour…* ; erreur réseau en rouge.
-- **Score** : journée, état (À venir, En cours, Terminé), score calculé. *Score provisoire* tant
+- **Tableau des matchs en cours** (en haut) : une ligne par compétition dont la journée est en
+  direct d'après le dashboard MPG (ligue en saison avec `isLive`, tournoi en cours avec `isLive`).
+  Colonnes : compétition, journée, équipes (la nôtre en jaune), **score** (buts réels connus,
+  CSC compris, puis entre parenthèses en bleu les buts MPG du calcul avec notes estimées ; score
+  calculé une fois le match validé), chances de **victoire / nul / défaite** de notre équipe
+  (prédiction ; 100 % sur le résultat une fois le match validé), état (À venir, En cours, Terminé,
+  joueurs en attente de note, heure de la dernière mise à jour). Le premier match est sélectionné
+  par défaut ; cliquer une ligne affiche le détail de ce match en dessous.
+- **Données de chaque compétition** : chaque compétition en direct est chargée en arrière-plan
+  comme un chargement normal (cache compris, corrections manuelles du championnat appliquées),
+  une à la fois, le match sélectionné d'abord : elle fournit le match, le nom des équipes et les
+  prévisions des joueurs. La compétition déjà chargée dans l'application reprend ses données sans
+  requête (et les nouvelles données à chaque rechargement). Échec : *Chargement impossible*
+  (infobulle : erreur), nouvel essai avec **Rafraîchir**.
+- **Rafraîchir** : relit la liste des matchs (dashboard) et le détail de chaque match en cours
+  (en arrière-plan). **Auto** : détail des matchs en cours toutes les *s* secondes (15 s minimum,
+  60 s par défaut), liste des matchs toutes les 5 minutes. Le rafraîchissement automatique n'a
+  lieu que si l'onglet est visible. Erreur réseau en rouge.
+- **Score** (détail du match sélectionné) : journée, état (À venir, En cours, Terminé), score
+  calculé ; match en cours avec prédiction : buts réels connus puis, en bleu entre parenthèses,
+  buts MPG du calcul avec notes estimées (et leurs buteurs). *Score provisoire* tant
   que des joueurs n'ont pas de note. Comparaison avec le score affiché par MPG : en direct, MPG
   ne compte que les buts réels des titulaires ; une fois le match terminé, le score officiel est
   comparé au calcul (orange s'il diffère).
+- **Prédiction** (match non terminé) : score attendu, dont buts MPG, probabilités de victoire /
+  nul / défaite, scores les plus probables et buteurs MPG probables (≥ 5 %). Calculée pour chaque
+  match en cours du tableau par
+  l'optimiseur de compo sélectionné (Monte Carlo, `simulations` scénarios, même graine) après
+  chaque mise à jour du match, en arrière-plan. Les prestations connues remplacent la prévision :
+  - joueur sans note dont le match réel est terminé : n'a pas joué ;
+  - note dans un match réel terminé : note et buts tels quels ;
+  - note dans un match réel en cours : note provisoire et buts déjà marqués, plus des buts
+    supplémentaires tirés selon `Poisson(buts attendus × part du match restante)` (minute
+    affichée par MPG, moitié si inconnue), chacun valant `ratingPerGoal` de note, et un écart de
+    note `residualDeviation × √(part restante)` ;
+  - sans note, match réel en cours : entre en jeu avec la probabilité prévue × part restante ;
+  - match réel à venir : note et buts tirés par le modèle de l'optimiseur (§3 de match.md).
+
+  Remplacements, bonus, buts MPG : moteur de match. Les prévisions des joueurs (notes et buts
+  attendus) et les scénarios tirés sont calculés **une seule fois** par match (premier affichage,
+  ou rechargement des données) puis gardés : chaque mise à jour du direct ne fait que remplacer
+  ce qui est connu dans ces mêmes scénarios. Prévisions tirées du jeu de données de la compétition
+  du match (journée réelle du match).
+- **Estimations dans les tables** (match non terminé), en bleu clair, pour chaque joueur dont la
+  prestation n'est pas définitive (pas encore noté, ou match réel en cours) : *Note* = note réelle
+  attendue s'il joue son match réel (la même dans les deux équipes, indépendante des compos),
+  *Finale* = note finale moyenne quand il est dans la compo finale (bonus, capitaine, malus de
+  poste ; un remplacement tactique l'en sort quand il est mauvais, d'où une moyenne plus haute),
+  et pendant le match la note finale du calcul avec notes estimées (joueur absent de ce calcul,
+  P(jouer) < 50 % : note finale estimée de l'entrant de sa case, marquée `*`, et *Info* « remplacé
+  par X (estimé) » ; case dont le remplaçant n'a pas encore joué : l'entrant estimé, ou le
+  Rotaldo, en bleu sur la ligne), colonne **P(but)**
+  (au moins un but réel compté) et probabilité de but MPG dans *But MPG* ; infobulle : part des
+  simulations où il joue, où il est dans la compo finale, où il sort en remplacement tactique,
+  buts réels attendus. En-tête de chaque équipe :
+  *Prévu* (buts attendus dont réels et MPG). Les estimations sont propres à chaque équipe (en
+  tournoi un même joueur peut être dans les deux).
 - **Une table par équipe** (côte à côte si la fenêtre est large) : en-tête avec formation,
   moyenne d'équipe, bonus effectif (*volé par Miroir*) ou *perdu* ; ligne de buts (réels, MPG,
   CSC concédés dont Rotaldos, buts adverses annulés par Arrêt MPG ou Valise).
@@ -407,14 +464,16 @@ de match de WaterMPG à partir des notes réelles.
   | Colonne | Signification                                                                                             |
   | ------- | --------------------------------------------------------------------------------------------------------- |
   | Poste   |                                                                                                           |
-  | Joueur  | (C) = capitaine ; Rotaldo en rouge. Clic : sélection.                                                     |
+  | Joueur  | (C) = capitaine ; Rotaldo en rouge. Clic : sélection. Match en cours : infobulle *Issues du poste* (occupant de la compo finale dans les simulations, Rotaldo compris), s'il y en a plusieurs. |
   | Note    | Note MPG (« … » : pas encore notée) ; vert ≥ 7, orange < 5, rouge < 4.                                    |
   | Bonus   | Total des bonus ; infobulle : défense, capitaine, bonus joué, changement de poste.                        |
   | Finale  | Note après bonus.                                                                                         |
   | Buts    | Buts réels (et buts annulés).                                                                             |
   | But MPG | *BUT MPG*, *annulé*, ou lignes adverses franchies / à franchir.                                           |
   | Info    | Origine (remplaçant, remplacement tactique ou live, Rotaldo), joueur remplacé, minute de jeu si en cours. |
-- **Déroulement** : événements du match (remplacements, buts MPG, bonus…).
+- **Déroulement** : événements du match (remplacements, buts MPG, bonus…). Match en cours avec
+  prédiction : événements du même calcul que le score entre parenthèses (notes réelles et, pour
+  les joueurs en attente, note estimée ; absent si P(jouer) < 50 %).
 - **Matchs réels** : nombre de matchs réels de la journée terminés.
 
 ---

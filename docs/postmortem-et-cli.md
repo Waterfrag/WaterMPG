@@ -196,20 +196,22 @@ Options (n'importe ou) :
 | `sim:<id>=<v>`          | parametre de l'optimiseur simule (ex. `sim:risk.aversion=1`)                                                                 |
 | `eval:<id>=<v>`         | parametre de l'evaluateur (ex. `eval:data.luckRemoval=0`)                                                                    |
 | `exclure=<nom\|numero>` | joueur exclu du mercato (achete par un adversaire) : nom de famille exact ou numero MPG (`mpg_championship_player_<numero>`) |
-| `joueur=<nom>`          | diagnostic detaille d'un joueur (nom de famille exact)                                                                       |
+| `joueur=<nom>`          | diagnostic detaille d'un joueur (nom de famille exact) : matchs, statuts MPG publies N et N-1 (B, S, I, A, R), matchs N-1 retires |
 | `explain`               | optimiseur de compo : explication des formations                                                                             |
 | `analyse` | analyse de ligue (fenêtre Analyse de ligue) imprimée dans le rapport, si une journée est chargée : classement prévisionnel, affiches des deux prochaines journées, compos estimées de la première journée simulée |
 | `saisons=<n>` | avec `analyse` : nombre de saisons simulées (défaut 1000) |
 | `gkmarge=<v>`           | optimiseur de compo : parametre `opponentKeeperMargin`                                                                       |
 
-Rapport : source des donnees, periode, coachs, budget ; avertissements ; top 15 par poste (note, titu,
+Rapport : source des donnees, periode, coachs, budget ; avertissements ; lignes `[betinf]` (chaque entree Betinf rapprochee : joueur, club, statut MPG, marqueur, blessure, date de mise a jour, date du dernier match joue, et `applique` / `MPG prime` / `a rejoue, ignore`) ; top 15 par poste (note, titu,
 buts, calendrier, fiabilite, valeur juste, prix de marche, mises min/cible/max, disponibilite) ; test
 d'aller-retour de la configuration ; effectif optimal (faisabilite, cout, depenses par poste,
 alternatives, choix et mises). Avec `base:`, `sim:` ou `exclure=` : comparaison equitable avec le
 mercato par defaut (memes effectifs de reference, Saison, `journees=`/`sims=`), perte attendue des
 encheres. Si une journee est chargee : phase, adversaire, bonus disponibles, compo enregistree, match en
 direct rejoue par le moteur, optimisation de compo (previsions par joueur, impacts, formations, bonus,
-compo recommandee, variantes, compo enregistree evaluee, compo probable adverse).
+compo recommandee, variantes, compo enregistree evaluee, compo probable adverse) ; prediction du
+match en direct (panneau Live) sur l'etat actuel, a une mi-temps simulee (notes connues rendues
+provisoires a 45') et avant match (aucune prestation connue).
 
 Exemples :
 ```
@@ -257,7 +259,7 @@ WaterMPG.exe --modeltest <sortie> [championnat] [mpg_division_... ...] [periode=
 
 Les parametres de `set=` sont ceux de l'optimiseur de compo (Monte Carlo, valeurs par defaut + jeu ;
 `settings.json` n'est pas lu) ou de l'evaluateur en mode `evaluateur`. Pour chaque journee reelle, la
-saison est tronquee a la veille. Rapport : EQM des scores de clubs (vs constante), biais / EQ / pente
+saison est tronquee a la veille ; le statut de chaque joueur est celui de la liste MPG publiee avant la journee (historique des statuts ; avant le 2026-12-20 tous les joueurs etaient supposes disponibles, ce qui gonflait le Brier de presence : Ligue 1 0,156 -> 0,106). Rapport : EQM des scores de clubs (vs constante), biais / EQ / pente
 des notes prevues, ratio buts reels / prevus, par ligne ; lignes `MATCH;J;date;dom;ext;prevu dom;prevu ext;buts dom;buts ext`.
 
 ```

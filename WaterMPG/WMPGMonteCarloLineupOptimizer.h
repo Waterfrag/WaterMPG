@@ -31,6 +31,8 @@ class WMPGMonteCarloLineupOptimizer : public WMPGLineupOptimizer
 		WMPGLineupPlan Optimize(const WMPGLineupInput& input) const override;
 		bool SimulatesLeague() const override { return true; }
 		WMPGLeagueAnalysis SimulateLeague(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups& lineups) const override;
+		bool PredictsLive() const override { return true; }
+		std::shared_ptr<const WMPGLiveForecast> PrepareLive(const WMPGLivePredictionInput& input) const override;
 
 	private:
 		WMPGParameterSet m_parameters;

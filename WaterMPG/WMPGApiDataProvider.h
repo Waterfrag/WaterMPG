@@ -14,7 +14,7 @@
 //   -> equipes des coachs -> clubs -> pool de joueurs N et N-1 -> calendrier -> detail par
 //   joueur (complet ou cible) -> periode de la competition -> tournoi (prix, contraintes)
 //   -> matchs journee par journee -> statuts (blessures, suspensions) -> bilans des clubs
-//   -> journee en cours (WMPGMatchDay) -> encheres MPGStats -> classement ClubElo.
+//   -> journee en cours (WMPGMatchDay) -> encheres MPGStats -> classement ClubElo -> blessures Betinf.
 // Seuls le pool de joueurs et, pour un tournoi, la liste des joueurs eligibles sont bloquants
 // (exception, comme l'annulation) ; le reste degrade le jeu de donnees avec un avertissement.
 //
@@ -79,6 +79,11 @@ class WMPGApiDataProvider : public WMPGDataProvider
 		// encore : raison de chaque absence (blessure, suspension), pour ne compter le temps de jeu que
 		// sur les matchs ou le joueur etait disponible.
 		void LoadSquadDetails(const std::set<std::string>& squadIds, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
+
+		// Historique des statuts MPG (blessures, suspensions...) publies avant chaque journee jouee de la saison en
+		// cours et de toutes les journees de la saison precedente : remplit statusHistory des saisons des joueurs.
+		// A appeler apres le remplissage des joueurs, des clubs et des matchs. Avec token seulement.
+		void LoadStatusHistory(const WMPGLoadOptions& options, const WMPGProgressCallback& progress, WMPGMercatoDataSet& dataSet) const;
 
 		// Ligue : remplit dataSet.matchDay (et league.homeByGameweek). A appeler apres le remplissage des joueurs et des clubs.
 		void LoadMatchDay(const MatchDayInputs& inputs, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;

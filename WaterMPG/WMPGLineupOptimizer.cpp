@@ -1,7 +1,12 @@
 #include "WMPGLineupOptimizer.h"
+#include "WMPGMatchEngine.h"
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <random>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -202,3 +207,221 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 	return analysis;
 	}
 
+
+// --- Prediction d'un match en cours ----------------------------------------------------
+
+namespace
+	{
+	// Part du match reel restant a jouer d'apres la minute affichee par MPG ("67'", "90' +5").
+	// Minute inconnue (mi-temps, texte vide) : la moitie.
+	double RemainingFraction(const std::string& matchTime)
+		{
+		std::size_t i = 0;
+		while (i < matchTime.size() && !std::isdigit(static_cast<unsigned char>(matchTime[i]))) ++i;
+		if (i == matchTime.size()) return 0.5;
+		const int minute = std::atoi(matchTime.c_str() + i);
+		return std::clamp((90.0 - minute) / 90.0, 0.0, 1.0);
+		}
+	}
+
+// Scenarios figes (PrepareLive), dans lesquels chaque prestation est remplacee par ce qu'on sait deja :
+//   - n'a pas joue : sans note ;
+//   - note dans un match reel termine : note et buts reels tels quels ;
+//   - note dans un match reel en cours : note provisoire et buts deja marques, plus des buts
+//     supplementaires ~ Poisson(buts attendus x part du match restante), chacun ajoutant ratingPerGoal
+//     a la note, et un ecart de note residualDeviation x racine(part restante) ;
+//   - pas encore de note, match reel en cours : il n'est pas (encore) sur le terrain, il joue avec la
+//     probabilite prevue x part restante ; buts deja marques eventuels gardes ;
+//   - match reel a venir : tirage du scenario.
+// Les feuilles (remplacements, bonus) restent celles du match : le moteur MPG fait le reste.
+WMPGMatch WMPGEstimatedLiveMatch(const WMPGMatch& source, const WMPGLivePrediction& prediction)
+	{
+	WMPGMatch estimated = source;
+	const std::size_t count = source.players.size();
+	if (!prediction.valid || prediction.realRating.size() != count || prediction.playProbability.size() != count)
+		return estimated;
+	for (std::size_t i = 0; i < count; ++i)
+		{
+		WMPGMatchPlayer& player = estimated.players[i];
+		if (player.state != WMPGPerformanceState::Pending) continue;
+		if (prediction.playProbability[i] >= 0.5 && prediction.realRating[i] >= 0.0)
+			{
+			player.state = WMPGPerformanceState::Played;
+			player.rating = prediction.realRating[i];
+			}
+		else if (player.goals == 0)
+			player.state = WMPGPerformanceState::DidNotPlay;
+		}
+	return estimated;
+	}
+
+WMPGLivePrediction WMPGLineupOptimizer::PredictLive(const WMPGLiveForecast& live, const WMPGMatch& source, const std::atomic<bool>* cancelRequested)
+	{
+	WMPGLivePrediction prediction;
+	prediction.message = live.message;
+	if (live.ratings.empty()) return prediction;
+
+	const std::size_t count = source.players.size();
+	std::vector<int> column(count, -1);         // Joueur du match -> colonne des previsions (-1 : inconnu).
+	std::vector<double> remaining(count, 1.0);
+	for (std::size_t i = 0; i < count; ++i)
+		{
+		const auto it = live.index.find(source.players[i].id);
+		if (it != live.index.end()) column[i] = it->second;
+		if (source.players[i].matchLive) remaining[i] = RemainingFraction(source.players[i].matchTime);
+		}
+
+	std::mt19937 rng(live.seed);
+	std::uniform_real_distribution<double> uniform;
+	std::normal_distribution<double> normal;
+	auto extraGoals = [&](std::size_t i) -> int
+		{
+		if (column[i] < 0) return 0;
+		const WMPGLineupForecast& f = live.forecasts[column[i]];
+		const double rate = f.position == WMPGPlayerPosition::Goalkeeper ? 0.0 : f.goalRate * remaining[i];
+		return rate > 0.0 ? std::poisson_distribution<int>(rate)(rng) : 0;
+		};
+
+	const WMPGMatchEngine engine;
+	WMPGMatch match = source;
+	std::map<std::pair<int, int>, int> scores;
+	for (auto& side : prediction.players) side.assign(count, { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 });   // Sommes (notes a 0, pas -1).
+	prediction.playProbability.assign(count, 0.0);
+	prediction.realRating.assign(count, 0.0);
+	std::array<std::vector<std::map<int, int>>, 2> slotCounts;     // [equipe][case] : occupant -> simulations.
+
+	for (std::size_t s = 0; s < live.ratings.size(); ++s)
+		{
+		if (cancelRequested && cancelRequested->load()) return {};
+		const std::vector<float>& ratings = live.ratings[s];
+		const std::vector<int>& goals = live.goals[s];
+
+		for (std::size_t i = 0; i < count; ++i)
+			{
+			const WMPGMatchPlayer& known = source.players[i];
+			WMPGMatchPlayer& player = match.players[i];
+			player = known;
+			if (known.state == WMPGPerformanceState::DidNotPlay) continue;
+
+			const double deviation = column[i] >= 0 ? live.forecasts[column[i]].residualDeviation : 1.0;
+			if (known.state == WMPGPerformanceState::Played)
+				{
+				if (!known.matchLive) continue;     // Note definitive.
+				const int extra = extraGoals(i);
+				player.goals = known.goals + extra;
+				player.rating = std::clamp(std::round(2.0 * (known.rating + extra * live.ratingPerGoal
+					+ normal(rng) * deviation * std::sqrt(remaining[i]))) / 2.0, 1.0, 10.0);
+				continue;
+				}
+
+			// En attente : tirage du scenario.
+			const bool drawnPlays = column[i] >= 0 && ratings[column[i]] >= 0.0f;
+			bool plays = drawnPlays;
+			if (known.matchLive && plays) plays = uniform(rng) < remaining[i];
+			if (known.goals > 0) plays = true;      // Buteur deja connu, note pas encore publiee.
+			if (!plays)
+				{
+				player.state = WMPGPerformanceState::DidNotPlay;
+				player.rating = 0.0;
+				player.goals = 0;
+				continue;
+				}
+			const double drawn = drawnPlays ? ratings[column[i]] : (column[i] >= 0 ? live.forecasts[column[i]].meanRating : 5.0);
+			const int drawnGoals = drawnPlays ? goals[column[i]] : 0;
+			const int total = known.matchLive || known.goals > 0 ? known.goals + extraGoals(i) : drawnGoals;
+			player.state = WMPGPerformanceState::Played;
+			player.goals = total;
+			player.rating = std::clamp(std::round(2.0 * (drawn + (total - drawnGoals) * live.ratingPerGoal)) / 2.0, 1.0, 10.0);
+			}
+
+		// Prestation reelle simulee, avant la compo : la meme pour les deux equipes.
+		for (std::size_t i = 0; i < count; ++i)
+			if (match.players[i].state == WMPGPerformanceState::Played)
+				{
+				prediction.playProbability[i] += 1.0;
+				prediction.realRating[i] += match.players[i].rating;
+				}
+		const WMPGMatchResult result = engine.Play(match, false);
+		scores[{ result.home.score, result.away.score }]++;
+		prediction.homeGoals += result.home.score;
+		prediction.awayGoals += result.away.score;
+		prediction.homeMpgGoals += result.home.mpgGoals;
+		prediction.awayMpgGoals += result.away.mpgGoals;
+		prediction.homeRealGoals += result.home.realGoals;
+		prediction.awayRealGoals += result.away.realGoals;
+		if (result.home.score > result.away.score) prediction.homeWin += 1.0;
+		else if (result.home.score < result.away.score) prediction.awayWin += 1.0;
+		else prediction.draw += 1.0;
+
+		for (int side = 0; side < 2; ++side)
+			{
+			const auto& lineup = (side == 0 ? result.home : result.away).lineup;
+			if (slotCounts[side].size() < lineup.size()) slotCounts[side].resize(lineup.size());
+			for (std::size_t slot = 0; slot < lineup.size(); ++slot)
+				slotCounts[side][slot][lineup[slot].player >= 0 ? lineup[slot].player : -1]++;
+			}
+		for (int side = 0; side < 2; ++side)
+			for (const WMPGLineupEntry& entry : (side == 0 ? result.home : result.away).lineup)
+				if (entry.player >= 0)
+					{
+					WMPGLivePrediction::PlayerEstimate& estimate = prediction.players[side][entry.player];
+					if (entry.mpgGoal && !entry.mpgGoalCanceled) estimate.mpgGoal += 1.0;
+					estimate.realGoals += entry.goals;
+					if (entry.goals > 0) estimate.goal += 1.0;
+					estimate.onPitch += 1.0;
+					estimate.rating += entry.rating;
+					estimate.finalRating += entry.finalRating;
+					if (entry.origin == WMPGLineupOrigin::TacticalSub && entry.replaced >= 0)
+						prediction.players[side][entry.replaced].tacticalOut += 1.0;
+					}
+		}
+
+	for (std::size_t i = 0; i < count; ++i)
+		{
+		const double played = prediction.playProbability[i];
+		prediction.realRating[i] = played > 0.0 ? prediction.realRating[i] / played : -1.0;
+		prediction.playProbability[i] = played / static_cast<double>(live.ratings.size());
+		}
+
+	const double n = static_cast<double>(live.ratings.size());
+	prediction.simulations = static_cast<int>(live.ratings.size());
+	prediction.homeWin /= n;
+	prediction.draw /= n;
+	prediction.awayWin /= n;
+	prediction.homeGoals /= n;
+	prediction.awayGoals /= n;
+	prediction.homeMpgGoals /= n;
+	prediction.awayMpgGoals /= n;
+	prediction.homeRealGoals /= n;
+	prediction.awayRealGoals /= n;
+	for (auto& side : prediction.players)
+		for (WMPGLivePrediction::PlayerEstimate& estimate : side)
+			{
+			const double onPitch = estimate.onPitch;
+			estimate.rating = onPitch > 0.0 ? estimate.rating / onPitch : -1.0;
+			estimate.finalRating = onPitch > 0.0 ? estimate.finalRating / onPitch : -1.0;
+			estimate.onPitch /= n;
+			estimate.mpgGoal /= n;
+			estimate.goal /= n;
+			estimate.realGoals /= n;
+			estimate.tacticalOut /= n;
+			}
+
+	for (int side = 0; side < 2; ++side)
+		for (const auto& counts : slotCounts[side])
+			{
+			std::vector<WMPGLivePrediction::SlotOutcome> outcomes;
+			for (const auto& [player, hits] : counts) outcomes.push_back({ player, hits / n });
+			std::sort(outcomes.begin(), outcomes.end(), [](const auto& a, const auto& b) { return a.probability > b.probability; });
+			prediction.slots[side].push_back(std::move(outcomes));
+			}
+
+	for (const auto& [score, hits] : scores)
+		prediction.scores.push_back({ score.first, score.second, hits / n });
+	std::sort(prediction.scores.begin(), prediction.scores.end(),
+		[](const WMPGLivePrediction::Score& a, const WMPGLivePrediction::Score& b) { return a.probability > b.probability; });
+	if (prediction.scores.size() > 6) prediction.scores.resize(6);
+
+	prediction.valid = true;
+	return prediction;
+	}

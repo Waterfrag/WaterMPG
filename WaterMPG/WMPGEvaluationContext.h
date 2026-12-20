@@ -44,6 +44,7 @@ struct WMPGPlayerMetrics
 	std::optional<double> recentStartRate;
 	int injuredMatches = 0;                 // Matchs du club manques sur blessure (exclus du taux).
 	int suspendedMatches = 0;               // Matchs du club manques sur suspension (exclus du taux).
+	int previousUnavailableMatches = 0;      // Saison N-1 : matchs manques sur blessure ou suspension (exclus du taux, data.statusHistory).
 
 	double goalsPerMatch = 0.0;             // Buts par match joue, lisse vers la moyenne du poste.
 	double assistsPerMatch = 0.0;
@@ -117,4 +118,5 @@ class WMPGEvaluationContext
 		double m_injuredStartFactor = 0.4;
 		double m_absentStartFactor = 0.5;
 		double m_uncertainStartFactor = 0.85;
+		bool m_useStatusHistory = true;
 	};

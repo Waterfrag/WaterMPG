@@ -28,3 +28,7 @@ inline void WMPGTruncateClubElo(WMPGMercatoDataSet& dataSet, int gameweek)
 	for (auto& [id, club] : dataSet.clubs)
 		std::erase_if(club.eloHistory, [&](const auto& entry) { return first.empty() || entry.first >= first; });
 	}
+
+// Nom normalise pour les rapprochements entre sources : minuscules ASCII sans accents ni ponctuation,
+// sans les sigles de forme juridique (fc, ac, sc...). Sert aussi aux noms de joueurs (Betinf).
+std::string WMPGNormalizeName(const std::string& text);

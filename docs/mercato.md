@@ -61,7 +61,7 @@ Migrations à l'ouverture d'un ancien fichier (`version`) :
 
 Le jeu de données (`WMPGMercatoDataSet`) est neutre vis-à-vis de la source :
 
-- **Ligue** : nombre de coachs, budget (500 par défaut), effectif minimal par poste (2 G, 6 D, 6 M, 4 A), effectif maximal, journées réelles couvertes par la compétition MPG (`firstGameweek` → `lastGameweek`), calendrier MPG domicile / extérieur s'il est publié, ligue aller simple.
+- **Ligue** : nombre de coachs, budget (500 par défaut), effectif minimal par poste (2 G, 6 D, 6 M, 4 A), effectif maximal (30, ou la limite de l'option de ligue « Limiter les effectifs » : `gameSettings.squadRestrictions`, total ou par poste ; offres du tour comprises), journées réelles couvertes par la compétition MPG (`firstGameweek` → `lastGameweek`), calendrier MPG domicile / extérieur s'il est publié, ligue aller simple.
 - **État du mercato** : tour (1, 2, 3...), budget restant, joueurs déjà possédés (avec prix payé), joueurs déjà achetés par d'autres coachs.
 - **Joueurs** : poste MPG (G, D, M, A) et poste fin (DC, DL, MD, MO...), cote, club, statut MPG (disponible, incertain, blessé, suspendu, absent), statistiques saison N et N-1 (matchs du club, matchs joués, titularisations, minutes, note moyenne, buts dont penaltys, passes, clean sheets) et détail match par match (souvent les derniers matchs seulement, parfois toute la saison), éventuellement les enchères observées sur MPGStats.
 - **Clubs** : bilan domicile / extérieur saisons N et N-1, historique Elo (ClubElo).
@@ -113,6 +113,7 @@ Facteur calendrier affiché par poste : gardien = défensif ; défenseur = `part
 
 **Probabilité d'être titulaire (P(jouer))**
 - Taux saison = (titularisations + entrées en jeu × `data.subAppearanceWeight`) / matchs du club où il était disponible. Les matchs manqués sur blessure ou suspension sont exclus du dénominateur (ils ne disent rien de sa place dans l'équipe). Si le détail de toute la saison est connu, il est compté match par match.
+- Matchs manqués : raison d'absence MPG du match (blessé, suspendu), et, avec `data.statusHistory` (défaut : activé), toute journée jouée par le club où la liste MPG publiée avant la journée donnait le joueur blessé ou suspendu et où il n'a pas joué (voir [données, 4.4](donnees.md)). Avec ce paramètre, la saison N-1 est corrigée de la même façon (avant, ses matchs manqués n'étaient pas retirés). Backtest `--modeltest … evaluateur` du 2026-12-20 (activé / désactivé) : statut de la journée testée pris dans la liste MPG publiée : Ligue 1 J4-J14 points par fenêtre prévus 0,144 / 0,141 pour 0,155 réels, corrélation 0,526 / 0,524 ; Premier League J4-J16 0,150 / 0,147 pour 0,159, corrélation 0,542 / 0,542. Gain faible : les joueurs souvent blessés sont moins sous-estimés, le classement des joueurs change peu.
 - Saisons N et N-1 mélangées (poids `data.previousSeasonWeight` ; sans nombre de matchs du club en N-1, on prend 2 × (nombre de clubs - 1)).
 - Forme : taux sur les `data.recentMatchCount` dernières journées jouées par le club (où il était disponible, dans la période couverte par le détail).
 - `P = (1 - data.recentStartWeight) × taux saison + data.recentStartWeight × taux récent`.
@@ -226,6 +227,7 @@ Groupe « Données et saisons » :
 | `data.injuredStartFactor`         | 0,4                       | 0 – 1           | Multiplicateur de P(jouer) d'un blessé (durée inconnue).                                                                                              |
 | `data.absentStartFactor`          | 0,5                       | 0 – 1           | Multiplicateur de P(jouer) d'un absent (sélection, raison personnelle...).                                                                            |
 | `data.uncertainStartFactor`       | 0,85                      | 0 – 1           | Multiplicateur de P(jouer) d'un incertain.                                                                                                            |
+| `data.statusHistory`              | activé                    | case à cocher   | Retire du taux de titularisation (N et N-1) les journées où MPG donnait le joueur blessé ou suspendu et où il n'a pas joué (historique des statuts publiés). |
 
 Groupe « Clubs et calendrier » :
 
@@ -312,7 +314,7 @@ Utilisable seul, et générateur des effectifs candidats de l'optimiseur par dé
 - note effective : la note ; pour un gardien avec `weighted`, × P(jouer)^`gk.reliabilityExponent` ; pour un défenseur dans une formation à 4 ou 5 défenseurs (avec `matchpoints`), + bonus de défense (0,5 ou 1 point de bonus × `defense.bonusValue` points de match × échelle de la note × P(jouer)).
 - **Gardiens** (`gk.rotation`, si les notes par journée sont connues, c.-à-d. avec `matchpoints`) : les deux gardiens sont choisis ensemble ; chaque journée, celui qui a la meilleure affiche (P(jouer) × note de la journée) est titulaire et l'autre ne compte que s'il ne joue pas : `valeur = moyenne sur les journées de max(vA, vB) + (1 - P(titulaire)) × autre`. Un second gardien moyen au calendrier complémentaire est ainsi valorisé. Exactement deux gardiens sont alors achetés.
 
-**Contraintes** : budget (`budget restant - budget.unspent`), effectif minimal MPG par poste (et joueurs déjà possédés, toujours gardés), effectif maximal par poste (`squad.max.<poste>` ; en tournoi effectif exact), profondeur : au moins `titulaires + depth.<poste>` joueurs jouables par poste, part de budget par poste (`budget.maxShare.<poste>` × budget) et mise totale maximale par ligne (`budget.maxCredits.<poste>`), joueurs par club (`club.maxPlayers`, ou la limite de l'organisateur en tournoi).
+**Contraintes** : budget (`budget restant - budget.unspent`), effectif minimal MPG par poste (et joueurs déjà possédés, toujours gardés), effectif maximal par poste (`squad.max.<poste>`, borné par la limite par poste de la ligue ; en tournoi effectif exact), effectif total maximal de la ligue (quand la somme des maximums par poste le dépasse, la combinaison des postes suit aussi le nombre de joueurs au-delà des minimums), profondeur : au moins `titulaires + depth.<poste>` joueurs jouables par poste, part de budget par poste (`budget.maxShare.<poste>` × budget) et mise totale maximale par ligne (`budget.maxCredits.<poste>`), joueurs par club (`club.maxPlayers`, ou la limite de l'organisateur en tournoi).
 
 **Candidats** (par poste) : les `candidates.perPosition` meilleures notes, les 25 moins chers et les 25 jouables les moins chers (de quoi compléter l'effectif), et les joueurs possédés. Exclus : indisponibles, hors budget du tour, et selon les réglages blessés / absents, suspendus, incertains (sauf s'ils sont déjà possédés). Coût d'un candidat : la mise conseillée (ou la mise max avec `price.basis` = 1) ; 0 pour un joueur possédé.
 

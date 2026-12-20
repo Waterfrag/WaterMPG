@@ -38,6 +38,7 @@ struct WMPGPlayerEvaluation
 	double startProbability = 0.0;  // Probabilite d'etre titulaire.
 	int injuredMatches = 0;         // Matchs manques sur blessure, exclus du taux de titularisation.
 	int suspendedMatches = 0;       // Matchs manques sur suspension, exclus du taux de titularisation.
+	int previousUnavailableMatches = 0; // Saison N-1 : matchs manques sur blessure ou suspension, exclus du taux.
 	double expectedGoals = 0.0;     // Buts reels attendus sur la duree de la competition MPG.
 	double expectedRating = 0.0;    // Note MPG moyenne attendue (0 si inconnue).
 	double calendarFactor = 1.0;    // >1 : calendrier favorable sur la periode.
