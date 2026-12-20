@@ -1,5 +1,7 @@
 #include "WMPGPlayerPanel.h"
 
+#include <cctype>
+
 #include "WMPGAppState.h"
 #include "WMPGCorrections.h"
 
@@ -77,11 +79,23 @@ void WMPGPlayerPanel::DrawContent()
 		WMPGPositionName(player.position), WMPGUltraPositionShortName(player.ultraPosition), player.quotation);
 
 	const bool availabilityCorrected = player.SourceAvailability() != player.availability;
-	const bool fromBetinf = player.externalStatus && player.externalStatus->applied;
+	const auto& event = player.lastMatchEvent;
+	const bool betinfApplied = player.externalStatus && player.externalStatus->applied;
+	const bool fromLastMatch = event && event->applied && (event->IsSuspension() || !betinfApplied);
+	const bool fromBetinf = betinfApplied && !fromLastMatch;
 	if (const char* status = WMPGAvailabilityName(player.availability); *status != '\0')
-		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), availabilityCorrected ? "Statut corrige : %s" : (fromBetinf ? "Statut Betinf : %s" : "Statut MPG : %s"), status);
+		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), availabilityCorrected ? "Statut corrige : %s"
+			: (fromLastMatch ? "Statut (dernier match) : %s" : fromBetinf ? "Statut Betinf : %s" : "Statut MPG : %s"), status);
 	else if (availabilityCorrected)
 		ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "Statut corrige : Disponible");
+
+	// Dernier match de son club (detail MPG du match) : sortie sur blessure, expulsion, jaune qui suspend.
+	if (event)
+		{
+		const std::string text = event->Describe();
+		ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "%c%s%s", static_cast<char>(std::toupper(static_cast<unsigned char>(text[0]))), text.c_str() + 1,
+			event->applied ? (event->IsSuspension() ? " : suspendu au prochain match" : "") : " - statut MPG / Betinf prime");
+		}
 
 	// Entree Betinf : affichee meme quand MPG prime (statut deja connu) ou qu'elle est perimee (le joueur a rejoue).
 	if (const auto& external = player.externalStatus)

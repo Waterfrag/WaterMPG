@@ -85,6 +85,11 @@ class WMPGApiDataProvider : public WMPGDataProvider
 		// A appeler apres le remplissage des joueurs, des clubs et des matchs. Avec token seulement.
 		void LoadStatusHistory(const WMPGLoadOptions& options, const WMPGProgressCallback& progress, WMPGMercatoDataSet& dataSet) const;
 
+		// Dernier match de chaque club : detail MPG (/championship-match/{id}) ; un joueur remplace pour blessure que MPG
+		// et Betinf donnent disponible passe incertain, un joueur expulse ou qui atteint un seuil de jaunes passe suspendu.
+		// A appeler en dernier.
+		void LoadLastMatchEvents(const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
+
 		// Ligue : remplit dataSet.matchDay (et league.homeByGameweek). A appeler apres le remplissage des joueurs et des clubs.
 		void LoadMatchDay(const MatchDayInputs& inputs, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
 		// Tournoi rejoint : match du tour en cours.

@@ -76,6 +76,9 @@ struct WMPGPlayerSeasonStats
 	int penaltyGoals = 0;
 	int assists = 0;
 	int cleanSheets = 0;
+	int yellowCards = 0;
+	int redCards = 0;
+	std::string countedUntil;   // Date (ISO) du dernier match deja compte dans les totaux (pool MPG : mis a jour avec retard).
 
 	// Detail match par match, du plus ancien au plus recent (peut etre vide).
 	std::vector<WMPGPlayerMatchStats> matches;
@@ -178,10 +181,33 @@ struct WMPGPlayerProfile
 	// (mpgAvailability garde la valeur MPG, a laquelle se rapportent les corrections manuelles).
 	std::optional<WMPGExternalStatus> externalStatus;
 
-	// Statut avant corrections manuelles : MPG, complete par la source externe.
+	// Evenement du dernier match joue par son club, lu dans le detail MPG du match (publie des la fin du match,
+	// avant les listes de statuts) : sortie sur blessure (incertain, gravite inconnue) ou suspension pour le
+	// prochain match (rouge direct, second jaune, jaune qui atteint un seuil de suspension du championnat).
+	struct LastMatchEvent
+		{
+		enum class Kind { InjuryExit, StraightRed, SecondYellow, YellowAccumulation };
+		Kind kind = Kind::InjuryExit;
+		int gameweek = 0;           // Journee de la competition (0 : match hors competition, journee reelle non comptee en Ligue Super).
+		int realGameweek = 0;       // Journee du championnat reel.
+		std::string minute;         // "73'".
+		std::string date;           // Date du match (AAAA-MM-JJ).
+		int yellowCards = 0;        // YellowAccumulation : jaunes de la saison dans la competition, ce match compris.
+		bool applied = false;       // A complete le statut (MPG / Betinf le donnaient disponible, ou incertain pour une suspension).
+
+		bool IsSuspension() const { return kind != Kind::InjuryExit; }
+		WMPGPlayerAvailability Availability() const { return IsSuspension() ? WMPGPlayerAvailability::Suspended : WMPGPlayerAvailability::Uncertain; }
+		std::string Describe() const;   // "sorti sur blessure J17 (73', 2026-12-19)", "5e jaune J16 (77', 2026-12-19)"...
+		};
+	std::optional<LastMatchEvent> lastMatchEvent;
+
+	// Statut avant corrections manuelles : MPG, complete par Betinf et par le dernier match (une suspension
+	// au dernier match prime sur Betinf, une sortie sur blessure non).
 	WMPGPlayerAvailability SourceAvailability() const
 		{
+		if (lastMatchEvent && lastMatchEvent->applied && lastMatchEvent->IsSuspension()) return WMPGPlayerAvailability::Suspended;
 		if (externalStatus && externalStatus->applied) return externalStatus->availability;
+		if (lastMatchEvent && lastMatchEvent->applied) return lastMatchEvent->Availability();
 		return mpgAvailability.value_or(availability);
 		}
 

@@ -758,6 +758,7 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 		profile.mpgAvailability = profile.availability;
 		profile.mpgPosition = profile.position;
 		profile.externalStatus.reset();     // Betinf : etat actuel, sans objet pour une journee passee.
+		profile.lastMatchEvent.reset();
 		}
 	if (corrections)
 		WMPGApplyCorrections(*corrections, gameweek.realGameweek, truncated.players);

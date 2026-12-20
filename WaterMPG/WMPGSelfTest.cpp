@@ -297,6 +297,13 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		for (const std::string& warning : dataSet.warnings)
 			report << "  [avertissement] " << warning << "\n";
 
+		// Dernier match du club : sorties sur blessure, expulsions, jaunes qui suspendent ; ce qui en est retenu
+		// (statut MPG / Betinf qui prime sinon).
+		for (const WMPGPlayerProfile& player : dataSet.players)
+			if (const auto& event = player.lastMatchEvent)
+				report << Format("  [dernier match] %-24s %-5s %s -> %s\n", player.GetDisplayName().c_str(), dataSet.GetClubName(player.clubId).c_str(),
+					event->Describe().c_str(), event->applied ? WMPGAvailabilityName(event->Availability()) : (std::string(WMPGAvailabilityName(player.SourceAvailability())) + " (MPG / Betinf)").c_str());
+
 		// Statuts Betinf rapproches : statut MPG (avant Betinf), entree Betinf, et ce qui en est retenu.
 		for (const WMPGPlayerProfile& player : dataSet.players)
 			if (const auto& external = player.externalStatus)

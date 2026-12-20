@@ -20,7 +20,7 @@ struct WMPGLoadOptions
 	bool forceRefresh = false;          // Ignore le cache (sauf en secours si le reseau echoue).
 	bool loadPlayerDetails = false;     // Detail match par match de chaque joueur (une requete par joueur).
 	bool clubEloHistory = false;        // Classement ClubElo de la veille de chaque journee jouee (backtests).
-	bool externalStatuses = true;       // Blessures et suspensions Betinf (etat actuel : a couper pour les backtests).
+	bool externalStatuses = true;       // Etat actuel complementaire : Betinf, sorties sur blessure du dernier match (a couper pour les backtests).
 	const std::atomic<bool>* cancelRequested = nullptr;   // Annulation demandee (testee entre les requetes) ; nullptr : jamais.
 	};
 

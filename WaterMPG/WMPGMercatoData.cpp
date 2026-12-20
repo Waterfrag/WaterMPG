@@ -182,3 +182,17 @@ double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, i
 		}
 	return std::clamp(sum/coachCount,0.0,1.0);
 	}
+
+std::string WMPGPlayerProfile::LastMatchEvent::Describe() const
+	{
+	const std::string when = "J" + std::to_string(gameweek > 0 ? gameweek : realGameweek) + (gameweek > 0 ? "" : " (reelle, hors competition)")
+		+ " (" + minute + ", " + date + ")";
+	switch (kind)
+		{
+		case Kind::InjuryExit: return "sorti sur blessure " + when;
+		case Kind::StraightRed: return "carton rouge " + when;
+		case Kind::SecondYellow: return "second jaune (expulse) " + when;
+		case Kind::YellowAccumulation: return std::to_string(yellowCards) + "e jaune de la saison " + when;
+		}
+	return when;
+	}

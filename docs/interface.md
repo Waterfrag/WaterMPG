@@ -229,7 +229,10 @@ Détail du joueur sélectionné dans n'importe quel tableau (Mercato, Effectif, 
 Live, Post mortem).
 
 - **En-tête** : nom, club, poste, cote ; statut MPG (ou *Statut Betinf* quand Betinf complète un
-  joueur disponible selon MPG, ou *Statut corrigé*), *Poste corrigé* le cas échéant ; ligne
+  joueur disponible selon MPG, *Statut (dernier match)*, ou *Statut corrigé*), *Poste corrigé* le
+  cas échéant ; ligne d'événement du dernier match de son club : *Sorti sur blessure J17 (73', date)*,
+  *Carton rouge...*, *Second jaune (expulsé)...* ou *5e jaune de la saison...* (avec « suspendu au prochain
+  match ») (« statut MPG / Betinf prime » si une liste lui donne déjà un statut) ; ligne
   *Betinf* si le joueur figure sur la liste du site : statut, blessure, marqueur, date de mise à
   jour, avec *MPG prime* (MPG donne déjà un statut) ou *a rejoué depuis, ignoré* (grisé) ;
   l'infobulle donne la date de la page et la légende des marqueurs ; *Déjà dans l'effectif*, *Acheté par un autre coach* ou *Dans l'effectif

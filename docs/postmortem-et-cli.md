@@ -202,7 +202,7 @@ Options (n'importe ou) :
 | `saisons=<n>` | avec `analyse` : nombre de saisons simulées (défaut 1000) |
 | `gkmarge=<v>`           | optimiseur de compo : parametre `opponentKeeperMargin`                                                                       |
 
-Rapport : source des donnees, periode, coachs, budget ; avertissements ; lignes `[betinf]` (chaque entree Betinf rapprochee : joueur, club, statut MPG, marqueur, blessure, date de mise a jour, date du dernier match joue, et `applique` / `MPG prime` / `a rejoue, ignore`) ; top 15 par poste (note, titu,
+Rapport : source des donnees, periode, coachs, budget ; avertissements ; lignes `[dernier match]` (evenement du dernier match du club : sortie sur blessure, carton rouge, second jaune, jaune qui suspend, avec journee, minute, date, et statut retenu ou statut MPG / Betinf qui prime) ; lignes `[betinf]` (chaque entree Betinf rapprochee : joueur, club, statut MPG, marqueur, blessure, date de mise a jour, date du dernier match joue, et `applique` / `MPG prime` / `a rejoue, ignore`) ; top 15 par poste (note, titu,
 buts, calendrier, fiabilite, valeur juste, prix de marche, mises min/cible/max, disponibilite) ; test
 d'aller-retour de la configuration ; effectif optimal (faisabilite, cout, depenses par poste,
 alternatives, choix et mises). Avec `base:`, `sim:` ou `exclure=` : comparaison equitable avec le

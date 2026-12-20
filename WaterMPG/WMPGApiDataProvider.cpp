@@ -314,6 +314,26 @@ namespace
 
 	// --- Statuts (blessures, suspensions...) ---------------------------------------
 
+	// Le jaune numero yellowCards de la saison (dans la competition), recu lors de la journee reelle realGameweek,
+	// suspend-il pour le prochain match ? Regles 2026-27 (verifiees le 2026-12-20, sauf mention) :
+	// - Liga : chaque cycle de 5 jaunes (5e, 10e, 15e...) ;
+	// - Premier League : 5e avant la 19e journee, 10e avant la 32e, 15e ;
+	// - Serie A : 5e (confirme), puis 10e, 14e, 17e et chacun a partir du 19e (non confirme) ;
+	// - Ligue des champions : 4e, puis 6e, 8e... (nouvelle regle UEFA 2026-27, 3e/5e/7e avant) ;
+	// - Ligue 1 / Ligue 2 : 5 jaunes, mais la suspension part du mardi suivant la commission de discipline
+	//   (le 2e mercredi apres la journee) : pas le prochain match, non traite ici.
+	bool YellowSuspends(int championshipId, int yellowCards, int realGameweek)
+		{
+		switch (championshipId)
+			{
+			case 2: return (yellowCards == 5 && realGameweek <= 19) || (yellowCards == 10 && realGameweek <= 32) || yellowCards == 15;
+			case 3: return yellowCards > 0 && yellowCards % 5 == 0;
+			case 5: return yellowCards == 5 || yellowCards == 10 || yellowCards == 14 || yellowCards == 17 || yellowCards >= 19;
+			case 6: return yellowCards >= 4 && yellowCards % 2 == 0;
+			default: return false;
+			}
+		}
+
 	constexpr const char* PLAYER_ID_PREFIX = "mpg_championship_player_";
 
 	bool IsPlayerId(const std::string& value)
@@ -395,6 +415,8 @@ namespace
 		result.goals = ToInt(stats.Get("totalGoals"));
 		result.assists = ToInt(stats.Get("totalAssists"));
 		result.cleanSheets = ToInt(stats.Get("totalCleanSheets"));
+		result.yellowCards = ToInt(stats.Get("totalYellowCards"));
+		result.redCards = ToInt(stats.Get("totalRedCards"));
 
 		// Derniers matchs (3 en general) : sert a la forme recente.
 		const Water::WUJson nearest = stats.Get("nearestMatches").Get("matches");
@@ -406,6 +428,11 @@ namespace
 				// Match pas encore joue (journee en cours) : pas de score, pas de note.
 				if (!match.Get("home").Get("score").IsNumber() && !match.Get("away").Get("score").IsNumber())
 					continue;
+
+				// Match deja compte dans les totaux (cartons...) : statut ou note du joueur renseignes. Le pool est mis a
+				// jour avec retard (constate : le lendemain d'un match, prochain match encore = ce match, sans score).
+				if (ToInt(match.Get("status")) > 0 || match.Get("rating").IsNumber())
+					result.countedUntil = std::max(result.countedUntil, ToString(match.Get("date")));
 
 				WMPGPlayerMatchStats entry;
 				entry.gameweek = ToInt(match.Get("gameWeekNumber"));
@@ -1562,6 +1589,15 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		WMPGAttachBetinfStatuses(dataSet, m_cache, options.forceRefresh);
 		}
 
+	// --- Dernier match de chaque club : sorties sur blessure, expulsions, jaunes (detail MPG du match) ---
+	// Apres Betinf : MPG prime ; une suspension complete un joueur disponible ou incertain, une sortie sur blessure
+	// seulement un joueur disponible.
+	if (options.externalStatuses && m_client.IsAuthenticated())
+		{
+		report("Dernier match des clubs", 0.9995f);
+		LoadLastMatchEvents(options, dataSet);
+		}
+
 	dataSet.sourceDescription = "API MPG - championnat " + league.championshipId + ", saison " + std::to_string(league.season) + "-" + std::to_string(league.season + 1)
 		+ " (" + std::to_string(dataSet.players.size()) + " joueurs, " + std::to_string(dataSet.fixtures.size()) + " matchs)";
 
@@ -1677,6 +1713,205 @@ void WMPGApiDataProvider::LoadStatusHistory(const WMPGLoadOptions& options, cons
 
 	if (failures > 0)
 		dataSet.warnings.push_back("Historique des statuts MPG : " + std::to_string(failures) + " liste(s) sur " + std::to_string(total)
+			+ " indisponible(s)" + (scratch.warnings.empty() ? std::string() : " (" + scratch.warnings.back() + ")") + ".");
+	}
+
+void WMPGApiDataProvider::LoadLastMatchEvents(const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const
+	{
+	// Matchs joues candidats : ceux de la competition, plus, en Ligue Super, les journees reelles jouees apres la
+	// derniere journee comptee de chaque championnat (une blessure dans un match qui ne compte pas rend aussi
+	// le joueur absent ensuite). Ces derniers ont gameweek = 0 (hors competition).
+	std::vector<WMPGFixture> candidates;
+	for (const WMPGFixture& fixture : dataSet.fixtures)
+		if (fixture.IsPlayed() && !fixture.date.empty() && fixture.id.starts_with("mpg_championship_match_"))
+			candidates.push_back(fixture);
+
+	// Championnat reel -> derniere journee reelle jouee comptee (Ligue Super). Une journee ne compte que si au moins
+	// un quart des clubs du championnat l'ont jouee : un match avance (constate : un match de la J23 de Liga joue en
+	// decembre, Supercoupe) ne doit pas faire sauter les journees reelles jouees depuis.
+	std::map<int, int> clubsByChampionship;
+	for (const auto& [id, club] : dataSet.clubs)
+		if (club.realChampionshipId > 0) clubsByChampionship[club.realChampionshipId]++;
+	std::map<int, std::map<int, int>> playedByReal;   // Championnat -> journee reelle -> matchs joues comptes.
+	for (const WMPGFixture& fixture : candidates)
+		if (clubsByChampionship.contains(fixture.championshipId)) playedByReal[fixture.championshipId][fixture.realGameweek]++;
+	std::map<int, int> lastCountedReal;
+	for (const auto& [championship, clubs] : clubsByChampionship)
+		{
+		int& last = lastCountedReal[championship];
+		for (const auto& [realGameweek, played] : playedByReal[championship])
+			if (2 * played * 4 >= clubs) last = std::max(last, realGameweek);   // played matchs = 2 x played clubs.
+		}
+
+	for (const auto& [championship, lastReal] : lastCountedReal)
+		{
+		if (lastReal == 0) continue;
+		// /championship-matches/{c}/season/{s}/game-week/{n} : { matches: [{ id, date, home/away: { clubId, score } }] }.
+		for (int realGameweek = lastReal + 1; realGameweek <= lastReal + 4; ++realGameweek)
+			{
+			if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
+			WMPGMercatoDataSet ignored;
+			const auto json = Fetch("/championship-matches/" + std::to_string(championship) + "/season/" + std::to_string(dataSet.league.season)
+				+ "/game-week/" + std::to_string(realGameweek), Access::Authenticated, HOUR, false, options, ignored);
+			if (!json || !json->Get("matches").IsArray()) break;
+
+			bool anyPlayed = false;
+			for (const Water::WUJson& match : json->Get("matches").GetArray())
+				{
+				if (!match.Get("home").Get("score").IsNumber() || !match.Get("away").Get("score").IsNumber()) continue;
+				WMPGFixture fixture;
+				fixture.id = ToString(match.Get("id"));
+				fixture.date = ToString(match.Get("date"));
+				fixture.championshipId = championship;
+				fixture.realGameweek = realGameweek;
+				fixture.homeClubId = ToString(match.Get("home").Get("clubId"));
+				fixture.awayClubId = ToString(match.Get("away").Get("clubId"));
+				fixture.homeScore = ToInt(match.Get("home").Get("score"));
+				fixture.awayScore = ToInt(match.Get("away").Get("score"));
+				if (!fixture.id.starts_with("mpg_championship_match_") || fixture.date.empty()) continue;
+				if (std::any_of(candidates.begin(), candidates.end(), [&](const WMPGFixture& known) { return known.id == fixture.id; })) continue;
+				candidates.push_back(fixture);
+				anyPlayed = true;
+				}
+			if (!anyPlayed) break;
+			}
+		}
+
+	// Dernier match joue par chaque club (journee en cours comprise : certains clubs ont deja joue).
+	std::map<std::string, const WMPGFixture*> lastByClub;
+	for (const WMPGFixture& fixture : candidates)
+		for (const std::string& clubId : { fixture.homeClubId, fixture.awayClubId })
+			{
+			const WMPGFixture*& last = lastByClub[clubId];
+			if (!last || fixture.date > last->date) last = &fixture;
+			}
+
+	// Par identifiant : un match ne doit etre traite qu'une fois (un joueur deja passe incertain le resterait sans applied).
+	std::map<std::string, const WMPGFixture*> fixtures;
+	for (const auto& [clubId, fixture] : lastByClub)
+		if (dataSet.clubs.contains(clubId)) fixtures.emplace(fixture->id, fixture);
+	if (fixtures.empty()) return;
+
+	std::map<std::string, WMPGPlayerProfile*> players;
+	for (WMPGPlayerProfile& player : dataSet.players) players[player.id] = &player;
+
+	// Un match termine depuis plus d'un jour ne change plus (cache 30 jours) ; avant, le detail peut encore
+	// evoluer (match en cours ou juste termine : cache 1 h).
+	const std::string dayAgo = UtcDateHoursAgo(24);
+	const int competitionChampionship = std::atoi(dataSet.league.championshipId.c_str());
+	WMPGMercatoDataSet scratch;
+	int failures = 0, injuries = 0, suspensions = 0;
+
+	const auto normalizeId = [](std::string id) { return id.starts_with(PLAYER_ID_PREFIX) ? id : PLAYER_ID_PREFIX + id; };
+
+	for (const auto& [fixtureId, fixture] : fixtures)
+		{
+		if (options.cancelRequested && options.cancelRequested->load()) throw std::runtime_error("Chargement annule.");
+
+		const auto json = Fetch("/championship-match/" + fixture->id, Access::Authenticated, fixture->date < dayAgo ? 30 * DAY : HOUR, false, options, scratch);
+		if (!json)
+			{
+			failures++;
+			continue;
+			}
+
+		const int championship = fixture->championshipId > 0 ? fixture->championshipId : competitionChampionship;
+		const int realGameweek = fixture->realGameweek > 0 ? fixture->realGameweek : fixture->gameweek;
+
+		// Evenements par joueur : home/away.substitutions [{ reason ("tactical", "injury"...), subOff, time }] et
+		// home/away.bookings [{ playerId, type ("yellow", "secondYellow", "straightRed"), reason, time }].
+		struct Events { int yellows = 0; std::string yellowTime, injuryTime, redTime; bool straightRed = false; };
+		std::map<std::string, Events> events;
+		for (const char* side : { "home", "away" })
+			{
+			const Water::WUJson substitutions = json->Get(side).Get("substitutions");
+			if (substitutions.IsArray())
+				for (const Water::WUJson& substitution : substitutions.GetArray())
+					if (ToString(substitution.Get("reason")) == "injury")
+						events[normalizeId(ToString(substitution.Get("subOff")))].injuryTime = ToString(substitution.Get("time"));
+
+			const Water::WUJson bookings = json->Get(side).Get("bookings");
+			if (bookings.IsArray())
+				for (const Water::WUJson& booking : bookings.GetArray())
+					{
+					Events& entry = events[normalizeId(ToString(booking.Get("playerId")))];
+					const std::string type = ToString(booking.Get("type"));
+					if (type == "yellow")
+						{
+						entry.yellows++;
+						entry.yellowTime = ToString(booking.Get("time"));
+						}
+					else if (type == "secondYellow" || type == "straightRed" || type == "red")
+						{
+						entry.straightRed = type != "secondYellow";
+						entry.redTime = ToString(booking.Get("time"));
+						}
+					}
+			}
+
+		for (const auto& [id, entry] : events)
+			{
+			const auto found = players.find(id);
+			if (found == players.end()) continue;
+			WMPGPlayerProfile& player = *found->second;
+
+			WMPGPlayerProfile::LastMatchEvent event;
+			event.gameweek = fixture->gameweek;
+			event.realGameweek = realGameweek;
+			event.date = fixture->date.substr(0, 10);
+
+			if (!entry.redTime.empty())
+				{
+				event.kind = entry.straightRed ? WMPGPlayerProfile::LastMatchEvent::Kind::StraightRed : WMPGPlayerProfile::LastMatchEvent::Kind::SecondYellow;
+				event.minute = entry.redTime;
+				}
+			else if (entry.yellows > 0)
+				{
+				// Total de la saison ce match compris : le pool ne le compte pas encore s'il n'a pas ete mis a jour depuis.
+				const WMPGPlayerSeasonStats& season = player.currentSeason;
+				const int total = season.yellowCards + (season.countedUntil >= fixture->date ? 0 : entry.yellows);
+				const int before = total - entry.yellows;
+				bool suspends = false;
+				for (int count = before + 1; count <= total; ++count)
+					suspends = suspends || YellowSuspends(championship, count, realGameweek);
+				if (suspends)
+					{
+					event.kind = WMPGPlayerProfile::LastMatchEvent::Kind::YellowAccumulation;
+					event.minute = entry.yellowTime;
+					event.yellowCards = total;
+					}
+				else if (entry.injuryTime.empty())
+					continue;
+				}
+			else if (entry.injuryTime.empty())
+				continue;
+
+			if (!event.IsSuspension())
+				{
+				event.kind = WMPGPlayerProfile::LastMatchEvent::Kind::InjuryExit;
+				event.minute = entry.injuryTime;
+				}
+
+			// MPG (liste de la journee a venir) prime : une suspension complete un joueur disponible ou incertain
+			// (Betinf compris), une sortie sur blessure seulement un joueur disponible.
+			const WMPGPlayerAvailability source = player.SourceAvailability();
+			if (source == WMPGPlayerAvailability::Available || (event.IsSuspension() && source == WMPGPlayerAvailability::Uncertain))
+				{
+				if (!player.mpgAvailability) player.mpgAvailability = player.availability;
+				player.availability = event.Availability();
+				event.applied = true;
+				(event.IsSuspension() ? suspensions : injuries)++;
+				}
+			player.lastMatchEvent = event;
+			}
+		}
+
+	if (suspensions > 0)
+		dataSet.warnings.push_back(std::to_string(suspensions) + " joueur(s) suspendu(s) pour le prochain match (rouge ou jaunes au dernier match de leur club), non liste(s) par MPG : marque(s) suspendu(s).");
+	if (injuries > 0)
+		dataSet.warnings.push_back(std::to_string(injuries) + " joueur(s) sorti(s) sur blessure au dernier match de leur club, disponible(s) selon MPG : marque(s) incertain(s).");
+	if (failures > 0)
+		dataSet.warnings.push_back("Dernier match des clubs : detail de " + std::to_string(failures) + " match(s) sur " + std::to_string(fixtures.size())
 			+ " indisponible(s)" + (scratch.warnings.empty() ? std::string() : " (" + scratch.warnings.back() + ")") + ".");
 	}
 

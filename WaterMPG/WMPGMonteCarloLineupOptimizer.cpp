@@ -2078,6 +2078,7 @@ WMPGMercatoDataSet WMPGTruncateSeason(const WMPGMercatoDataSet& source, int game
 		// Statut publie par MPG avant la journee (connu avant le match) ; disponible si l'historique n'est pas charge.
 		player.availability = WMPGAvailabilityFromMpgStatus(player.currentSeason.StatusAt(gameweek));
 		player.externalStatus.reset();
+		player.lastMatchEvent.reset();
 		player.mpgAvailability.reset();
 		player.forcedPlayProbability.reset();
 		WMPGPlayerSeasonStats& season = player.currentSeason;
