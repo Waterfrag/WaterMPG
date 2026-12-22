@@ -267,6 +267,7 @@ WMPGSimulatedSquadOptimizer::SimulationResult WMPGSimulatedSquadOptimizer::Simul
 			ThrowIfCancelled();
 			WMPGLineupInput lineupInput{ dataSet, day, m_cancel };
 			lineupInput.quick = true;
+			lineupInput.suspensionsServed = match.gameweek > dataSet.league.firstGameweek;
 			lineupInput.validationLot=validationLot;
 			lineupInput.firstScenario=firstScenario;
 			lineupInput.checkScenarios=validationLot ? simulations : 0;

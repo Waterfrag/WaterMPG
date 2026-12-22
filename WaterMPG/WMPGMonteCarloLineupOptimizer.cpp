@@ -75,6 +75,7 @@ namespace
 		int seed = 1;
 		unsigned latentSeed = 1;
 		bool uncertainty = false, mixOpponent = true;
+		bool suspensionsServed = false;   // Voir WMPGLineupInput.
 		int decision = 0, seasonDraws = 1000;
 		double stress = 0.5;
 
@@ -452,9 +453,11 @@ namespace
 				switch (player.availability)
 					{
 					case WMPGPlayerAvailability::Injured:
-					case WMPGPlayerAvailability::Suspended:
 					case WMPGPlayerAvailability::Absent:
 						detail.statusFactor = 0.0;
+						break;
+					case WMPGPlayerAvailability::Suspended:
+						detail.statusFactor = m_settings.suspensionsServed ? 1.0 : 0.0;
 						break;
 					case WMPGPlayerAvailability::Uncertain:
 						detail.statusFactor = m_settings.uncertainFactor;
@@ -1341,6 +1344,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		}
 	if (input.simulations > 0) settings.simulations = input.simulations;
 	settings.firstScenario = input.firstScenario;
+	settings.suspensionsServed = input.suspensionsServed;
 	const WMPGMatchDay& day = input.day;
 
 	WMPGLineupPlan plan;

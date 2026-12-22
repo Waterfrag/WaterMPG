@@ -164,7 +164,7 @@ Sont pris en compte les matchs **terminés** du détail match par match ; les ma
 3. Taux de saison : `(joués + k · r_p) / (matchs + k)`, `k = previousSeasonMatches` ; sans saison précédente `joués / matchs` ; sans saison en cours `r_p` ; sans rien `unknownPlayProbability`.
 4. Forme : `P = (1 − recentPlayWeight) · taux + recentPlayWeight · (joués / matchs sur les recentMatches derniers matchs)`.
 5. Plafond `maxPlayProbability`.
-6. Statut MPG : × 0 si blessé, suspendu ou absent ; × `uncertainFactor` si incertain.
+6. Statut MPG : × 0 si blessé, suspendu ou absent ; × `uncertainFactor` si incertain. Dans les matchs simulés du mercato, un suspendu ne manque que la première journée (`suspensionsServed`).
 7. 0 si son club ne joue pas cette journée (si aucune affiche n'est connue, tous les clubs sont supposés jouer).
 8. Diagnostic post mortem « oracle » : probabilité imposée (`forcedPlayProbability`).
 
