@@ -176,6 +176,11 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 		"Jusqu'a ce tour, un remplacant qui ne joue pas (sous le seuil d'un joueur jouable), pris seulement pour l'effectif minimal, laisse sa place "
 		"a un joueur jouable du meme poste tente a sa cote, si le budget le permet et si l'effectif final y gagne. 0 : desactive.");
 
+	m_parameters.AddFloat("early.preference", "Preference aux joueurs qui partent tot", 0.0, 0.0, 1.0,
+		"A choisir entre plusieurs cibles, prefere celles qu'un adversaire risque d'acheter a ce tour (taux d'achat MPGStats du tour, parmi les ligues ou le joueur "
+		"est encore libre). Valeur au moment du choix = note x (1 + ce reglage x cette chance). Essaie aussi de remplacer un ou deux remplacants peu disputes "
+		"par un meilleur joueur tente a sa cote. Ni la note affichee, ni les points simules, ni la valeur qui fixe les mises n'en dependent. 0 : desactive.");
+
 	m_parameters.SetCurrentGroup("Optimisation conjointe des mises");
 	m_parameters.AddBool("joint.enabled", "Reoptimiser les mises ensemble", true,
 		"Apres les mises individuelles, simule les encheres et reconstruit les effectifs. Conserve une modification seulement si elle gagne sur un lot independant.");
@@ -417,7 +422,47 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		base.Set("budget.unspent", base.Get("budget.unspent") + std::lround(m_parameters.Get("bids.reserve") * dataSet.mercato.remainingBudget));
 		}
 
-	const WMPGOptimizerInput marketInput{ dataSet, input.evaluations, marketBids, input.available };
+	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete) :
+	// taux d'achat du tour / part des ligues ou il etait encore libre, x bids.competition, borne a [0, 1] (5 % si inconnu).
+	const double competition = m_parameters.Get("bids.competition");
+	std::vector<double> goneRate(dataSet.players.size(), 0.05);
+	{
+	const int coachCount = dataSet.league.coachCount;
+	const int turn = std::clamp(dataSet.mercato.turn, 1, 3);
+	for (std::size_t p = 0; p < dataSet.players.size(); ++p)
+		if (const auto& market = dataSet.players[p].auctionMarket)
+			if (market->Select(coachCount))
+				goneRate[p] = std::clamp(competition * market->OpponentPurchaseRate(turn,coachCount),0.0,1.0);
+	}
+
+	// Preference aux joueurs qui partent tot : note majoree au moment de choisir les cibles seulement.
+	const double earlyPreference = useShortlist && m_parameters.GetBool("bids.optimal") ? m_parameters.Get("early.preference") : 0.0;
+	auto earlyBonus = [&](std::size_t p) { return earlyPreference * goneRate[p] * std::max(0.0, input.evaluations[p].score); };
+	std::vector<WMPGPlayerEvaluation> preferred;
+	if (earlyPreference > 0.0)
+		{
+		preferred = input.evaluations;
+		for (std::size_t p = 0; p < preferred.size(); ++p) preferred[p].score += earlyBonus(p);
+		}
+	// Effectif choisi avec la preference, puis valorise (objectif, titulaires) avec les vraies notes.
+	auto choose = [&](const std::vector<WMPGBidRange>& prices)
+		{
+		if (earlyPreference <= 0.0) return m_generator.Optimize({ dataSet, input.evaluations, prices, input.available });
+		WMPGSquadPlan chosen = m_generator.Optimize({ dataSet, preferred, prices, input.available });
+		if (!chosen.feasible) return chosen;
+		std::vector<bool> only(input.available.size(), false);
+		for (const WMPGSquadPick& pick : chosen.picks) only[pick.playerIndex] = input.available[pick.playerIndex];
+		WMPGSquadPlan valued = m_generator.Optimize({ dataSet, input.evaluations, prices, only });
+		if (valued.feasible && valued.picks.size() == chosen.picks.size()) return valued;
+		for (WMPGSquadPick& pick : chosen.picks)   // Memes joueurs gardes : retirer la part de la preference.
+			if (const double raised = preferred[pick.playerIndex].score; raised > 0.0)
+				{
+				const double extra = pick.value * earlyBonus(pick.playerIndex) / raised;
+				pick.value -= extra;
+				chosen.objective -= extra;
+				}
+		return chosen;
+		};
 
 	std::vector<Candidate> candidates;
 	for (const Variant& variant : VARIANTS)
@@ -431,7 +476,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		// Une defense a 4 ou 5 titulaires a besoin de plus de budget que la part prevue pour 3.
 		base.Set("budget.maxShare.D", std::min(1.0, saved.at("budget.maxShare.D") * variant.defenders / 3.0));
 
-		WMPGSquadPlan plan = m_generator.Optimize(marketInput);
+		WMPGSquadPlan plan = choose(marketBids);
 		if (!plan.feasible) continue;
 
 		std::vector<std::string> ids;
@@ -467,7 +512,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			continue;
 		std::vector<WMPGBidRange> withoutStar = marketBids;
 		withoutStar[star].affordable = false;
-		WMPGSquadPlan alternative = m_generator.Optimize({ dataSet, input.evaluations, withoutStar, input.available });
+		WMPGSquadPlan alternative = choose(withoutStar);
 		if (!alternative.feasible) continue;
 		std::vector<std::string> alternativeIds;
 		for (const WMPGSquadPick& pick : alternative.picks)
@@ -536,19 +581,6 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	// Calculees pour chaque candidat, pour pouvoir afficher l'effectif et les mises de chacun.
 	std::vector<std::string> winnerCapNotes;
 	const bool optimalBids = m_parameters.GetBool("bids.optimal");
-
-	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete) :
-	// taux d'achat du tour / part des ligues ou il etait encore libre, x bids.competition, borne a [0, 1] (5 % si inconnu).
-	const double competition = m_parameters.Get("bids.competition");
-	std::vector<double> goneRate(dataSet.players.size(), 0.05);
-	{
-	const int coachCount = dataSet.league.coachCount;
-	const int turn = std::clamp(dataSet.mercato.turn, 1, 3);
-	for (std::size_t p = 0; p < dataSet.players.size(); ++p)
-		if (const auto& market = dataSet.players[p].auctionMarket)
-			if (market->Select(coachCount))
-				goneRate[p] = std::clamp(competition * market->OpponentPurchaseRate(turn,coachCount),0.0,1.0);
-	}
 
 	// Perte si une cible nous echappe : ses remplacants ont pu partir chez un adversaire au meme tour. Tirages communs a
 	// toutes les cibles et a tous les candidats : joueur p parti au tirage d si goneDraws[d][p] < goneRate[p].
@@ -946,7 +978,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				if (WMPGPositionIndex(dataSet.players[p].position) == line && bettable(p, candidate.excluded)
 					&& std::none_of(candidate.plan.picks.begin(), candidate.plan.picks.end(), [&](const WMPGSquadPick& pick) { return pick.playerIndex == p; }))
 					pool.push_back(p);
-			std::stable_sort(pool.begin(), pool.end(), [&](std::size_t a, std::size_t b) { return input.evaluations[a].score > input.evaluations[b].score; });
+			std::stable_sort(pool.begin(), pool.end(), [&](std::size_t a, std::size_t b) { return input.evaluations[a].score + earlyBonus(a) > input.evaluations[b].score + earlyBonus(b); });
 			if (pool.size() > count) pool.resize(count);
 			result.insert(result.end(), pool.begin(), pool.end());
 			}
@@ -1144,6 +1176,176 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			}
 		ParallelFor(plans.size(), threads, [&](std::size_t index) { replaceFillers(*plans[index], worlds); });
 		endStage("bouche-trous");
+		}
+
+	// --- Joueurs qui partent tot -----------------------------------------------------------------------------
+	// Un remplacant que presque personne n'achete sera sans doute encore libre au tour suivant. Un ou deux d'entre eux laissent
+	// leur place a un meilleur joueur, plus dispute, tente a sa cote avec leurs credits. Gain = ecart d'objectif de l'effectif final
+	// (tours de repli compris) + preference x chance de remporter la mise (un joueur vise a 15 % n'apporte presque rien) ; l'echange est choisi sur un lot de marches et doit aussi gagner sur un second.
+	auto preferEarly = [&](Candidate& candidate, const std::vector<AuctionWorld>& search, const std::vector<AuctionWorld>& validation)
+		{
+		constexpr std::size_t MAXIMUM_SWAPS = 2, MAXIMUM_LEAVING = 5, MAXIMUM_ENTERING = 3;
+		struct Swap { std::vector<std::size_t> leaving; std::size_t entering = 0; double promise = 0.0; };   // leaving : rangs dans picks.
+		WMPGSquadPlan& target = candidate.plan;
+		WMPGKnapsackSquadOptimizer completion = completionFor(*candidate.variant);
+		const WMPGParameterSet& params = completion.GetParameters();
+		WMPGMercatoDataSet drawn = dataSet;
+		auto lineOf = [&](std::size_t player) { return WMPGPositionIndex(dataSet.players[player].position); };
+		auto quotation = [&](std::size_t player) { return std::max(1, dataSet.players[player].quotation); };
+		auto leaves = [](const Swap* swap, std::size_t slot) { return swap && std::find(swap->leaving.begin(), swap->leaving.end(), slot) != swap->leaving.end(); };
+		auto winRate = [&](std::size_t p, int bid)
+			{
+			return double(std::count_if(validation.begin(), validation.end(), [&](const AuctionWorld& w) { return w.Wins(p, bid); })) / validation.size();
+			};
+		// Effectif final de chaque marche, avec ou sans l'echange.
+		auto complete = [&](const AuctionWorld& world, const Swap* swap)
+			{
+			ThrowIfCancelled();
+			std::vector<std::pair<std::size_t, int>> acquisitions;
+			for (std::size_t i = 0; i < target.picks.size(); ++i)
+				if (const WMPGSquadPick& pick = target.picks[i]; !pick.owned && !leaves(swap, i) && world.Wins(pick.playerIndex, pick.price))
+					acquisitions.emplace_back(pick.playerIndex, pick.price);
+			if (swap && world.Wins(swap->entering, quotation(swap->entering))) acquisitions.emplace_back(swap->entering, quotation(swap->entering));
+			return CompleteMarket(input, completion, drawn, widerBids, world, acquisitions);
+			};
+		auto completeAll = [&](const std::vector<AuctionWorld>& worlds)
+			{
+			std::vector<WMPGSquadPlan> result;
+			for (const AuctionWorld& world : worlds) result.push_back(complete(world, nullptr));
+			return result;
+			};
+		// Gain moyen, preference comprise ; rien si l'echange rend impossible un effectif qui ne l'etait pas.
+		auto gainOf = [&](const Swap& swap, const std::vector<AuctionWorld>& worlds, const std::vector<WMPGSquadPlan>& current) -> std::optional<double>
+			{
+			double gain = 0.0;
+			for (std::size_t w = 0; w < worlds.size(); ++w)
+				{
+				const WMPGSquadPlan with = complete(worlds[w], &swap);
+				if (!with.feasible && current[w].feasible) return std::nullopt;
+				if (with.feasible && current[w].feasible) gain += (with.objective - current[w].objective) / worlds.size();
+				}
+			gain += earlyBonus(swap.entering) * winRate(swap.entering, quotation(swap.entering));
+			for (const std::size_t slot : swap.leaving) gain -= earlyBonus(target.picks[slot].playerIndex) * winRate(target.picks[slot].playerIndex, target.picks[slot].price);
+			return gain;
+			};
+
+		bool changed = false;
+		for (std::size_t pass = 0; pass < MAXIMUM_SWAPS; ++pass)
+			{
+			// Remplacants (hors gardiens) les moins disputes de l'effectif vise.
+			std::vector<std::size_t> slots;
+			for (std::size_t i = 0; i < target.picks.size(); ++i)
+				if (const WMPGSquadPick& pick = target.picks[i]; !pick.owned && !pick.starter && lineOf(pick.playerIndex) > 0) slots.push_back(i);
+			std::stable_sort(slots.begin(), slots.end(), [&](std::size_t a, std::size_t b) { return goneRate[target.picks[a].playerIndex] < goneRate[target.picks[b].playerIndex]; });
+			if (slots.size() > MAXIMUM_LEAVING) slots.resize(MAXIMUM_LEAVING);
+			std::vector<std::vector<std::size_t>> groups;
+			for (std::size_t a = 0; a < slots.size(); ++a)
+				{
+				groups.push_back({ slots[a] });
+				for (std::size_t b = a + 1; b < slots.size(); ++b) groups.push_back({ slots[a], slots[b] });
+				}
+
+			std::vector<Swap> swaps;
+			for (const auto& group : groups)
+				{
+				int credits = target.budget - target.totalCost;
+				double bestScore = 0.0, highestRate = 0.0;
+				std::array<int, WMPG_POSITION_COUNT> count{}, freed{};
+				for (std::size_t i = 0; i < target.picks.size(); ++i)
+					{
+					const std::size_t p = target.picks[i].playerIndex;
+					if (std::find(group.begin(), group.end(), i) == group.end()) { count[lineOf(p)]++; continue; }
+					credits += target.picks[i].price;
+					freed[lineOf(p)] += target.picks[i].price;
+					bestScore = std::max(bestScore, input.evaluations[p].score);
+					highestRate = std::max(highestRate, goneRate[p]);
+					}
+				std::vector<Swap> options;
+				for (std::size_t p = 0; p < dataSet.players.size(); ++p)
+					{
+					// Meilleur et plus dispute que tous ceux qu'il remplace, financable a sa cote.
+					const std::size_t line = lineOf(p);
+					if (line == 0 || quotation(p) > credits || input.evaluations[p].score <= bestScore || goneRate[p] <= highestRate || !bettable(p, candidate.excluded)) continue;
+					const std::string key(1, "GDMA"[line]);
+					const int lineCap = params.GetInt("budget.maxCredits." + key);
+					if (lineCap > 0 && target.spentByPosition[line] - freed[line] + quotation(p) > lineCap) continue;
+					// MPG refuse un tour ou joueurs possedes + mises sont sous l'effectif minimal d'un poste.
+					bool legal = count[line] + 1 <= dataSet.league.PositionMaximum(line, params.GetInt("squad.max." + key));
+					for (std::size_t k = 0; k < count.size(); ++k) legal = legal && count[k] + (k == line ? 1 : 0) >= dataSet.league.minimumPlayers[k];
+					int sameClub = 0;
+					for (std::size_t i = 0; i < target.picks.size(); ++i)
+						{
+						if (target.picks[i].playerIndex == p) legal = false;
+						if (std::find(group.begin(), group.end(), i) == group.end() && dataSet.players[target.picks[i].playerIndex].clubId == dataSet.players[p].clubId) sameClub++;
+						}
+					if (!legal || sameClub >= params.GetInt("club.maxPlayers")) continue;
+					if (const double promise = (input.evaluations[p].score + earlyBonus(p)) * winRate(p, quotation(p)); promise > 0.0) options.push_back({ group, p, promise });
+					}
+				std::stable_sort(options.begin(), options.end(), [](const Swap& a, const Swap& b) { return a.promise > b.promise; });
+				if (options.size() > MAXIMUM_ENTERING) options.resize(MAXIMUM_ENTERING);
+				swaps.insert(swaps.end(), options.begin(), options.end());
+				}
+			if (swaps.empty()) break;
+
+			const std::vector<WMPGSquadPlan> current = completeAll(search);
+			const Swap* best = nullptr;
+			double bestGain = 0.0;
+			for (const Swap& swap : swaps)
+				if (const auto gain = gainOf(swap, search, current); gain && *gain > bestGain) { bestGain = *gain; best = &swap; }
+			if (!best) break;
+			const auto confirmed = gainOf(*best, validation, completeAll(validation));
+			if (!confirmed || *confirmed <= 0.0) break;
+
+			std::string names;
+			std::vector<WMPGSquadPick> picks;
+			for (std::size_t i = 0; i < target.picks.size(); ++i)
+				{
+				const WMPGSquadPick& pick = target.picks[i];
+				if (!leaves(best, i)) { picks.push_back(pick); continue; }
+				names += (names.empty() ? "" : " et ") + dataSet.players[pick.playerIndex].GetDisplayName() + Format(" (%d)", pick.price);
+				target.totalCost -= pick.price;
+				target.spentByPosition[lineOf(pick.playerIndex)] -= pick.price;
+				target.counts[lineOf(pick.playerIndex)]--;
+				}
+			WMPGSquadPick pick;
+			pick.playerIndex = best->entering;
+			pick.price = pick.maximum = quotation(pick.playerIndex);
+			pick.market = MarketPrice(dataSet.players[pick.playerIndex], input.bids[pick.playerIndex]);
+			pick.value = input.evaluations[pick.playerIndex].score;
+			pick.winProbability = winRate(pick.playerIndex, pick.price);
+			// A cote des remplacants de son poste.
+			auto position = picks.end();
+			for (auto it = picks.begin(); it != picks.end(); ++it)
+				if (lineOf(it->playerIndex) <= lineOf(pick.playerIndex)) position = std::next(it);
+			picks.insert(position, pick);
+			target.picks = std::move(picks);
+			target.totalCost += pick.price;
+			target.spentByPosition[lineOf(pick.playerIndex)] += pick.price;
+			target.counts[lineOf(pick.playerIndex)]++;
+			candidate.notes.push_back(Format("Joueur qui part tot : %s (%d, achete a ce tour par un adversaire dans %.0f %% des cas) au lieu de %s ; objectif final, preference comprise : %+.2f.",
+				dataSet.players[pick.playerIndex].GetDisplayName().c_str(), pick.price, 100.0 * goneRate[pick.playerIndex], names.c_str(), *confirmed));
+			changed = true;
+			}
+		if (!changed) return;
+		candidate.ids.clear();
+		for (const WMPGSquadPick& pick : target.picks) candidate.ids.push_back(dataSet.players[pick.playerIndex].id);
+		std::sort(candidate.ids.begin(), candidate.ids.end());
+		const SimulationResult ideal = Simulate(dataSet, candidate.ids, m_lastReferences, side, gameweeks, simulations, 1);
+		candidate.points = ideal.points;
+		candidate.matches = ideal.matches;
+		};
+	if (earlyPreference > 0.0)
+		{
+		const std::vector<AuctionWorld> search = DrawMarkets(input, competition, 16, 20261224u);
+		const std::vector<AuctionWorld> validation = DrawMarkets(input, competition, 64, 20261225u);
+		std::vector<Candidate*> plans;
+		for (std::size_t index = 0; index < candidates.size(); ++index)
+			{
+			plans.push_back(&candidates[index]);
+			if (originals[index]) plans.push_back(&*originals[index]);
+			}
+		ParallelFor(plans.size(), threads, [&](std::size_t index) { preferEarly(*plans[index], search, validation); });
+		endStage("joueurs qui partent tot");
 		}
 
 	// Arbitrage direct sur les points des effectifs reconstruits. Ne pas extrapoler
