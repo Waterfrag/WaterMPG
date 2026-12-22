@@ -58,7 +58,7 @@ namespace
 
 	int Line(WMPGPlayerPosition position) { return static_cast<int>(position); }
 
-	double FloorHalf(double value) { return std::floor(value * 2.0) / 2.0; }
+	double CeilHalf(double value) { return std::ceil(value * 2.0) / 2.0; }
 	double RoundHalf(double value) { return std::round(value * 2.0) / 2.0; }
 
 	// Copie des parametres (lus une fois par Optimize). Les valeurs ci-dessous doivent rester
@@ -725,19 +725,21 @@ namespace
 
 			const WMPGLineupForecast& F(int player) const { return m_forecasts[player]; }
 
-			// Gain attendu d'un remplacement tactique : le remplacant entre si le titulaire joue et a une note sous le seuil.
-			// Note du titulaire ~ N(moyenne, ecart-type >= 0,3) : P(note < seuil) = Phi(z), z = (seuil - moyenne) / ecart-type,
-			// note moyenne sous le seuil = moyenne - ecart-type x phi(z) / Phi(z) (loi normale tronquee).
-			// Gain = P(titulaire joue) x P(remplacant joue) x P(sous le seuil) x max(0, note remplacant - note sous le seuil - bonus perdus).
+			// Le moteur teste note < seuil apres arrondi au demi-point.
+			// La derniere note admise est seuil - 0,5 (borne brute exclue = seuil - 0,25).
 			static double TacticalGain(const WMPGLineupForecast& starter, const WMPGLineupForecast& sub, double threshold, double lostBonus = 0.0)
 				{
-				const double deviation = std::max(0.3, starter.ratingDeviation);
-				const double z = (threshold - starter.meanRating) / deviation;
-				const double below = 0.5 * std::erfc(-z / std::sqrt(2.0));
-				if (below < 1e-6) return 0.0;
-				const double density = std::exp(-0.5 * z * z) / std::sqrt(2.0 * 3.14159265358979);
-				const double meanBelow = starter.meanRating - deviation * density / below;
-				return starter.playProbability * sub.playProbability * below * std::max(0.0, sub.meanRating - meanBelow - lostBonus);
+				const double scale = std::sqrt(2.0) * std::max(0.3, starter.ratingDeviation);
+				// La premiere tranche inclut toutes les notes ramenees a 1 par le simulateur.
+				double previous = 0.0;
+				double gain = 0.0;
+				for (double rating = 1.0; rating < threshold; rating += 0.5)
+					{
+					const double cumulative = 0.5 * std::erfc((starter.meanRating - (rating + 0.25)) / scale);
+					gain += (cumulative - previous) * (sub.meanRating - lostBonus - rating);
+					previous = cumulative;
+					}
+				return starter.playProbability * sub.playProbability * std::max(0.0, gain);
 				}
 
 			// Meilleurs joueurs de chaque ligne pour une formation (par Score decroissant ; moins de joueurs
@@ -857,7 +859,7 @@ namespace
 
 			// Remplacements tactiques : par ligne de champ, le i-eme meilleur remplacant (note attendue, P(jouer)
 			// >= minSubPlayProbability) sur le i-eme titulaire le plus faible. Seuil = note attendue du remplacant
-			// - subMargin - bonus perdus par le titulaire, arrondi au 0,5 inferieur, borne a [3 ; 7] ; ignore sous 4.
+			// - subMargin - bonus perdus par le titulaire, arrondi au 0,5 superieur, borne a [3 ; 7] ; ignore sous 4.
 			// MPG en limite le nombre : on garde les maxTacticalSubs plus rentables (TacticalGain).
 			// A refaire si le capitaine change (bonus perdu).
 			void AssignTacticalSubs(WMPGTeamSheet& sheet) const
@@ -886,7 +888,7 @@ namespace
 						{
 						// Le titulaire garde ses bonus : le remplacant doit faire mieux que sa note + bonus perdus.
 						const double lost = LostBonus(sheet, lineStarters[i]);
-						const double threshold = std::clamp(FloorHalf(F(subs[i]).meanRating - m_settings.subMargin - lost), 3.0, 7.0);
+						const double threshold = std::clamp(CeilHalf(F(subs[i]).meanRating - m_settings.subMargin - lost), 3.0, 7.0);
 						if (threshold < 4.0) continue;
 						candidates.push_back({ { lineStarters[i], subs[i], threshold }, TacticalGain(F(lineStarters[i]), F(subs[i]), threshold, lost) });
 						}
@@ -1297,7 +1299,7 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 
 	p.SetCurrentGroup("Composition");
 	p.AddFloat("replacementRating", "Note d'un remplacant", 4.5, 0.0, 6.0, "Pour le choix initial des titulaires : note retenue quand un joueur ne joue pas (il est remplace par le banc). Plus elle est haute, plus on ose aligner des joueurs forts mais incertains. La simulation tranche ensuite.");
-	p.AddFloat("subMargin", "Marge remplacement tactique", 0.0, -1.0, 2.0, "Seuil du remplacement tactique = note attendue du remplacant moins cette marge (arrondi au 0,5 inferieur).");
+	p.AddFloat("subMargin", "Marge remplacement tactique", 0.0, -1.0, 2.0, "Seuil du remplacement tactique = note attendue du remplacant moins cette marge et les bonus perdus (arrondi au 0,5 superieur).");
 	p.AddInt("maxTacticalSubs", "Remplacements tactiques max", 5, 0, 6, "Nombre maximum de remplacements tactiques acceptes par MPG (5 dans toutes les ligues observees). On garde les plus rentables.");
 	p.AddFloat("minSubPlayProbability", "Remplacant tactique : temps de jeu min", 0.5, 0.0, 1.0, "Un remplacant n'est designe pour un remplacement tactique que s'il a au moins cette probabilite de jouer.");
 	p.AddInt("searchPasses", "Passes de recherche", 3, 0, 6, "Nombre de passes d'echanges titulaire / remplacant testes par simulation apres le choix de la formation.");
@@ -2124,6 +2126,7 @@ namespace
 		double play = 0.0, mean = 0.0, base = 0.0, goalRate = 0.0, variance = 0.0;
 		double clubGoalsFor = 0.0, clubGoalsAgainst = 0.0, expectedFor = 0.0, expectedAgainst = 0.0;
 		double naive = -1.0;    // Moyenne brute de la saison jusque-la (-1 : aucune note).
+		bool injuryReturn = false;   // A manque des matchs de la saison sur blessure (mesure de presence a part).
 		// Reel.
 		bool unavailable = false;
 		bool played = false;
@@ -2257,6 +2260,7 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 			record.line = Line(full.position);
 			record.home = forecast.home;
 			record.play = forecast.playProbability;
+			record.injuryReturn = forecast.breakdown.injuredMatches > 0;
 			record.mean = forecast.meanRating;
 			record.base = forecast.baseRating;
 			record.goalRate = forecast.goalRate;
@@ -2368,6 +2372,26 @@ std::string WMPGRunModelBacktest(const WMPGMercatoDataSet& dataSet, const std::v
 		all.bias, all.rmse, all.slope, all.goalRatio, all.topGoalRatio, all.deviance,
 		fielded.bias, fielded.rmse, fielded.slope, fielded.goalRatio, fielded.topGoalRatio, fielded.deviance);
 	summary = buffer;
+
+	// Presence (probabilite d'avoir une note) : Brier et log-loss, hors joueurs absents connus (blesses / suspendus du jour).
+	auto presence = [&](auto include)
+		{
+		int n = 0; double b = 0, l = 0, predicted = 0, actual = 0;
+		for (std::size_t i = 0; i < records.size(); ++i)
+			{
+			const BacktestRecord& r = records[i];
+			if (r.unavailable || !include(i)) continue;
+			const double p = std::clamp(r.play, 0.01, 0.99);
+			const double y = r.played ? 1.0 : 0.0;
+			b += (r.play - y) * (r.play - y);
+			l -= y * std::log(p) + (1 - y) * std::log(1 - p);
+			predicted += r.play; actual += y; n++;
+			}
+		return n ? Format("Brier %.4f log-loss %.4f prevu/reel %.0f/%.0f (n %d)", b / n, l / n, predicted, actual, n) : std::string("n 0");
+		};
+	summary += "      presence tous : " + presence([](std::size_t) { return true; })
+		+ " | retours de blessure : " + presence([&](std::size_t i) { return records[i].injuryReturn; })
+		+ " | MPG : " + presence([&](std::size_t i) { return fieldedIndices.count(i) > 0; }) + "\n";
 
 	// Par ligne : pente note prevue -> reelle (1 = ecarts entre joueurs justes, < 1 = surestimes), EQ.
 	summary += "      notes par ligne (pente / EQ) :";
