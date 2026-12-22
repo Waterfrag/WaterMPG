@@ -145,6 +145,7 @@ struct WMPGLineupPlan
 
 	std::optional<WMPGLineupEvaluation> savedEvaluation;   // Compo actuellement enregistree sur MPG (avec son bonus).
 	std::optional<WMPGLineupEvaluation> savedEvaluationWithoutBonus;   // La meme sans son bonus, si elle en a un.
+	std::vector<WMPGLineupEvaluation> lineupEvaluations;   // WMPGLineupInput::evaluateLineups, dans le meme ordre.
 
 	WMPGLineupIds opponentLineup;               // Compo prevue de l'adversaire.
 	std::vector<WMPGLineupForecast> forecasts;  // Nos joueurs puis ceux de l'adversaire.
@@ -174,6 +175,10 @@ struct WMPGLineupInput
 	// Threads pour evaluer les scenarios de chaque compo (0 : nombre de coeurs). 1 (sequentiel) quand l'appelant
 	// lance deja plusieurs optimisations en parallele (mercato, post mortem) : evite d'empiler les threads.
 	int threads = 1;
+	// Compos supplementaires a evaluer avec les memes scenarios que la recommandation (post mortem : compo reelle,
+	// compos optimales a posteriori) -> plan.lineupEvaluations, dans le meme ordre. Une compo sans banc recoit le banc
+	// et les remplacements tactiques que l'optimiseur lui aurait donnes (titulaires, capitaine et bonus gardes).
+	const std::vector<WMPGLineupIds>* evaluateLineups = nullptr;
 	};
 
 // Prediction du score d'un match MPG en cours (panneau Live). Les prestations connues remplacent

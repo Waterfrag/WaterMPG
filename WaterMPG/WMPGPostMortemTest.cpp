@@ -191,9 +191,13 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		const WMPGMatchEngine engine;
 		for (const WMPGPostMortemGameweek& gameweek : data.gameweeks)
 			{
+			// Compo reelle et compos optimales a evaluer par l'optimiseur avec les infos de la veille.
+			std::optional<WMPGPostMortemAnalysis> hindsight;
+			if (full) hindsight = WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr);
 			const auto before = std::chrono::steady_clock::now();
 			std::optional<WMPGPostMortemRecommendation> recommendation;
-			if (full) recommendation = WMPGRecommendPostMortem(data, gameweek, *full, mercato.GetLineupOptimizers().Selected(), nullptr, useMpgStatuses, &corrections, oracle, opponentOracle);
+			if (full) recommendation = WMPGRecommendPostMortem(data, gameweek, *full, mercato.GetLineupOptimizers().Selected(), nullptr, useMpgStatuses, &corrections, oracle, opponentOracle,
+				hindsight ? &*hindsight : nullptr);
 			const double optimizerSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
 			const auto analysis = WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr, recommendation ? &*recommendation : nullptr);
 			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count() - optimizerSeconds;
@@ -212,9 +216,10 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 			// Une ligne par compo : score contre l'adversaire reel, moyenne d'equipe, points, moyenne vs tous.
 			auto line = [&](const WMPGPostMortemLineup& lineup)
 				{
-				report << Format("  %-10s %d - %d (%+d) moy %.2f pts %d | vs tous %.2f pts/match%s\n", (lineup.real ? "reelle " + lineup.composition : lineup.recommended ? "optim. " + lineup.composition : lineup.composition).c_str(),
+				report << Format("  %-10s %d - %d (%+d) moy %.2f pts %d | vs tous %.2f pts/match%s%s\n", (lineup.real ? "reelle " + lineup.composition : lineup.recommended ? "optim. " + lineup.composition : lineup.composition).c_str(),
 					lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.goalsFor - lineup.score.goalsAgainst, lineup.score.average, lineup.score.points,
-					versusAverage(lineup), lineup.complete ? "" : " (Rotaldo)");
+					versusAverage(lineup), lineup.complete ? "" : " (Rotaldo)",
+					lineup.expected ? Format(" | esperance avant match %.2f pts", lineup.expected->expectedPoints).c_str() : "");
 				report << "             " << Starters(lineup) << "\n";
 				};
 

@@ -1865,6 +1865,23 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 			}
 		}
 
+	// --- Compos supplementaires (post mortem), memes scenarios ---
+	if (input.evaluateLineups)
+		for (const WMPGLineupIds& ids : *input.evaluateLineups)
+			{
+			if (simulator.Cancelled()) return plan;
+			WMPGTeamSheet sheet = WMPGToTeamSheet(ids, match);
+			if (sheet.bench.empty())
+				{
+				// Banc et remplacements tactiques de l'optimiseur ; titulaires, capitaine et bonus inchanges.
+				const WMPGTeamSheet built = builder.Build(mySquad, sheet.composition, StartersByLine(sheet, plan.forecasts));
+				sheet.bench = built.bench;
+				builder.AssignTacticalSubs(sheet);
+				}
+			if (!day.captainAvailable) sheet.captain = -1;
+			plan.lineupEvaluations.push_back(simulator.Evaluate(sheet, opponentSheet));
+			}
+
 	plan.valid = true;
 	plan.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	return plan;

@@ -130,15 +130,24 @@ namespace
 		}
 
 	// Feuille de match : 1..11 titulaires, 12..18 remplacants.
-	void ReadSlots(const Water::WUJson& playersOnPitch, WMPGTeamSheet& sheet, const WMPGMatch& match)
+	// original : titulaires d'origine (starterId des cases ou un remplacant est entre, sinon l'occupant).
+	void ReadSlots(const Water::WUJson& playersOnPitch, WMPGTeamSheet& sheet, const WMPGMatch& match, std::vector<int>* original = nullptr)
 		{
 		sheet.starters.assign(11, -1);
 		sheet.bench.clear();
+		if (original) original->assign(11, -1);
 
 		for (int slot = 1; slot <= 18; ++slot)
 			{
-			const std::string id = SlotPlayerId(playersOnPitch.Get(std::to_string(slot)));
+			const Water::WUJson entry = playersOnPitch.Get(std::to_string(slot));
+			const std::string id = SlotPlayerId(entry);
 			const int index = id.empty() || IsRotaldo(id) ? -1 : match.FindPlayer(id);
+
+			if (slot <= 11 && original)
+				{
+				const std::string starterId = entry.IsObject() ? ToString(entry.Get("starterId")) : std::string();
+				(*original)[slot - 1] = starterId.empty() || IsRotaldo(starterId) ? index : match.FindPlayer(starterId);
+				}
 
 			if (slot <= 11)
 				sheet.starters[slot - 1] = index;
@@ -226,7 +235,7 @@ namespace
 		WMPGTeamSheet& sheet = home ? result.match.home : result.match.away;
 		WMPGMatch& match = result.match;
 
-		ReadSlots(side.Get("playersOnPitch"), sheet, match);
+		ReadSlots(side.Get("playersOnPitch"), sheet, match, &result.originalStarters[home ? 0 : 1]);
 		sheet.captain = match.FindPlayer(ToString(side.Get("captain")));
 		ReadTacticalSubs(side.Get("tacticalSubs"), sheet, match);
 		ReadLiveSubs(side, sheet, [&](const std::string& id) { return match.FindPlayer(id); });

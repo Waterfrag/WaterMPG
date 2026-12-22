@@ -107,6 +107,10 @@ struct WMPGPostMortemLineup
 	bool recommended = false;       // Compo que l'optimiseur de compo aurait recommandee avant la journee.
 	std::optional<WMPGLineupEvaluation> forecast;     // Recommandee : ce que l'optimiseur en attendait.
 	std::vector<std::string> unavailable;             // Recommandee : joueurs de l'effectif tenus pour indisponibles.
+	// Esperance avant le match : la compo evaluee par l'optimiseur de compo avec ce qu'il savait la veille, sur les
+	// memes scenarios que sa recommandation (compo reelle : compo d'origine, avant remplacements ; compo optimale :
+	// banc et remplacements tactiques ajoutes par l'optimiseur). Absente sans calcul de l'optimiseur.
+	std::optional<WMPGLineupEvaluation> expected;
 	bool complete = true;           // 11 titulaires notes (sinon Rotaldos).
 
 	WMPGMatch match;                // Match rejoue contre l'adversaire reel (compo finale adverse).
@@ -148,6 +152,10 @@ struct WMPGPostMortemRecommendation
 	std::vector<std::string> unavailable;     // Joueurs de notre effectif tenus pour indisponibles (statut).
 	std::vector<WMPGLineupForecast> forecasts;     // Previsions de nos joueurs (diagnostic).
 	std::vector<WMPGLineupPlayerImpact> impacts;
+	// Esperance avant match des compos de l'analyse a posteriori (parametre hindsight) : compo reelle d'origine,
+	// compos optimales par formation.
+	std::optional<WMPGLineupEvaluation> realExpected;
+	std::map<std::string, WMPGLineupEvaluation> optimalExpected;
 	};
 
 // fullData : donnees completes du championnat (detail de chaque joueur), tronquees ici a la veille
@@ -156,7 +164,10 @@ struct WMPGPostMortemRecommendation
 // (useMpgStatuses, sinon tous disponibles), puis les corrections manuelles du championnat.
 std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel = nullptr,
-	bool useMpgStatuses = true, const WMPGCorrectionSet* corrections = nullptr, bool presenceOracle = false, bool opponentOracle = false);
+	bool useMpgStatuses = true, const WMPGCorrectionSet* corrections = nullptr, bool presenceOracle = false, bool opponentOracle = false,
+	const WMPGPostMortemAnalysis* hindsight = nullptr);
+// hindsight : analyse de la journee (sans recommandation) ; sa compo reelle et ses compos optimales sont evaluees
+// avec les memes scenarios que la recommandation (realExpected, optimalExpected).
 // presenceOracle (diagnostic) : l'optimiseur sait lesquels de nos joueurs auront une note (probabilite 1 ou 0).
 // opponentOracle (diagnostic) : l'optimiseur connait la compo finale de l'adversaire (borne haute : un peu plus que sa compo d'origine).
 

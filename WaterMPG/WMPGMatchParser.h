@@ -13,6 +13,7 @@
 
 #include "WMPGMatchModel.h"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -45,6 +46,9 @@ struct WMPGDivisionMatch
 	int realGameweek = 0;
 
 	WMPGMatch match;
+	// Titulaires d'origine de chaque equipe (0 domicile, 1 exterieur ; indices de match.players, -1 case vide) :
+	// avant remplacements. match garde la compo renvoyee par l'API (finale une fois le match joue).
+	std::array<std::vector<int>, 2> originalStarters;
 
 	std::optional<int> serverHomeScore;
 	std::optional<int> serverAwayScore;

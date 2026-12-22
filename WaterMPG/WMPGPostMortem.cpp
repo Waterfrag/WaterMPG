@@ -726,7 +726,8 @@ WMPGPostMortemData WMPGLoadPostMortem(const WMPGClient& client, const WMPGCache&
 
 std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel,
-	bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle)
+	bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle,
+	const WMPGPostMortemAnalysis* hindsight)
 	{
 	// Reconstitue la journee telle que l'optimiseur l'aurait vue en phase de preparation : donnees
 	// tronquees, statuts et corrections de la journee, effectifs et bonus de l'epoque, compo d'origine
@@ -837,6 +838,31 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 					game->match.home.teamId == opponentId ? game->match.home : game->match.away));
 	for (const auto& past : day.history[opponentId])
 		if (inventory[past.bonus] > 0) --inventory[past.bonus];
+
+	// Compos de l'analyse a posteriori a evaluer avec les memes scenarios : compo reelle d'origine (titulaires
+	// avant remplacements, banc, remplacements tactiques, capitaine, bonus), puis compos optimales (sans banc).
+	std::vector<WMPGLineupIds> extra;
+	std::vector<std::string> optimalCompositions;
+	bool realIncluded = false;
+	if (hindsight)
+		{
+		const std::vector<int>& original = match->originalStarters[home ? 0 : 1];
+		if (original.size() == 11)
+			{
+			WMPGTeamSheet sheet = ourSheet;
+			sheet.starters = original;
+			sheet.liveSubs.clear();
+			extra.push_back(WMPGToLineupIds(match->match, sheet));
+			realIncluded = true;
+			}
+		for (const WMPGPostMortemLineup& lineup : hindsight->optimal)
+			{
+			extra.push_back(WMPGToLineupIds(lineup.match, lineup.home ? lineup.match.home : lineup.match.away));
+			optimalCompositions.push_back(lineup.composition);
+			}
+		if (!extra.empty()) input.evaluateLineups = &extra;
+		}
+
 	const WMPGLineupPlan plan = optimizer.Optimize(input);
 	if (!plan.valid) return std::nullopt;
 
@@ -847,6 +873,13 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 	recommendation.messages = plan.messages;
 	recommendation.forecasts.assign(plan.forecasts.begin(), plan.forecasts.begin() + plan.myForecastCount);
 	recommendation.impacts = plan.impacts;
+	if (plan.lineupEvaluations.size() == extra.size())
+		{
+		std::size_t next = 0;
+		if (realIncluded) recommendation.realExpected = plan.lineupEvaluations[next++];
+		for (const std::string& composition : optimalCompositions)
+			recommendation.optimalExpected[composition] = plan.lineupEvaluations[next++];
+		}
 	for (const std::string& id : day.teams[teamId].squad)
 		if (const WMPGPlayerProfile* profile = truncated.FindPlayer(id); profile && profile->availability != WMPGPlayerAvailability::Available)
 			recommendation.unavailable.push_back(profile->GetDisplayName() + " (" + WMPGAvailabilityName(profile->availability) + ")");
@@ -962,9 +995,14 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 			return lineup;
 			};
 		analysis.recommended = replay(recommendation->lineup, recommendation->forecast);
+		analysis.recommended->expected = recommendation->forecast;
 		for (const auto& option : recommendation->byFormation)
 			if (option.lineup)
+				{
 				analysis.beforeKickoff.push_back(replay(*option.lineup, option.evaluation));
+				analysis.beforeKickoff.back().expected = option.evaluation;
+				}
+		analysis.real.expected = recommendation->realExpected;
 		}
 
 	// Base des compos optimales : compo finale adverse + joueurs notes de notre effectif (effectif de
@@ -1153,6 +1191,9 @@ std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortem
 		lineup.score = Score(lineup.result, home);
 		lineup.match = std::move(match);
 		playVersusAll(lineup);
+		if (recommendation)
+			if (const auto expected = recommendation->optimalExpected.find(composition); expected != recommendation->optimalExpected.end())
+				lineup.expected = expected->second;
 
 		analysis.optimal.push_back(std::move(lineup));
 		}

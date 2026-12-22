@@ -175,14 +175,31 @@ namespace
 		}
 
 	// Infobulle de l'element precedent : matchs simules par l'optimiseur la veille, resultat reel marque.
+	// Prevision de l'optimiseur pour la compo (la sienne, ou la compo reelle / optimale evaluee avec ses infos de la veille).
 	void ForecastTooltip(const WMPGPostMortemLineup& lineup)
 		{
-		if (!lineup.forecast) return;
+		const std::optional<WMPGLineupEvaluation>& forecast = lineup.expected ? lineup.expected : lineup.forecast;
+		if (!forecast) return;
 		const WMPGTeamResult& mine = lineup.home ? lineup.result.home : lineup.result.away;
 		const WMPGTeamResult& theirs = lineup.home ? lineup.result.away : lineup.result.home;
-		WMPGDistributionStyle style = WMPGMatchNoteStyle("Prevision de l'optimiseur pour sa compo (" + lineup.composition + ")");
+		WMPGDistributionStyle style = WMPGMatchNoteStyle("Prevision de l'optimiseur, avec les infos de la veille, pour cette compo (" + lineup.composition + ")");
 		style.actual = WMPGMatchNote(mine.score, theirs.score, mine.average, theirs.average);
-		WMPGDistributionTooltip(lineup.forecast->distribution, style);
+		WMPGDistributionTooltip(forecast->distribution, style);
+		}
+
+	// Esperance avant match (points attendus) ; survol : detail et chance = points obtenus - esperance.
+	void ExpectationCell(const WMPGPostMortemLineup& lineup)
+		{
+		if (!lineup.expected) { ImGui::TextDisabled("-"); return; }
+		const WMPGLineupEvaluation& e = *lineup.expected;
+		ImGui::TextColored(PointsColor(e.expectedPoints), "%.2f", e.expectedPoints);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Esperance avant match (optimiseur, infos de la veille) : %.2f pts\nV %.0f %%  N %.0f %%  D %.0f %%, buts %.1f - %.1f\n"
+				"Points obtenus %d : chance %+.2f pt(s)%s",
+				e.expectedPoints, 100.0 * e.win, 100.0 * e.draw, 100.0 * e.loss, e.goalsFor, e.goalsAgainst,
+				lineup.score.points, lineup.score.points - e.expectedPoints,
+				lineup.real ? "\nCompo d'origine (avant remplacements) avec son banc et ses remplacements tactiques."
+				: !lineup.recommended ? "\nCompo optimale sans banc : banc et remplacements tactiques ajoutes par l'optimiseur." : "");
 		}
 
 	// Remplacements tactiques prevus par l'optimiseur et ce qu'ils ont donne avec les notes reelles.
@@ -480,11 +497,13 @@ void WMPGPostMortemState::StartAnalysis()
 
 		// 1. Compos reelles et optimales (rapide), journees les plus recentes d'abord.
 		const WMPGMatchEngine engine;
+		std::vector<std::optional<WMPGPostMortemAnalysis>> firstPass(data->gameweeks.size());   // Compos a evaluer par l'optimiseur (3).
 		for (std::size_t i = data->gameweeks.size(); i-- > 0;)
 			{
 			if (job->cancel) return;
 			std::optional<WMPGPostMortemAnalysis> analysis = WMPGAnalysePostMortem(*data, data->gameweeks[i], engine, options, &job->cancel);
 			if (job->cancel) return;
+			if (options.compareOptimizer) firstPass[i] = analysis;
 
 			std::lock_guard lock(job->mutex);
 			job->done.emplace_back(i, std::move(analysis));
@@ -540,7 +559,8 @@ void WMPGPostMortemState::StartAnalysis()
 			setStep("Optimiseur de compo : " + std::string(data->tournament ? "tour " : "journee ") + std::to_string(gameweek.gameweek)
 				+ " (" + std::to_string(++done) + " / " + std::to_string(data->gameweeks.size()) + ")");
 
-			const auto recommendation = WMPGRecommendPostMortem(*data, gameweek, *full, optimizer, &job->cancel, options.useMpgStatuses, &corrections);
+			const auto recommendation = WMPGRecommendPostMortem(*data, gameweek, *full, optimizer, &job->cancel, options.useMpgStatuses, &corrections,
+				false, false, firstPass[i] ? &*firstPass[i] : nullptr);
 			if (job->cancel) return;
 			if (!recommendation) continue;
 
@@ -721,7 +741,7 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 		height = std::max(120.0f, std::min(rows, available * 0.35f));
 		}
 
-	if (ImGui::BeginTable("##Gameweeks", 10, flags, ImVec2(0.0f, height)))
+	if (ImGui::BeginTable("##Gameweeks", 13, flags, ImVec2(0.0f, height)))
 		{
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Journee");
@@ -729,11 +749,14 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 		ImGui::TableSetupColumn("Adversaire", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableSetupColumn("Score");
 		ImGui::TableSetupColumn("Pts");
+		ImGui::TableSetupColumn("Esp.");
 		ImGui::TableSetupColumn("Moyenne");
 		ImGui::TableSetupColumn("Optimiseur");
 		ImGui::TableSetupColumn("Pts optim.");
+		ImGui::TableSetupColumn("Esp. optim.");
 		ImGui::TableSetupColumn("Meilleure compo");
 		ImGui::TableSetupColumn("Pts possibles");
+		ImGui::TableSetupColumn("Esp. meilleure");
 		ImGui::TableHeadersRow();
 
 		for (int i = total - 1; i >= 0; --i)
@@ -768,26 +791,29 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 				const WMPGPostMortemScore& real = analysis->real.score;
 				ImGui::TableSetColumnIndex(3); ImGui::Text("%d - %d", real.goalsFor, real.goalsAgainst);
 				ImGui::TableSetColumnIndex(4); ImGui::TextColored(PointsColor(real.points), "%d", real.points);
-				ImGui::TableSetColumnIndex(5); ImGui::Text("%.2f", real.average);
+				if (analysis->recommended) { ImGui::TableSetColumnIndex(5); ExpectationCell(analysis->real); }
+				ImGui::TableSetColumnIndex(6); ImGui::Text("%.2f", real.average);
 
 				if (analysis->recommended)
 					{
 					const WMPGPostMortemLineup& lineup = *analysis->recommended;
-					ImGui::TableSetColumnIndex(6); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
+					ImGui::TableSetColumnIndex(7); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
 					ForecastTooltip(lineup);
-					ImGui::TableSetColumnIndex(7); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					ImGui::TableSetColumnIndex(8); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					ImGui::TableSetColumnIndex(9); ExpectationCell(lineup);
 					}
 				else if (m_state.GetOptions().compareOptimizer && m_state.IsAnalysing())
 					{
-					ImGui::TableSetColumnIndex(6); ImGui::TextDisabled("...");
+					ImGui::TableSetColumnIndex(7); ImGui::TextDisabled("...");
 					}
 
 				const int best = BestOptimal(*analysis);
 				if (best >= 0)
 					{
 					const WMPGPostMortemLineup& lineup = analysis->optimal[static_cast<std::size_t>(best)];
-					ImGui::TableSetColumnIndex(8); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
-					ImGui::TableSetColumnIndex(9); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					ImGui::TableSetColumnIndex(10); ImGui::Text("%s : %d - %d (%.2f)", lineup.composition.c_str(), lineup.score.goalsFor, lineup.score.goalsAgainst, lineup.score.average);
+					ImGui::TableSetColumnIndex(11); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
+					if (analysis->recommended) { ImGui::TableSetColumnIndex(12); ExpectationCell(lineup); }
 					}
 				}
 			else if (match->serverHomeScore && match->serverAwayScore)
@@ -795,7 +821,7 @@ void WMPGPostMortemPanel::DrawGameweeks(const WMPGPostMortemData& data)
 				const int goalsFor = home ? *match->serverHomeScore : *match->serverAwayScore;
 				const int goalsAgainst = home ? *match->serverAwayScore : *match->serverHomeScore;
 				ImGui::TableSetColumnIndex(3); ImGui::Text("%d - %d", goalsFor, goalsAgainst);
-				ImGui::TableSetColumnIndex(8); ImGui::TextDisabled("...");
+				ImGui::TableSetColumnIndex(10); ImGui::TextDisabled("...");
 				}
 
 			ImGui::PopID();
@@ -845,6 +871,12 @@ void WMPGPostMortemPanel::DrawSelectedLineups(const WMPGPostMortemData& data, co
 		if (column.lineup)
 			{
 			ImGui::TextColored(PointsColor(column.lineup->score.points), "%s (%s) : %d pt(s)", column.title, column.lineup->composition.c_str(), column.lineup->score.points);
+			if (const auto& e = column.lineup->expected)
+				{
+				ImGui::Text("Esperance avant match : %.2f pts (V %.0f %%, N %.0f %%, D %.0f %%) - chance %+.2f",
+					e->expectedPoints, 100.0 * e->win, 100.0 * e->draw, 100.0 * e->loss, column.lineup->score.points - e->expectedPoints);
+				ForecastTooltip(*column.lineup);
+				}
 			DrawLineupDetail(*column.lineup, data, gameweek, m_state.app, 1.3f);
 			}
 		else
@@ -942,17 +974,28 @@ void WMPGPostMortemLineupsPanel::DrawContent()
 		const int gap = bestLineup ? bestLineup->score.points - recommended.score.points : 0;
 		ImGui::Text("Optimiseur : %d pt(s) sur %d possible(s)%s, compo reelle : %d pt(s).", recommended.score.points, bestLineup ? bestLineup->score.points : 0,
 			gap > 0 ? (" (" + std::to_string(gap) + " de moins que l'optimal)").c_str() : "", analysis->real.score.points);
+		if (recommended.expected && analysis->real.expected)
+			{
+			char best[64] = "";
+			if (bestLineup && bestLineup->expected)
+				std::snprintf(best, sizeof(best), ", meilleure compo a posteriori %.2f", bestLineup->expected->expectedPoints);
+			ImGui::Text("Avant match : optimiseur %.2f pts attendus, compo reelle %.2f (decision : %+.2f pour l'optimiseur)%s.",
+				recommended.expected->expectedPoints, analysis->real.expected->expectedPoints,
+				recommended.expected->expectedPoints - analysis->real.expected->expectedPoints, best);
+			}
 		}
 
 	const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit;
 
-	if (ImGui::BeginTable("##Lineups", 6, flags))
+	if (ImGui::BeginTable("##Lineups", 8, flags))
 		{
 		ImGui::TableSetupColumn("Compo");
 		ImGui::TableSetupColumn("Score");
 		ImGui::TableSetupColumn("Diff");
 		ImGui::TableSetupColumn("Moyenne");
 		ImGui::TableSetupColumn("Pts");
+		ImGui::TableSetupColumn("Esperance");
+		ImGui::TableSetupColumn("Chance");
 		ImGui::TableSetupColumn("Titulaires", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableHeadersRow();
 
@@ -972,7 +1015,11 @@ void WMPGPostMortemLineupsPanel::DrawContent()
 			ImGui::TableSetColumnIndex(2); ImGui::Text("%+d", lineup.score.goalsFor - lineup.score.goalsAgainst);
 			ImGui::TableSetColumnIndex(3); ImGui::Text("%.2f", lineup.score.average);
 			ImGui::TableSetColumnIndex(4); ImGui::TextColored(PointsColor(lineup.score.points), "%d", lineup.score.points);
-			ImGui::TableSetColumnIndex(5); ImGui::TextUnformatted(StartersText(lineup).c_str());
+			ImGui::TableSetColumnIndex(5); ExpectationCell(lineup);
+			ImGui::TableSetColumnIndex(6);
+			if (lineup.expected) ImGui::Text("%+.2f", lineup.score.points - lineup.expected->expectedPoints);
+			else ImGui::TextDisabled("-");
+			ImGui::TableSetColumnIndex(7); ImGui::TextUnformatted(StartersText(lineup).c_str());
 
 			ImGui::PopID();
 			}
@@ -1086,6 +1133,10 @@ void WMPGPostMortemStatsPanel::DrawContent()
 
 	// Comparaison sur les journees ou l'optimiseur a ete calcule.
 	Totals realWithOptimizer, optimizerTotals, bestWithOptimizer;
+	// Esperances avant match (contre l'adversaire reel) et points obtenus sur les memes journees.
+	struct Expectation { int gameweeks = 0; double expected = 0.0, points = 0.0; void Add(const WMPGPostMortemLineup& lineup)
+		{ if (!lineup.expected) return; gameweeks++; expected += lineup.expected->expectedPoints; points += lineup.score.points; } };
+	Expectation realExpected, optimizerExpected, bestExpected;
 
 	std::vector<int> gameweekNumbers;
 	const auto& analyses = m_state.GetAnalyses();
@@ -1131,6 +1182,13 @@ void WMPGPostMortemStatsPanel::DrawContent()
 			realWithOptimizer.Add(Scores(analysis->real, all));
 			optimizerTotals.Add(Scores(*analysis->recommended, all));
 			bestWithOptimizer.Add(Scores(*bestLineup, all));
+			// Seulement les journees ou les trois esperances sont connues (comparables).
+			if (analysis->real.expected && analysis->recommended->expected && bestLineup->expected)
+				{
+				realExpected.Add(analysis->real);
+				optimizerExpected.Add(*analysis->recommended);
+				bestExpected.Add(*bestLineup);
+				}
 			}
 		}
 
@@ -1142,6 +1200,20 @@ void WMPGPostMortemStatsPanel::DrawContent()
 			optimizerTotals.gameweeks, optimizerTotals.points, share(optimizerTotals.points), realWithOptimizer.points, share(realWithOptimizer.points), possible);
 		ImGui::TextDisabled("Ecart a l'optimal par match : optimiseur %.2f pt, compo reelle %.2f pt.",
 			optimizerTotals.PerMatch(possible - optimizerTotals.points), realWithOptimizer.PerMatch(possible - realWithOptimizer.points));
+		if (optimizerExpected.gameweeks > 0)
+			{
+			const double n = optimizerExpected.gameweeks;
+			ImGui::Text("Avant match (infos de la veille, adversaire reel), sur %d journee(s) : esperance optimiseur %.2f pt/match, compo reelle %.2f, meilleure a posteriori %.2f.",
+				optimizerExpected.gameweeks, optimizerExpected.expected / n, realExpected.expected / n, bestExpected.expected / n);
+			ImGui::TextDisabled("Decision : %+.2f pt/match pour l'optimiseur. Chance (points obtenus - esperance) : optimiseur %+.2f, compo reelle %+.2f pt/match.",
+				(optimizerExpected.expected - realExpected.expected) / n,
+				(optimizerExpected.points - optimizerExpected.expected) / n, (realExpected.points - realExpected.expected) / n);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Esperance : points attendus de chaque compo, calcules par l'optimiseur avec ce qu'il savait la veille,\n"
+					"sur les memes scenarios simules que sa recommandation.\n"
+					"Decision > 0 : l'optimiseur avait la meilleure compo sur le papier. Chance > 0 : le match a rapporte plus que prevu.\n"
+					"Compo reelle : compo d'origine (avant remplacements). Meilleure a posteriori : banc ajoute par l'optimiseur.");
+			}
 		}
 	else if (m_state.GetOptions().compareOptimizer && m_state.IsAnalysing())
 		ImGui::TextDisabled("Compo de l'optimiseur en cours de calcul...");
