@@ -29,6 +29,7 @@ struct WMPGSquadPick
 	double lossCredits = 0.0;
 	std::size_t fallback = static_cast<std::size_t>(-1);  // Joueur de repli (index dans dataSet.players).
 	double winProbability = 1.0;    // Chance de remporter l'enchere avec cette mise (1 : deja possede ou non estimee).
+	std::vector<double> winCurve;   // Meme chance pour chaque mise possible : cote, cote + 1... (vide : non estimee).
 	};
 
 // Effectif candidat d'une formation (optimiseur simule) : consultable dans le classement.

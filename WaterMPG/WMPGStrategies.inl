@@ -26,7 +26,7 @@ std::vector<WMPGTeamSheet> OpponentDraws(const WMPGMatchDay& day, const Settings
 	{
 	const auto* team = day.FindTeam(day.opponentTeamId);
 	if (!settings.mixOpponent || day.opponentKnownLineup || !team || squad.players.empty()) return {};
-	std::mt19937 rng(static_cast<unsigned>(settings.seed) ^ 0xbaf51423u);
+	std::mt19937 rng((static_cast<unsigned>(settings.seed) ^ 0xbaf51423u) + 7907u*static_cast<unsigned>(settings.firstScenario));
 	std::vector<WMPGTeamSheet> choices;
 	std::vector<double> weights;
 	const auto history = day.history.find(day.opponentTeamId);

@@ -88,9 +88,16 @@ namespace
 		{
 		public:
 			TeamBuilder(const WMPGMatch& match, const WMPGTeamSheet& sheet, const WMPGMatchRules& rules, WMPGTeamResult& result, bool withEvents)
-				: m_match(match), m_sheet(sheet), m_rules(rules), m_result(result), m_withEvents(withEvents), m_used(match.players.size(), 0)
+				: m_match(match), m_sheet(sheet), m_rules(rules), m_result(result), m_withEvents(withEvents)
 				{
+				if (match.players.size() > m_smallUsed.size())
+					{
+					m_largeUsed.assign(match.players.size(), 0);
+					m_used = m_largeUsed.data();
+					}
 				}
+			TeamBuilder(const TeamBuilder&) = delete;
+			TeamBuilder& operator=(const TeamBuilder&) = delete;
 
 			// tacticalSubsBlocked : l'adversaire joue Tonton Pat'.
 			void BuildLineup(bool tacticalSubsBlocked)
@@ -154,7 +161,7 @@ namespace
 				if (tacticalSubsBlocked)
 					{
 					if (!m_sheet.tacticalSubs.empty())
-						Event("Remplacements tactiques bloques par le Tonton Pat' adverse.");
+						Event([&] { return std::string("Remplacements tactiques bloques par le Tonton Pat' adverse."); });
 					}
 				else
 					ApplyTacticalSubs();
@@ -218,10 +225,12 @@ namespace
 
 			std::string Name(int index) const { return Valid(index) ? Player(index).name : std::string("Rotaldo"); }
 
-			void Event(const std::string& text)
+			// text : fonction qui construit la phrase, appelee seulement si les evenements sont demandes (la simulation
+			// joue des millions de matchs sans texte).
+			template <typename Text> void Event(Text&& text)
 				{
 				if (m_withEvents)
-					m_result.events.push_back(text);
+					m_result.events.push_back(text());
 				}
 
 			// Titulaire absent (etape 2c). Ordre : remplacant tactique prevu pour ce titulaire (quel que soit son
@@ -288,15 +297,15 @@ namespace
 					entry.positionPenalty = -penalty;
 					entry.rating = Player(candidate).rating - penalty;
 
-					Event(Name(candidate) + " remplace " + (Valid(starter) ? Name(starter) : std::string("un poste vide"))
-						+ (penalty > 0.0 ? " (poste inferieur, -" + FormatRating(penalty) + ")" : std::string()));
+					Event([&] { return Name(candidate) + " remplace " + (Valid(starter) ? Name(starter) : std::string("un poste vide"))
+						+ (penalty > 0.0 ? " (poste inferieur, -" + FormatRating(penalty) + ")" : std::string()); });
 					}
 				else if (waiting)
 					{
 					entry.player = -1;
 					entry.pending = true;
 					entry.origin = WMPGLineupOrigin::Replacement;
-					Event((Valid(starter) ? Name(starter) : std::string("Poste vide")) + " n'a pas joue : remplacant en attente de son match.");
+					Event([&] { return (Valid(starter) ? Name(starter) : std::string("Poste vide")) + " n'a pas joue : remplacant en attente de son match."; });
 					}
 				else
 					SetRotaldo(entry, starter);
@@ -309,7 +318,7 @@ namespace
 				entry.pending = false;
 				entry.origin = WMPGLineupOrigin::Rotaldo;
 				entry.rating = m_rules.rotaldoRating;
-				Event("Rotaldo (" + FormatRating(m_rules.rotaldoRating) + ") a la place de " + (Valid(starter) ? Name(starter) : std::string("un poste vide")) + ".");
+				Event([&] { return "Rotaldo (" + FormatRating(m_rules.rotaldoRating) + ") a la place de " + (Valid(starter) ? Name(starter) : std::string("un poste vide")) + "."; });
 				}
 
 			// Ligues a remplacements live (etape 2b) : remplacements faits par le coach pendant la journee,
@@ -324,7 +333,7 @@ namespace
 					{
 					if (done >= allowed)
 						{
-						Event("Remplacement live de " + Name(live.sub) + " ignore (Tonton Pat' adverse).");
+						Event([&] { return "Remplacement live de " + Name(live.sub) + " ignore (Tonton Pat' adverse)."; });
 						continue;
 						}
 
@@ -350,7 +359,7 @@ namespace
 					if (sub.state == WMPGPerformanceState::DidNotPlay)
 						SetRotaldo(entry, out);
 					else
-						Event("Remplacement live : " + sub.name + " remplace " + Name(out) + ".");
+						Event([&] { return "Remplacement live : " + sub.name + " remplace " + Name(out) + "."; });
 
 					done++;
 					}
@@ -386,7 +395,7 @@ namespace
 
 					if (state == WMPGPerformanceState::Pending)
 						{
-						Event(Name(sub.starter) + " (" + FormatRating(iterator->rating) + ") sous le seuil de " + FormatRating(sub.threshold) + " : " + Name(sub.sub) + " n'a pas encore joue.");
+						Event([&] { return Name(sub.starter) + " (" + FormatRating(iterator->rating) + ") sous le seuil de " + FormatRating(sub.threshold) + " : " + Name(sub.sub) + " n'a pas encore joue."; });
 						continue;
 						}
 
@@ -397,7 +406,7 @@ namespace
 					const double penalty = steps * m_rules.positionStepPenalty;
 
 					m_used[sub.sub] = 1;
-					Event(Name(sub.sub) + " remplace " + Name(sub.starter) + " (" + FormatRating(iterator->rating) + " < " + FormatRating(sub.threshold) + ")");
+					Event([&] { return Name(sub.sub) + " remplace " + Name(sub.starter) + " (" + FormatRating(iterator->rating) + " < " + FormatRating(sub.threshold) + ")"; });
 
 					iterator->replaced = iterator->player;
 					iterator->player = sub.sub;
@@ -413,7 +422,9 @@ namespace
 			const WMPGMatchRules& m_rules;
 			WMPGTeamResult& m_result;
 			bool m_withEvents;
-			std::vector<char> m_used;
+			std::array<char, 128> m_smallUsed = {};     // Sans allocation pour deux effectifs normaux.
+			std::vector<char> m_largeUsed;
+			char* m_used = m_smallUsed.data();
 			WMPGComposition m_composition = { 1, 3, 4, 3 };
 		};
 
@@ -447,6 +458,19 @@ namespace
 WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) const
 	{
 	WMPGMatchResult result;
+	Play(match, withEvents, result);
+	return result;
+	}
+
+void WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents, WMPGMatchResult& result) const
+	{
+	// Remise a zero ; seule la memoire des listes est gardee.
+	for (WMPGTeamResult* team : { &result.home, &result.away })
+		{
+		std::vector<WMPGLineupEntry> lineup = std::move(team->lineup);
+		*team = {};
+		team->lineup = std::move(lineup);
+		}
 
 	// --- 1. Bonus effectifs (Miroir) ---------------------------------------------------
 	EffectiveBonus homeBonus, awayBonus;
@@ -495,13 +519,9 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 	// Une ligne adverse sans joueur note (tous en attente) est franchie d'office.
 	auto attack = [&](WMPGTeamResult& team, const LineAverages& opponentLines, bool winsTies)
 		{
-		static const std::vector<int> paths[4] =
-			{
-				{},             // Gardien : ne marque pas de but MPG.
-				{ 3, 2, 1, 0 }, // Defenseur : attaque, milieu, defense, gardien adverses.
-				{ 2, 1, 0 },    // Milieu : milieu, defense, gardien.
-				{ 1, 0 }        // Attaquant : defense, gardien.
-			};
+		// Lignes adverses a franchir, de la premiere a 0 (gardien). Gardien : ne marque pas de but MPG ;
+		// defenseur : attaque, milieu, defense, gardien ; milieu : milieu, defense, gardien ; attaquant : defense, gardien.
+		static constexpr int firstLine[4] = { -1, 3, 2, 1 };
 
 		int rotaldos = 0;
 
@@ -529,10 +549,9 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 				continue;
 
 			double current = entry.finalRating;
-			const std::vector<int>& path = paths[line];
-			entry.linesToPass = static_cast<int>(path.size());
+			entry.linesToPass = firstLine[line] + 1;
 
-			for (int opponentLine : path)
+			for (int opponentLine = firstLine[line]; opponentLine >= 0; --opponentLine)
 				{
 				if (opponentLines.count[opponentLine] > 0)
 					{
@@ -600,7 +619,7 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 
 		if (!keeper.pending && keeper.origin != WMPGLineupOrigin::Rotaldo && keeper.finalRating >= m_rules.keeperSaveRating - EPSILON)
 			{
-			const std::string reason = "Arret MPG de " + name(keeper.player);
+			const std::string reason = withEvents ? "Arret MPG de " + name(keeper.player) : std::string();
 
 			for (WMPGLineupEntry& entry : attacking.lineup)
 				{
@@ -646,6 +665,4 @@ WMPGMatchResult WMPGMatchEngine::Play(const WMPGMatch& match, bool withEvents) c
 	// --- 7. Score : les CSC (joueurs et Rotaldos) comptent pour l'adversaire ------------
 	result.home.score = result.home.realGoals + result.home.mpgGoals + result.away.ownGoalsConceded + result.away.rotaldoOwnGoals;
 	result.away.score = result.away.realGoals + result.away.mpgGoals + result.home.ownGoalsConceded + result.home.rotaldoOwnGoals;
-
-	return result;
 	}

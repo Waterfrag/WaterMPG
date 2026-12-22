@@ -71,6 +71,7 @@ namespace
 		bool useBank = true;
 		int environment = 0;
 		int simulations = 2000;
+		int firstScenario = 0;            // Decalage dans la banque de scenarios (0 : debut du lot).
 		int seed = 1;
 		unsigned latentSeed = 1;
 		bool uncertainty = false, mixOpponent = true;
@@ -988,6 +989,7 @@ namespace
 				auto play = [&](std::size_t begin, std::size_t end)
 					{
 					WMPGMatch match = m_match;
+					WMPGMatchResult result;
 					WMPGTeamSheet& their = m_myHome ? match.away : match.home;
 					for (std::size_t s = begin; s < end; ++s)
 						{
@@ -1014,7 +1016,7 @@ namespace
 								player.goals = scenario.goals[i];
 								}
 							}
-						const WMPGMatchResult result = m_engine.Play(match, false);
+						m_engine.Play(match, false, result);
 						const WMPGTeamResult& my = m_myHome ? result.home : result.away;
 						const WMPGTeamResult& other = m_myHome ? result.away : result.home;
 						Outcome& outcome = outcomes[s];
@@ -1338,6 +1340,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		settings.latentSeed^=0x3111db5u;
 		}
 	if (input.simulations > 0) settings.simulations = input.simulations;
+	settings.firstScenario = input.firstScenario;
 	const WMPGMatchDay& day = input.day;
 
 	WMPGLineupPlan plan;
@@ -1848,6 +1851,20 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		}
 	plan.lineup = WMPGToLineupIds(match, recommendedSheet);
 	plan.evaluation = recommendedEvaluation;
+
+	// Compo choisie parmi des dizaines sur peu de scenarios : ses points sur ces memes scenarios sont surestimes.
+	if (input.quick && input.checkScenarios > 0)
+		{
+		Settings fresh = settings;
+		fresh.simulations = input.checkScenarios;
+		fresh.firstScenario = settings.firstScenario + settings.simulations;
+		Simulator check(match, day.home, fresh.simulations, plan.forecasts, forecaster.GetFixtures(), fresh, input.cancelRequested, input.threads);
+		if (day.tournament) check.SetDrawPoints(1.5);
+		check.Opponents(OpponentDraws(day,fresh,builder,opponentSquad,opponentSheet,
+			builder.BuildBest(mySquad,"343"),plan.forecasts,fresh.simulations));
+		plan.evaluation = check.Evaluate(recommendedSheet, opponentSheet);
+		if (check.Cancelled()) return plan;
+		}
 
 	// --- Compo enregistree sur MPG ---
 	if (!plan.savedEvaluation && day.savedLineup && day.savedLineup->IsComplete())

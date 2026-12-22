@@ -124,7 +124,12 @@ std::vector<Scenario> ProjectScenarios(int count,const std::vector<WMPGLineupFor
 	const std::vector<FixtureForecast>& fixtures,const Settings& model,const std::atomic<bool>* cancel)
 	{
 	using namespace WMPGBank;
-	if(!model.universe) return GenerateScenarios(count,forecasts,fixtures,model,cancel);
+	if(!model.universe)
+		{
+		auto local=model;
+		local.seed+=model.firstScenario;
+		return GenerateScenarios(count,forecasts,fixtures,local,cancel);
+		}
 	if(cancel && cancel->load()) return {};
 	const auto& all=*model.universe;
 	std::map<int,std::vector<std::size_t>> selected;
@@ -149,16 +154,18 @@ std::vector<Scenario> ProjectScenarios(int count,const std::vector<WMPGLineupFor
 			if(it==source.players.end() || it->id!=f.id) throw std::logic_error("Joueur absent de la banque");
 			columns.push_back({i,2+static_cast<std::size_t>(it-source.players.begin()),f.baseRating-it->baseRating});
 			}
-		for(int first=0;first<count;first+=Block)
+		// Scenarios [begin, begin + count) du lot, bloc par bloc.
+		const int begin=model.firstScenario;
+		for(int block=begin/Block;block*Block<begin+count;++block)
 			{
 			if(cancel && cancel->load()) return {};
-			const auto page=source.Get(first/Block,Action::Generate,cancel);
+			const auto page=source.Get(block,Action::Generate,cancel);
 			if(!page) return {};
 			const auto start=Clock::now();
-			for(int row=0;row<std::min(Block,count-first);++row)
+			for(int s=std::max(begin,block*Block);s<std::min(begin+count,(block+1)*Block);++s)
 				{
-				const auto* data=page->data()+row*(source.players.size()+2);
-				auto& out=result[first+row];
+				const auto* data=page->data()+(s-block*Block)*(source.players.size()+2);
+				auto& out=result[s-begin];
 				for(const auto& col:columns)
 					{
 					const auto& cell=data[col.from];

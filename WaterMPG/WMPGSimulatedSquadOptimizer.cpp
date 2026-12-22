@@ -194,15 +194,17 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 	m_parameters.AddBool("risk.enabled", "Tenir compte des encheres perdues", true,
 		"Classe les strategies sur les points MPG simules apres deux tours concurrents et une completion finale.");
 	m_parameters.AddInt("risk.draws", "Issues tirees", 100, 20, 1000, "Marches communs pour estimer les taux d'acquisition et les echecs.");
-	m_parameters.AddInt("risk.matches", "Marches rejoues en matchs", 12, 4, 1000,
+	m_parameters.AddInt("risk.matches", "Marches rejoues en matchs", 100, 4, 1000,
 		"Sous-ensemble commun des marches pour comparer les points MPG. Borne par le nombre d'issues tirees.");
+	m_parameters.AddInt("risk.simulations", "Simulations par match rejoue", 200, 100, 2000,
+		"Scenarios pour choisir la compo de chaque match des marches rejoues, puis autant d'autres pour la noter. Differents d'un marche a l'autre, communs aux strategies. L'incertitude vient surtout des encheres : mieux vaut plus de marches que plus de simulations.");
 	m_parameters.AddFloat("risk.aversion", "Aversion au risque", 0.0, 0.0, 2.0,
 		"Penalite supplementaire = ce coefficient x (perte moyenne des 10 % pires issues - perte moyenne). 0 : seule l'esperance compte "
 		"(a augmenter si on est favori d'une ligue ou seule la premiere place compte).");
 	}
 
 WMPGSimulatedSquadOptimizer::SimulationResult WMPGSimulatedSquadOptimizer::Simulate(const WMPGMercatoDataSet& dataSet, const std::vector<std::string>& squad,
-	const std::vector<Reference>& references, Side side, int gameweeks, int simulations, int threads, bool validationLot) const
+	const std::vector<Reference>& references, Side side, int gameweeks, int simulations, int threads, bool validationLot, int firstScenario) const
 	{
 	// Terrain de chaque journee simulee, avec son poids.
 	struct Match { int gameweek; bool home; double weight; };
@@ -266,6 +268,8 @@ WMPGSimulatedSquadOptimizer::SimulationResult WMPGSimulatedSquadOptimizer::Simul
 			WMPGLineupInput lineupInput{ dataSet, day, m_cancel };
 			lineupInput.quick = true;
 			lineupInput.validationLot=validationLot;
+			lineupInput.firstScenario=firstScenario;
+			lineupInput.checkScenarios=validationLot ? simulations : 0;
 			lineupInput.simulations = simulations;
 			const WMPGLineupPlan lineup = m_lineupOptimizer.Optimize(lineupInput);
 			ThrowIfCancelled();   // Plan d'un calcul interrompu : incomplet.
@@ -1144,12 +1148,18 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	// Arbitrage direct sur les points des effectifs reconstruits. Ne pas extrapoler
 	// une pente unique depuis une autre formation ou depuis le seul effectif ideal.
 	std::vector<std::string> riskNotes;
+	std::vector<AuctionWorld> riskWorlds;   // Marches de l'arbitrage, gardes pour les courbes de chances.
 	if (assessRisk)
 		{
 		const int draws=m_parameters.GetInt("risk.draws");
 		const int samples=std::min(draws,m_parameters.GetInt("risk.matches"));
+		// Scenarios de match propres a chaque marche (choix de la compo, puis sa note), pris a tour de role dans
+		// quelques blocs de la banque.
+		const int matchSimulations=m_parameters.GetInt("risk.simulations");
+		const int scenarioSlots=std::max(1,4096/(2*matchSimulations));
 		const double aversion=m_parameters.Get("risk.aversion");
-		const auto worlds=DrawMarkets(input,competition,draws,20261215u);
+		riskWorlds=DrawMarkets(input,competition,draws,20261215u);
+		const auto& worlds=riskWorlds;
 		auto sharedCompletion=m_generator;
 		{
 		auto& config=sharedCompletion.GetParameters();
@@ -1164,7 +1174,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		// Trois temps, chacun reparti sur tous les threads :
 		//   1. pour chaque audit (candidat, et son plan initial s'il a ete modifie), les marches tires et l'effectif
 		//      reconstruit de chacun ; les effectifs a rejouer en matchs sont mis en commun (meme effectif, meme
-		//      reference : une seule simulation, partagee entre candidats) ;
+		//      marche : une seule simulation, partagee entre candidats) ;
 		//   2. la simulation de chaque effectif distinct ;
 		//   3. le bilan de chaque audit, puis le choix entre proposition et plan initial.
 		// Chaque valeur est deterministe : le resultat ne depend ni de l'ordre ni du nombre de threads.
@@ -1217,7 +1227,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				for (const auto& pick:squad.picks) ids.push_back(dataSet.players[pick.playerIndex].id);
 				std::sort(ids.begin(),ids.end());
 				// Equilibrer les references entre marches, identiques pour chaque strategie.
-				auto key=std::make_pair(static_cast<std::size_t>(d)%m_lastReferences.size(),std::move(ids));
+				auto key=std::make_pair(static_cast<std::size_t>(d),std::move(ids));
 				std::lock_guard lock(squadsMutex);
 				auto [it,inserted]=squadIndex.try_emplace(key,static_cast<int>(squads.size()));
 				if (inserted) squads.push_back(std::move(key));
@@ -1228,7 +1238,9 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		ParallelFor(squads.size(),threads,[&](std::size_t s)
 			{
 			ThrowIfCancelled();
-			squadPoints[s]=Simulate(dataSet,squads[s].second,{m_lastReferences[squads[s].first]},side,gameweeks,simulations,1,true).Average();
+			const std::size_t market=squads[s].first;
+			squadPoints[s]=Simulate(dataSet,squads[s].second,{m_lastReferences[market%m_lastReferences.size()]},side,gameweeks,matchSimulations,1,true,
+				static_cast<int>(market%scenarioSlots)*2*matchSimulations).Average();
 			});
 		auto conclude=[&](Audit& audit)
 			{
@@ -1383,6 +1395,35 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		endStage("pertes");
 		}
 
+	// --- Chances de gagner selon la mise (infobulle) ----------------------------------------------------------
+	// Memes marches que la chance affichee, sinon meme modele : la courbe passe par la mise conseillee. Elle va de la
+	// cote a la mise qui gagne presque toujours (10 credits au moins), et au moins jusqu'a la mise maximale.
+	if (useShortlist && optimalBids)
+		for (Candidate& candidate : candidates)
+			for (WMPGSquadPick& pick : candidate.plan.picks)
+				{
+				if (pick.owned) continue;
+				const WMPGPlayerProfile& player = dataSet.players[pick.playerIndex];
+				const int coachCount = dataSet.league.coachCount;
+				const int floor = std::max(1, player.quotation);
+				const WMPGAuctionMarket market = player.auctionMarket && player.auctionMarket->Select(coachCount) ? *player.auctionMarket : SyntheticMarket(floor, pick.market);
+				auto chance = [&](int bid)
+					{
+					if (riskWorlds.empty())
+						return std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, std::max(1, dataSet.mercato.turn), coachCount, floor)), 0.0, 1.0);
+					return double(std::count_if(riskWorlds.begin(), riskWorlds.end(), [&](const AuctionWorld& w) { return w.Wins(pick.playerIndex, bid); })) / riskWorlds.size();
+					};
+				const int shown = std::max(pick.price, pick.maximum);
+				const int last = std::max(shown, dataSet.mercato.remainingBudget);
+				pick.winCurve.clear();
+				for (int bid = floor; bid <= last; ++bid)
+					{
+					pick.winCurve.push_back(chance(bid));
+					if (bid >= shown && bid >= floor + 10 && pick.winCurve.back() >= 0.98) break;
+					}
+				if (pick.price >= floor) pick.winProbability = pick.winCurve[static_cast<std::size_t>(pick.price - floor)];
+				}
+
 	std::pair<double, double> winnerBids = candidates.front().bidResult;
 	winnerCapNotes = candidates.front().notes;
 
@@ -1405,6 +1446,21 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		dataSet.tournament || dataSet.league.oneWay ? "l'attaquant passe (aller simple / tournoi)" : "l'equipe a domicile"));
 	}
 
+	// Bruit d'un ecart avec le premier : marches communs (encheres et matchs), sinon simulation des matchs seule.
+	auto margin = [&](const Candidate& candidate)
+		{
+		const auto& first = candidates.front().matchPoints;
+		const std::size_t n = std::min(first.size(), candidate.matchPoints.size());
+		if (n < 2) return noise;
+		double sum = 0.0, squares = 0.0;
+		for (std::size_t i = 0; i < n; ++i)
+			{
+			const double gap = first[i] - candidate.matchPoints[i];
+			sum += gap;
+			squares += gap * gap;
+			}
+		return 1.96 * std::sqrt(std::max(0.0, squares - sum * sum / n) / (n - 1) / n);
+		};
 	for (const Candidate& candidate : candidates)
 		{
 		WMPGSquadAlternative alternative;
@@ -1415,7 +1471,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		alternative.lossShare = candidate.lossShare;
 		if (!candidate.matchPoints.empty()) alternative.distribution.Set(candidate.matchPoints);
 		for (const WMPGSquadPick& pick : candidate.plan.picks) alternative.targets += pick.owned ? 0 : 1;
-		alternative.tie = candidate.failures==candidates.front().failures && candidates.front().Score() - candidate.Score() < noise;
+		alternative.tie = candidate.failures==candidates.front().failures && (&candidate == &candidates.front() || candidates.front().Score() - candidate.Score() < margin(candidate));
 		alternative.picks = candidate.plan.picks;
 		alternative.counts = candidate.plan.counts;
 		alternative.spentByPosition = candidate.plan.spentByPosition;
@@ -1449,7 +1505,8 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		}
 
 	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-	plan.messages.push_back(Format("= : a egalite avec le premier (ecart inferieur au bruit de simulation, %.3f pt).", noise));
+	plan.messages.push_back(assessRisk ? std::string("= : a egalite avec le premier (ecart inferieur a sa marge d'erreur a 95 % sur les marches rejoues).")
+		: Format("= : a egalite avec le premier (ecart inferieur au bruit de simulation, %.3f pt).", noise));
 	plan.messages.push_back(Format("%zu candidats evalues en %.1f s.", candidates.size(), seconds));
 	{
 	std::string line = Format("Temps par etape (%d thread(s)) :", threads);

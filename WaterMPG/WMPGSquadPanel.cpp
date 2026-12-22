@@ -123,6 +123,7 @@ void WMPGSquadPanel::DrawContent()
 					style.title = "Issues des encheres : " + entry.label;
 					style.valueLabel = "Points de match par journee";
 					style.decimals = 3;
+				style.smooth = true;
 					char buffer[256];
 					std::snprintf(buffer, sizeof(buffer), "%.3f pts si toutes les encheres sont remportees ; %.1f encheres sur %d remportees en moyenne, effectif complete "
 						"ensuite avec les credits rendus. Chaque tirage : encheres gagnees ou perdues, autres joueurs partis chez les adversaires.", entry.idealPoints, entry.expectedWins, entry.targets);
@@ -134,7 +135,7 @@ void WMPGSquadPanel::DrawContent()
 						entry.idealPoints, entry.expectedWins, entry.targets);
 				ImGui::TableSetColumnIndex(2);
 				if (entry.tie) ImGui::TextUnformatted("=");
-				if (entry.tie && ImGui::IsItemHovered()) ImGui::SetTooltip("A egalite avec le premier : ecart inferieur au bruit de simulation.");
+				if (entry.tie && ImGui::IsItemHovered()) ImGui::SetTooltip("A egalite avec le premier : ecart inferieur a sa marge d'erreur.");
 				ImGui::TableSetColumnIndex(3);
 				ImGui::Text("%d", entry.totalCost);
 				ImGui::TableSetColumnIndex(4);
@@ -211,12 +212,20 @@ void WMPGSquadPanel::DrawContent()
 		ImGui::Text("%d", player.quotation);
 
 		ImGui::TableSetColumnIndex(5);
-		if (!pick.owned && pick.winProbability < 1.0)
-			{
-			ImGui::Text("%d (%.0f%%)", pick.price, pick.winProbability * 100.0);
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Probabilite estimee contre les autres coachs, avec partage des egalites (MPGStats ou modele de repli).");
-			}
+		if (!pick.owned && pick.winProbability < 1.0) ImGui::Text("%d (%.0f%%)", pick.price, pick.winProbability * 100.0);
 		else ImGui::Text("%d", pick.price);
+		if (!pick.winCurve.empty() && ImGui::BeginItemTooltip())
+			{
+			WMPGBidCurve curve;
+			curve.title = "Chances de remporter " + player.GetDisplayName();
+			curve.firstBid = player.quotation > 1 ? player.quotation : 1;
+			curve.chances = pick.winCurve;
+			curve.bid = pick.price;
+			curve.maximum = pick.maximum;
+			curve.explanation = "Estimation contre les autres coachs, avec partage des egalites (MPGStats ou modele de repli).";
+			WMPGDrawBidCurve(curve);
+			ImGui::EndTooltip();
+			}
 
 		ImGui::TableSetColumnIndex(6);
 		if (pick.owned) ImGui::TextDisabled("-");

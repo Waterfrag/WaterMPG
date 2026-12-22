@@ -90,6 +90,8 @@ class WMPGMatchEngine
 
 		// withEvents = false : pas de texte (simulation, beaucoup plus rapide).
 		WMPGMatchResult Play(const WMPGMatch& match, bool withEvents = true) const;
+		// Meme calcul dans un resultat reutilise d'un match a l'autre (simulation : aucune allocation par match).
+		void Play(const WMPGMatch& match, bool withEvents, WMPGMatchResult& result) const;
 
 	private:
 		WMPGMatchRules m_rules;

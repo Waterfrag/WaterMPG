@@ -13,7 +13,8 @@ Les réglages se trouvent dans **Formations simulées**. Les tournois gardent le
 | joint.newcomers | 5 | Nouveaux joueurs par poste (hors gardiens) proposés au redéploiement, 0 pour le désactiver |
 | risk.enabled | oui | Arbitrage final et classement selon les résultats de match après enchères |
 | risk.draws | 100 | Marchés du classement, distincts des deux premiers lots |
-| risk.matches | 12 | Nombre de ces marchés rejoués sur le terrain, limité à risk.draws |
+| risk.matches | 100 | Nombre de ces marchés rejoués sur le terrain, limité à risk.draws |
+| risk.simulations | 200 | Scénarios pour choisir la compo de chaque match rejoué, puis autant d'autres pour la noter |
 | risk.aversion | 0 | Poids du risque sur les points MPG et sur la recherche intermédiaire |
 
 ## Modèle de marché

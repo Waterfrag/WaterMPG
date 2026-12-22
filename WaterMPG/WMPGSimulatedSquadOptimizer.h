@@ -41,9 +41,11 @@ class WMPGSimulatedSquadOptimizer : public WMPGSquadOptimizer
 
 		// Joue un effectif contre des effectifs de reference sur les premieres journees de la periode.
 		// Schedule : calendrier MPG connu, sinon domicile/exterieur alternes (journee impaire jouee des deux cotes, poids 1/2).
+		// validationLot : lot distinct, et compo choisie sur `simulations` scenarios puis notee sur les `simulations` suivants ;
+		// firstScenario : premier scenario utilise dans ce lot.
 		// Les matchs (reference, journee) sont joues sur `threads` threads ; le resultat n'en depend pas.
 		SimulationResult Simulate(const WMPGMercatoDataSet& dataSet, const std::vector<std::string>& squad, const std::vector<Reference>& references,
-			Side side, int gameweeks, int simulations, int threads = 1, bool validationLot = false) const;
+			Side side, int gameweeks, int simulations, int threads = 1, bool validationLot = false, int firstScenario = 0) const;
 
 		// Effectifs de reference du dernier Optimize (diagnostic --mercatotest).
 		const std::vector<Reference>& GetLastReferences() const { return m_lastReferences; }

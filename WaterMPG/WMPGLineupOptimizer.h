@@ -171,6 +171,8 @@ struct WMPGLineupInput
 	int simulations = 0;              // 0 : reglage de l'optimiseur.
 	bool explainFormations = false;   // Diagnostic : decomposition des meilleures formations (plan.messages).
 	bool quick = false;               // Evaluation d'un effectif (mercato) : une formation affinee, sans detail par joueur.
+	int firstScenario = 0;            // Evaluation rapide : premier scenario du lot (marches du mercato : des scenarios differents chacun).
+	int checkScenarios = 0;           // Evaluation rapide : la compo choisie est notee sur autant de scenarios suivants, pas sur ceux du choix (0 : memes scenarios).
 	bool validationLot = false;       // Marches reconstruits, independants du lot des effectifs ideaux.
 	// Threads pour evaluer les scenarios de chaque compo (0 : nombre de coeurs). 1 (sequentiel) quand l'appelant
 	// lance deja plusieurs optimisations en parallele (mercato, post mortem) : evite d'empiler les threads.

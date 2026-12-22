@@ -75,6 +75,18 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 		}
 	const int maxCount = (std::max)(1, *std::max_element(counts.begin(), counts.end()));
 
+	// Densite lissee : noyau gaussien, largeur de Silverman (depend de la dispersion et du nombre de tirages).
+	double bandwidth = 0.0;
+	if (style.smooth)
+		{
+		double variance = 0.0;
+		for (const float value : distribution.samples) variance += (value - mean) * (value - mean);
+		const double deviation = std::sqrt(variance / static_cast<double>(distribution.samples.size()));
+		const double quartiles = (distribution.Quantile(0.75) - distribution.Quantile(0.25)) / 1.34;
+		const double spread = quartiles > 0.0 ? (std::min)(deviation, quartiles) : deviation;
+		bandwidth = (std::max)(0.01, 0.9 * spread * std::pow(static_cast<double>(distribution.samples.size()), -0.2));
+		}
+
 	// Cadre.
 	const float fontHeight = ImGui::GetTextLineHeight();
 	const ImVec2 size(380.0f, 150.0f);
@@ -86,8 +98,8 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 	const float bottom = origin.y + size.y - fontHeight - 6.0f;
 	ImDrawList* draw = ImGui::GetWindowDrawList();
 
-	const double xMin = (static_cast<double>(firstBin) - 0.5) * width;
-	const double xMax = (static_cast<double>(lastBin) + 0.5) * width;
+	const double xMin = style.smooth ? (std::max)(0.0, first - 3.0 * bandwidth) : (static_cast<double>(firstBin) - 0.5) * width;
+	const double xMax = style.smooth ? last + 3.0 * bandwidth : (static_cast<double>(lastBin) + 0.5) * width;
 	auto toX = [&](double value) { return left + static_cast<float>((value - xMin) / (std::max)(1e-9, xMax - xMin)) * (right - left); };
 	auto toY = [&](double count) { return bottom - static_cast<float>(count / maxCount) * (bottom - top); };
 
@@ -137,14 +149,36 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 		}
 	draw->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), COLOR_AXIS);
 	draw->AddLine(ImVec2(left, top), ImVec2(left, bottom), COLOR_AXIS);
-	const std::string maxLabel = std::to_string(maxCount);
-	draw->AddText(ImVec2(left - ImGui::CalcTextSize(maxLabel.c_str()).x - 4.0f, top - 2.0f), COLOR_AXIS, maxLabel.c_str());
-	draw->AddText(ImVec2(left - ImGui::CalcTextSize("0").x - 4.0f, bottom - fontHeight + 2.0f), COLOR_AXIS, "0");
+	if (!style.smooth)
+		{
+		const std::string maxLabel = std::to_string(maxCount);
+		draw->AddText(ImVec2(left - ImGui::CalcTextSize(maxLabel.c_str()).x - 4.0f, top - 2.0f), COLOR_AXIS, maxLabel.c_str());
+		draw->AddText(ImVec2(left - ImGui::CalcTextSize("0").x - 4.0f, bottom - fontHeight + 2.0f), COLOR_AXIS, "0");
+		}
 
 	// Barres et courbe.
 	std::vector<ImVec2> curve;
-	curve.reserve(static_cast<std::size_t>(binCount));
-	for (int b = 0; b < binCount; ++b)
+	if (style.smooth)
+		{
+		constexpr int POINTS = 160;
+		std::vector<double> density(POINTS + 1, 0.0);
+		for (int i = 0; i <= POINTS; ++i)
+			for (const float value : distribution.samples)
+				{
+				const double z = (xMin + (xMax - xMin) * i / POINTS - value) / bandwidth;
+				density[static_cast<std::size_t>(i)] += std::exp(-0.5 * z * z);
+				}
+		const double peak = (std::max)(1e-9, *std::max_element(density.begin(), density.end()));
+		for (int i = 0; i <= POINTS; ++i)
+			curve.push_back(ImVec2(left + (right - left) * i / POINTS, bottom - static_cast<float>(density[static_cast<std::size_t>(i)] / peak) * (bottom - top)));
+		for (std::size_t i = 0; i + 1 < curve.size(); ++i)
+			draw->AddQuadFilled(curve[i], curve[i + 1], ImVec2(curve[i + 1].x, bottom), ImVec2(curve[i].x, bottom), COLOR_FILL);
+		// Un trait par tirage : le lissage ne cache pas leur petit nombre.
+		if (distribution.samples.size() <= 200)
+			for (const float value : distribution.samples)
+				if (value >= xMin && value <= xMax) draw->AddLine(ImVec2(toX(value), bottom - 6.0f), ImVec2(toX(value), bottom), COLOR_CURVE);
+		}
+	else for (int b = 0; b < binCount; ++b)
 		{
 		const double center = static_cast<double>(firstBin + b) * width;
 		const float x0 = toX(center - 0.5 * width);
@@ -179,7 +213,7 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 		}
 
 	ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-	std::string footer = (style.valueLabel.empty() ? std::string("Valeur") : style.valueLabel) + " en abscisse, nombre de simulations en ordonnee ("
+	std::string footer = (style.valueLabel.empty() ? std::string("Valeur") : style.valueLabel) + (style.smooth ? " en abscisse, frequence lissee en ordonnee, un trait par tirage (" : " en abscisse, nombre de simulations en ordonnee (")
 		+ std::to_string(distribution.Total()) + " simulations";
 	if (distribution.missing > 0)
 		footer += ", dont " + std::to_string(distribution.missing) + " " + (style.missingLabel.empty() ? std::string("sans valeur") : style.missingLabel)
@@ -200,6 +234,78 @@ void WMPGDistributionTooltip(const WMPGDistribution& distribution, const WMPGDis
 		WMPGDrawDistribution(distribution, style);
 		ImGui::EndTooltip();
 		}
+	}
+
+void WMPGDrawBidCurve(const WMPGBidCurve& curve)
+	{
+	if (!curve.title.empty()) ImGui::TextUnformatted(curve.title.c_str());
+	if (curve.chances.empty()) return;
+
+	const float fontHeight = ImGui::GetTextLineHeight();
+	const ImVec2 size(380.0f, 170.0f);
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const float left = origin.x + ImGui::CalcTextSize("100 %").x + 6.0f;
+	const float right = origin.x + size.x - 12.0f;
+	const float top = origin.y + fontHeight * 0.5f;
+	const float bottom = origin.y + size.y - fontHeight - 6.0f;
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+
+	const int lastBid = curve.firstBid + static_cast<int>(curve.chances.size()) - 1;
+	auto toX = [&](double bid) { return left + static_cast<float>((bid - curve.firstBid) / (std::max)(1, lastBid - curve.firstBid)) * (right - left); };
+	auto toY = [&](double chance) { return bottom - static_cast<float>(chance) * (bottom - top); };
+	auto chanceAt = [&](int bid) { return curve.chances[static_cast<std::size_t>(std::clamp(bid, curve.firstBid, lastBid) - curve.firstBid)]; };
+
+	// Graduations : chances tous les 25 %, mises a pas rond entier.
+	for (int percent = 0; percent <= 100; percent += 25)
+		{
+		const float y = toY(percent / 100.0);
+		draw->AddLine(ImVec2(left, y), ImVec2(right, y), COLOR_GRID);
+		const std::string label = std::to_string(percent) + " %";
+		draw->AddText(ImVec2(left - ImGui::CalcTextSize(label.c_str()).x - 4.0f, y - fontHeight * 0.5f), COLOR_AXIS, label.c_str());
+		}
+	const int tick = (std::max)(1, static_cast<int>(std::ceil(NiceStep((lastBid - curve.firstBid) / 8.0))));
+	for (int bid = (curve.firstBid + tick - 1) / tick * tick; bid <= lastBid; bid += tick)
+		{
+		const float x = toX(bid);
+		draw->AddLine(ImVec2(x, top), ImVec2(x, bottom), COLOR_GRID);
+		const std::string label = std::to_string(bid);
+		draw->AddText(ImVec2(x - ImGui::CalcTextSize(label.c_str()).x * 0.5f, bottom + 3.0f), COLOR_AXIS, label.c_str());
+		}
+	draw->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), COLOR_AXIS);
+	draw->AddLine(ImVec2(left, top), ImVec2(left, bottom), COLOR_AXIS);
+
+	std::vector<ImVec2> points;
+	points.reserve(curve.chances.size());
+	for (std::size_t i = 0; i < curve.chances.size(); ++i)
+		points.push_back(ImVec2(toX(curve.firstBid + static_cast<double>(i)), toY(curve.chances[i])));
+	if (points.size() >= 2) draw->AddPolyline(points.data(), static_cast<int>(points.size()), COLOR_CURVE, ImDrawFlags_None, 2.0f);
+
+	// Reperes : mise conseillee, mise maximale.
+	auto mark = [&](int bid, ImU32 color)
+		{
+		const ImVec2 point(toX(std::clamp(bid, curve.firstBid, lastBid)), toY(chanceAt(bid)));
+		DashedLine(draw, point.x, point.y, bottom, color);
+		draw->AddCircleFilled(point, 4.0f, color);
+		};
+	const bool showMaximum = curve.maximum > curve.bid;
+	if (showMaximum) mark(curve.maximum, COLOR_MEDIAN);
+	mark(curve.bid, COLOR_MEAN);
+
+	ImGui::Dummy(size);
+
+	ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(COLOR_MEAN), "mise %d : %.0f %%", curve.bid, 100.0 * chanceAt(curve.bid));
+	if (showMaximum)
+		{
+		ImGui::SameLine();
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(COLOR_MEDIAN), "  max %d : %.0f %%", curve.maximum, 100.0 * chanceAt(curve.maximum));
+		}
+
+	ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+	ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x);
+	ImGui::TextUnformatted("Mise en abscisse (a partir de la cote), chances de gagner en ordonnee.");
+	if (!curve.explanation.empty()) ImGui::TextUnformatted(curve.explanation.c_str());
+	ImGui::PopTextWrapPos();
+	ImGui::PopStyleColor();
 	}
 
 WMPGDistributionStyle WMPGMatchNoteStyle(const std::string& title)
