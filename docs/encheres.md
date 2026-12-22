@@ -10,6 +10,7 @@ Les réglages se trouvent dans **Formations simulées**. Les tournois gardent le
 | joint.draws | 16 | Marchés communs pour la recherche |
 | joint.validation | 64 | Marchés indépendants pour la validation |
 | joint.passes | 1 | Passes de recherche, jusqu’à 6 |
+| joint.newcomers | 5 | Nouveaux joueurs par poste (hors gardiens) proposés au redéploiement, 0 pour le désactiver |
 | risk.enabled | oui | Arbitrage final et classement selon les résultats de match après enchères |
 | risk.draws | 100 | Marchés du classement, distincts des deux premiers lots |
 | risk.matches | 12 | Nombre de ces marchés rejoués sur le terrain, limité à risk.draws |
@@ -28,6 +29,7 @@ Le solveur choisit les replis parmi les joueurs encore libres au prix de marché
 ## Choix des enchères
 
 1. Les mises individuelles donnent le plan initial. Une passe teste un retrait, un ajout ou une substitution au même poste, puis trois mouvements de prix de 6, 3 et 1 crédits. Les nouveaux joueurs proviennent des replis identifiés lors du calcul de perte. Zéro retire la cible et ne produit aucune enchère. Un joueur retiré reste accessible si personne ne l’achète. Les joueurs déjà possédés sont maintenus.
+   Avant ces mouvements, le redéploiement abandonne une cible (ou aucune) et mise ses crédits, au prix de marché, sur un ou deux nouveaux joueurs jouables, à tout poste. Une mise peu probable a en effet un coût : elle immobilise des crédits du tour 1, alors que les bons joueurs des autres postes sont partis au tour 2. Le coût de chaque abandon et le gain de chaque ajout sont mesurés séparément, les 16 meilleures sommes sont simulées, et la meilleure doit aussi gagner sur un lot distinct de `joint.validation` marchés. Au plus 10 redéploiements. Mesure du 22 décembre 2026 (tour 1, 6 coachs, 400 marchés d'audit) : objectif moyen +7,0 en Ligue 1 (5 formations sur 6 en nette hausse, aucune baisse) et +1,2 en Premier League (11 nettes hausses et 2 nettes baisses sur 20).
 2. Chaque modification doit respecter la cote, le budget, les plafonds, les quotas et la profondeur configurée. Le solveur réévalue les titulaires et les remplaçants après modification. La recherche locale ne garantit pas l’optimum global et peut s’arrêter avant d’avoir retiré toutes les cibles marginales.
 3. Le score du sac à dos sert à la recherche et à une première validation indépendante. Une proposition doit d’abord réduire les échecs de reconstruction ou, à égalité, améliorer le score ajusté. Le solveur conserve la réserve explicite et les plafonds absolus par poste pour les replis. Les parts relatives par poste sont relâchées.
 4. Si risk.enabled est actif, le plan initial et la proposition validée affrontent les mêmes marchés supplémentaires. Les probabilités affichées sont les fréquences observées sur ce lot. Les premières issues du lot sont rejouées en matchs avec une référence par marché en rotation, commune à toutes les stratégies. Les journées et les simulations par match suivent les paramètres gameweeks et simulations. Une issue irréalisable rejouée rapporte zéro.

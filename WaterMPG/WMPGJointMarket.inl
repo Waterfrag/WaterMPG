@@ -150,7 +150,7 @@ WMPGSquadPlan CompleteMarket(const WMPGOptimizerInput& input, WMPGKnapsackSquadO
 WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput& input,
 	WMPGKnapsackSquadOptimizer& generator,
 	double competition, double maxShare, int draws, int validation, int passes,
-	double aversion, const std::function<void()>& cancel)
+	double aversion, const std::vector<std::size_t>& newcomers, const std::function<void()>& cancel)
 	{
 	using namespace WMPGJointBids;
 	const auto& data=input.dataSet;
@@ -200,6 +200,17 @@ WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput&
 		other.market=MarketPrice(data.players[p],input.bids[p]);
 		other.value=input.evaluations[p].score;
 		add(other);
+		}
+	// Joueurs que le redeploiement peut faire entrer.
+	for (const std::size_t p:newcomers)
+		{
+		if (!seen.insert(p).second) continue;
+		WMPGSquadPick other;
+		other.playerIndex=p;
+		other.market=MarketPrice(data.players[p],input.bids[p]);
+		other.value=input.evaluations[p].score;
+		add(other);
+		targets.back().redeploy=true;
 		}
 	auto legal=[&](const Prices& prices)
 		{

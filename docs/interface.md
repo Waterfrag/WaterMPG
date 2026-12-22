@@ -218,7 +218,7 @@ par poste) et le **tableau de l'effectif** :
 | (rôle)             | *Possédé*, *Titulaire* ou *Banc*.                                                                                            |
 | Joueur, Club, Cote | Clic : sélection du joueur.                                                                                                  |
 | Mise               | Mise conseillée ; entre parenthèses la probabilité de remporter le joueur avec cette mise (enchères observées sur MPGStats). |
-| Max                | Mise maximale ; infobulle : prix de marché, perte (en crédits) s'il nous échappe, joueur de repli.                           |
+| Max                | Mise maximale ; infobulle : prix de marché, perte (en crédits) s'il nous échappe, joueur de repli le plus souvent encore libre après le tour.                           |
 | Note, Buts att.    | Comme dans Mercato.                                                                                                          |
 
 ---

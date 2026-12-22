@@ -23,6 +23,7 @@ struct Target
 	int floor, cap;
 	std::vector<double> probabilities;
 	int entry = 0;
+	bool redeploy = false;   // Nouveau joueur propose seulement au redeploiement (credits d'une cible abandonnee).
 	double Chance(int b) const { return b==0 ? 0.0 : probabilities.at(static_cast<std::size_t>(b-floor)); }
 	};
 
@@ -42,6 +43,7 @@ struct Result
 	Score before, proposed;
 	bool accepted = false;
 	int replans = 0;
+	int redeployments = 0;   // Cibles abandonnees au profit de un ou deux nouveaux joueurs.
 	};
 
 struct World
@@ -121,9 +123,61 @@ inline Result Optimize(const std::vector<Target>& targets, const Prices& initial
 	auto training=draw(draws,731391u);
 	auto current=initial;
 	auto incumbent=evaluate(current,training);
+	// Redeploiement : abandonner une cible (ou aucune) et miser ses credits sur un ou deux nouveaux joueurs, a tout
+	// poste. Trop de combinaisons pour tout simuler : le cout de chaque abandon et le gain de chaque ajout sont mesures
+	// separement, puis les meilleures sommes sont simulees. La meilleure doit aussi gagner sur un lot distinct.
+	constexpr int REDEPLOYMENTS=10;
+	constexpr std::size_t SIMULATED=16;
+	std::vector<World> confirmation;
+	auto redeploy = [&]()
+		{
+		const std::size_t none=targets.size();
+		std::vector<std::pair<std::size_t,double>> drops={{none,0.0}}, adds;
+		int spent=0;
+		for (std::size_t i=0; i<targets.size(); ++i)
+			{
+			spent+=current[i];
+			auto proposal=current;
+			if (!current[i] && !targets[i].redeploy) continue;
+			proposal[i]=current[i] ? 0 : targets[i].entry;
+			const double change=evaluate(proposal,training).utility-incumbent.utility;
+			(current[i] ? drops : adds).emplace_back(i,change);
+			}
+		struct Move { double estimate; Prices prices; };
+		std::vector<Move> moves;
+		for (const auto& [from,loss] : drops)
+			for (std::size_t a=0; a<adds.size(); ++a)
+				for (std::size_t b=a; b<adds.size(); ++b)
+					{
+					auto proposal=current;
+					if (from!=none) proposal[from]=0;
+					proposal[adds[a].first]=targets[adds[a].first].entry;
+					proposal[adds[b].first]=targets[adds[b].first].entry;
+					if (!feasible(proposal)) continue;
+					moves.push_back({loss+adds[a].second+(b!=a ? adds[b].second : 0.0),std::move(proposal)});
+					}
+		std::stable_sort(moves.begin(),moves.end(),[](const Move& x,const Move& y){return x.estimate>y.estimate;});
+		if (moves.size()>SIMULATED) moves.resize(SIMULATED);
+		auto best=incumbent;
+		const Prices* chosen=nullptr;
+		for (const auto& move : moves)
+			{
+			const Score score=evaluate(move.prices,training);
+			if (score.Better(best)) { best=score; chosen=&move.prices; }
+			}
+		if (!chosen) return false;
+		if (confirmation.empty()) confirmation=draw(validation,552917u);
+		if (!evaluate(*chosen,confirmation).Better(evaluate(current,confirmation))) return false;
+		current=*chosen;
+		incumbent=best;
+		return true;
+		};
+	const bool canRedeploy=std::any_of(targets.begin(),targets.end(),[](const Target& t){return t.redeploy;});
+
 	for (int pass=0; pass<passes; ++pass)
 		{
 		const auto previous=current;
+		while (canRedeploy && result.redeployments<REDEPLOYMENTS && redeploy()) ++result.redeployments;
 		// Examiner les suppressions meme quand le budget est sature.
 		for (int step : {0,6,3,1})
 			{
@@ -142,7 +196,7 @@ inline Result Optimize(const std::vector<Target>& targets, const Prices& initial
 						if (from<targets.size()) proposal[from]=0;
 						if (to<targets.size())
 							{
-							if (current[to] || (from<targets.size() && targets[to].line!=targets[from].line)) continue;
+							if (current[to] || targets[to].redeploy || (from<targets.size() && targets[to].line!=targets[from].line)) continue;
 							proposal[to]=targets[to].entry;
 							}
 						}
