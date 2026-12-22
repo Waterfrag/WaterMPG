@@ -176,7 +176,7 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 		"Jusqu'a ce tour, un remplacant qui ne joue pas (sous le seuil d'un joueur jouable), pris seulement pour l'effectif minimal, laisse sa place "
 		"a un joueur jouable du meme poste tente a sa cote, si le budget le permet et si l'effectif final y gagne. 0 : desactive.");
 
-	m_parameters.AddFloat("early.preference", "Preference aux joueurs qui partent tot", 0.0, 0.0, 1.0,
+	m_parameters.AddFloat("early.preference", "Preference aux joueurs qui partent tot", 0.2, 0.0, 1.0,
 		"A choisir entre plusieurs cibles, prefere celles qu'un adversaire risque d'acheter a ce tour (taux d'achat MPGStats du tour, parmi les ligues ou le joueur "
 		"est encore libre). Valeur au moment du choix = note x (1 + ce reglage x cette chance). Essaie aussi de remplacer un ou deux remplacants peu disputes "
 		"par un meilleur joueur tente a sa cote. Ni la note affichee, ni les points simules, ni la valeur qui fixe les mises n'en dependent. 0 : desactive.");
