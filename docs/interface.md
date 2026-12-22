@@ -521,6 +521,17 @@ Chargement et analyse tournent en arrière-plan ; les journées apparaissent au 
    la veille de chaque journée (lent la première fois : chargement du détail de tous les joueurs
    du championnat et de l'historique ClubElo, puis cache).
 
+**Espérance et chance.** Quand l'optimiseur a été calculé pour la journée, la compo réelle, celle de
+l'optimiseur et les compos optimales sont aussi évaluées avec ce qu'on savait la veille, sur les
+mêmes matchs simulés contre l'adversaire réel :
+- *espérance* = points attendus avant le match : elle juge la **décision** ;
+- *chance* = points obtenus − espérance : positive si le match a rapporté plus que prévu.
+
+La compo réelle est évaluée telle qu'alignée : titulaires d'origine (avant remplacements), banc,
+remplacements tactiques, capitaine et bonus. Une compo optimale n'a pas de banc : l'optimiseur lui
+ajoute le sien et ses remplacements tactiques. Comme elle est choisie en connaissant les notes, son
+espérance est souvent inférieure à celle de l'optimiseur. « - » : espérance non calculée.
+
 ### 9.1 Fenêtre « Post mortem »
 - **Source** : saisir un *code ligue* (ex. `URXNFKHM`, ou un identifiant `mpg_league_…` /
   `mpg_division_…` / `mpg_tournament_…`) puis **Charger** ou Entrée ; ou **Compétition chargée**
@@ -550,11 +561,14 @@ Chargement et analyse tournent en arrière-plan ; les journées apparaissent au 
   | Score, Pts, Moyenne            | Score recalculé de la compo réelle, points (3/1/0, coloré), moyenne d'équipe.                                                                                                                            |
   | Optimiseur, Pts optim.         | Compo de l'optimiseur : formation, score, moyenne, points ; infobulle : prévision de l'optimiseur la veille (courbe des matchs simulés, résultat réel marqué en rouge, part des simulations en dessous). |
   | Meilleure compo, Pts possibles | Meilleure compo optimale a posteriori.                                                                                                                                                                   |
+  | Esp., Esp. optim., Esp. meilleure | Espérance avant match de la compo réelle, de celle de l'optimiseur et de la meilleure a posteriori (vides sans calcul de l'optimiseur). Infobulle : % V / N / D, buts attendus, points obtenus et chance. |
 
 - **Avertissements** (données incomplètes).
 - **Détail de la journée sélectionnée** sous le tableau : compo réelle, compo optimale et compo
   de l'optimiseur (côte à côte si la place le permet), chacune avec score, explications et les
-  tables d'équipes du match rejoué (mêmes colonnes que *Match en direct*). Pour la compo de
+  tables d'équipes du match rejoué (mêmes colonnes que *Match en direct*). La ligne *Espérance avant
+  match* donne les points attendus, les % V / N / D et la chance ; infobulle : courbe des matchs
+  simulés, résultat réel marqué en rouge. Pour la compo de
   l'optimiseur : prévision, joueurs qu'il considérait indisponibles, et ce qu'ont donné ses
   **remplacements tactiques prévus** (effectué, non déclenché, titulaire sans note, remplaçant
   sans note, remplaçant déjà entré…).
@@ -568,10 +582,11 @@ l'adversaire ; « Rotaldo(s) » signale une formation sans assez de joueurs not�
 
 ### 9.3 Fenêtre « Post mortem - Compos optimales »
 Pour la journée sélectionnée :
-- résumé optimiseur / optimal / compo réelle ;
+- résumé optimiseur / optimal / compo réelle ; ligne *Avant match* : espérance de chacune, et
+  *décision* = espérance de l'optimiseur − espérance de la compo réelle ;
 - **tableau des compos** : compo réelle, compo de l'optimiseur, meilleure compo de chaque
   formation (`*` = la meilleure, *(Rotaldo)* si incomplète) avec score, différence de buts,
-  moyenne, points et titulaires ((C) capitaine, (+1) cible du McDo+). La compo optimale est celle
+  moyenne, points, **Espérance**, **Chance** et titulaires ((C) capitaine, (+1) cible du McDo+). La compo optimale est celle
   qui maximise la différence de buts contre l'adversaire réel, puis la moyenne d'équipe. Clic :
   détail dans *Post mortem - Match* ;
 - **contre chaque coach de la journée** : chaque compo jouée contre la compo finale de chaque
@@ -584,6 +599,9 @@ Bilan sur toutes les journées analysées.
   de chaque coach (moyenne par journée) ; décoché : seulement contre l'adversaire réel.
 - Résumé : sur les journées où l'optimiseur a été calculé, points de l'optimiseur, de la compo
   réelle et de l'optimal a posteriori (et pourcentage de l'optimal), écart à l'optimal par match.
+- *Avant match* : espérance moyenne par match des trois compos, *décision* (positive : l'optimiseur
+  avait la meilleure compo sur le papier) et *chance* de l'optimiseur et de la compo réelle. Toujours
+  contre l'adversaire réel, et seulement sur les journées où les trois espérances sont connues.
 - Tableau : compo réelle, compo de l'optimiseur, meilleure formation a posteriori (choisie
   journée par journée), puis chaque formation fixe (`*` = formation fixe qui aurait rapporté le
   plus). Colonnes : journées, points par match, total, % V / N / D, buts pour / contre par match,
