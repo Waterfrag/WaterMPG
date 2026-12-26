@@ -27,6 +27,14 @@ int main()
 		last=p;
 		}
 
+	// Loin des paliers : (1 - r + r F(b))^((N-1)/N).
+	sample.quantiles={{0,20},{1,60}};
+	sample.buyRate={0.6,0.2,0};
+	market.samples[1]=market.samples[3]=sample;
+	for (int b=25;b<60;b+=5)
+		for (int n:{6,8,10})
+			assert(std::abs(market.WinProbability(b,1,n)-std::pow(0.4+0.6*(b-20)/40.0,(n-1.0)/n))<1e-3);
+
 	// Les prix historiques inferieurs au plancher deviennent des egalites.
 	sample.quantiles={{0,5},{1,15}};
 	sample.buyRate={1,0,0};

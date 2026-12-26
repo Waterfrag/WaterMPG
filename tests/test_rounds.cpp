@@ -28,6 +28,25 @@ int main()
 		bids[i].target=bids[i].maximum=10;
 		}
 	WMPGOptimizerInput input{data,eval,bids,available};
+	// Tour 1 : les offres suivent la formule (1 - r + r F(b))^((N-1)/N), sans seconde contrainte de budget.
+	for (const auto& w:DrawMarkets(input,1,100,123))
+		assert(std::count(w.available.begin(),w.available.end(),false)==20);
+	for (auto& p:data.players) { p.auctionMarket->samples[0].buyRate={0.8,0,0}; p.auctionMarket->samples[0].quantiles={{0,10},{1,30}}; }
+	data.league.budget=40;
+	{
+	const auto drawn=DrawMarkets(input,1,1000,123);
+	for (int b:{10,15,20,25})
+		{
+		double wins=0;
+		for (const auto& w:drawn) for (std::size_t p=0;p<20;++p) wins+=w.Wins(p,b);
+		assert(std::abs(wins/20000-data.players[0].auctionMarket->WinProbability(b,1,2,10))<0.015);
+		}
+	}
+	// Tour 2 avec soldes adverses connus : les credits sont reserves offre apres offre.
+	data.league.budget=10;
+	data.mercato.turn=2;
+	data.mercato.opponentBudgets={10};
+	for (auto& p:data.players) { p.auctionMarket->samples[0].buyRate={0,1,0}; p.auctionMarket->samples[0].quantiles={{0,3},{1,6}}; }
 	auto worlds=DrawMarkets(input,1,100,123);
 	for (const auto& w:worlds)
 		{
@@ -36,6 +55,8 @@ int main()
 		assert(std::count(w.available.begin(),w.available.end(),false)==1);
 		}
 	// Un attaquant est dispute uniquement au tour de repli.
+	data.mercato.turn=1;
+	data.mercato.opponentBudgets.clear();
 	data.league.budget=data.mercato.remainingBudget=180;
 	for (auto& p:data.players) p.auctionMarket->samples[0].buyRate={0,1,0};
 	auto w=DrawMarkets(input,1,1,1).front();

@@ -37,6 +37,10 @@ std::vector<AuctionWorld> DrawMarkets(const WMPGOptimizerInput& input, double co
 		if (static_cast<int>(data.mercato.opponentBudgets.size())==n-1) w.residual=data.mercato.opponentBudgets;
 		else w.residual.assign(n-1,turn==1 ? data.league.budget : data.mercato.remainingBudget);
 		}
+	// Les taux et prix observes integrent deja le budget des coachs : supprimer en plus les offres qui depassent le solde
+	// cumule compterait le budget deux fois et surestimerait nos chances. Seuls des soldes reels, en cours de mercato,
+	// apportent une information nouvelle.
+	const bool reserve=turn>1 && static_cast<int>(data.mercato.opponentBudgets.size())==n-1;
 	std::vector<int> strata(count);
 	std::iota(strata.begin(),strata.end(),0);
 	for (std::size_t p=0;p<size;++p)
@@ -84,7 +88,7 @@ std::vector<AuctionWorld> DrawMarkets(const WMPGOptimizerInput& input, double co
 			const auto p=offer.player;
 			const int c=offer.coach;
 			if (reserved[c]<offer.price) continue;
-			reserved[c]-=offer.price;
+			if (reserve) reserved[c]-=offer.price;
 			if (offer.price<w.paid[p] || (offer.price==w.paid[p] && priority[c]<priority[w.owner[p]])) continue;
 			w.owner[p]=c;
 			w.paid[p]=offer.price;

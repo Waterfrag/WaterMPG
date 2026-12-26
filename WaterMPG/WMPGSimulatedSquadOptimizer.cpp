@@ -1358,7 +1358,6 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	// Arbitrage direct sur les points des effectifs reconstruits. Ne pas extrapoler
 	// une pente unique depuis une autre formation ou depuis le seul effectif ideal.
 	std::vector<std::string> riskNotes;
-	std::vector<AuctionWorld> riskWorlds;   // Marches de l'arbitrage, gardes pour les courbes de chances.
 	if (assessRisk)
 		{
 		const int draws=m_parameters.GetInt("risk.draws");
@@ -1368,8 +1367,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		const int matchSimulations=m_parameters.GetInt("risk.simulations");
 		const int scenarioSlots=std::max(1,4096/(2*matchSimulations));
 		const double aversion=m_parameters.Get("risk.aversion");
-		riskWorlds=DrawMarkets(input,competition,draws,20261215u);
-		const auto& worlds=riskWorlds;
+		const std::vector<AuctionWorld> worlds=DrawMarkets(input,competition,draws,20261215u);
 		auto sharedCompletion=m_generator;
 		{
 		auto& config=sharedCompletion.GetParameters();
@@ -1606,7 +1604,8 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		}
 
 	// --- Chances de gagner selon la mise (infobulle) ----------------------------------------------------------
-	// Memes marches que la chance affichee, sinon meme modele : la courbe passe par la mise conseillee. Elle va de la
+	// Formule fermee (1 - r + r F(b))^((N-1)/N), egalites partagees, et non la frequence sur les marches simules (bruitee,
+	// et relevee par les budgets adverses). La chance affichee est lue sur cette courbe. Elle va de la
 	// cote a la mise qui gagne presque toujours (10 credits au moins), et au moins jusqu'a la mise maximale.
 	if (useShortlist && optimalBids)
 		for (Candidate& candidate : candidates)
@@ -1619,9 +1618,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				const WMPGAuctionMarket market = player.auctionMarket && player.auctionMarket->Select(coachCount) ? *player.auctionMarket : SyntheticMarket(floor, pick.market);
 				auto chance = [&](int bid)
 					{
-					if (riskWorlds.empty())
-						return std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, std::max(1, dataSet.mercato.turn), coachCount, floor)), 0.0, 1.0);
-					return double(std::count_if(riskWorlds.begin(), riskWorlds.end(), [&](const AuctionWorld& w) { return w.Wins(pick.playerIndex, bid); })) / riskWorlds.size();
+					return std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, std::max(1, dataSet.mercato.turn), coachCount, floor)), 0.0, 1.0);
 					};
 				const int shown = std::max(pick.price, pick.maximum);
 				const int last = std::max(shown, dataSet.mercato.remainingBudget);

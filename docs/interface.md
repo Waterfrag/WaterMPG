@@ -219,7 +219,7 @@ par poste) et le **tableau de l'effectif** :
 | Poste              |                                                                                                                              |
 | (rôle)             | *Possédé*, *Titulaire* ou *Banc*.                                                                                            |
 | Joueur, Club, Cote | Clic : sélection du joueur.                                                                                                  |
-| Mise               | Mise conseillée ; entre parenthèses la probabilité de remporter le joueur avec cette mise (enchères observées sur MPGStats). Infobulle : courbe des chances de gagner (ordonnée) selon la mise (abscisse, à partir de la cote), avec la mise conseillée et la mise maximale. Elle vient des mêmes marchés simulés que la probabilité affichée. |
+| Mise               | Mise conseillée ; entre parenthèses la probabilité de remporter le joueur avec cette mise (enchères observées sur MPGStats). Infobulle : courbe des chances de gagner (ordonnée) selon la mise (abscisse, à partir de la cote), avec la mise conseillée et la mise maximale. Courbe et probabilité affichée suivent la même formule, `(1 - r + r × F(b))^((N - 1) / N)` avec partage des égalités (voir encheres.md), et non les marchés simulés. |
 | Max                | Mise maximale ; infobulle : prix de marché, perte (en crédits) s'il nous échappe, joueur de repli le plus souvent encore libre après le tour.                           |
 | Note, Buts att.    | Comme dans Mercato.                                                                                                          |
 
