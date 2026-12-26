@@ -720,6 +720,15 @@ namespace
 		std::vector<int> players;       // Index dans match.players.
 		};
 
+	// Remplacement live possible (LineupBuilder::LiveCandidates).
+	struct LiveCandidate
+		{
+		int slot = 0, starter = -1, sub = -1;
+		double threshold = 0.0;     // 0 : seulement si le titulaire est absent.
+		long long deadline = 0;     // Coup d'envoi du remplacant (minutes).
+		double gain = 0.0;          // Points de note gagnes en moyenne (estimation).
+		};
+
 	// Construction heuristique des feuilles de match (sans simulation) a partir des previsions.
 	// Les joueurs sont des index dans les previsions (= index dans le WMPGMatch de simulation).
 	// Score() d'un joueur = P(jouer) x note attendue + (1 - P(jouer)) x replacementRating.
@@ -732,6 +741,7 @@ namespace
 				}
 
 			const WMPGLineupForecast& F(int player) const { return m_forecasts[player]; }
+			const std::vector<WMPGLineupForecast>& Forecasts() const { return m_forecasts; }
 
 			// Le moteur teste note < seuil apres arrondi au demi-point.
 			// La derniere note admise est seuil - 0,5 (borne brute exclue = seuil - 0,25).
@@ -908,6 +918,51 @@ namespace
 						sheet.tacticalSubs.push_back(candidate.sub);
 				}
 
+			// Remplacements live possibles d'une feuille : pour chaque titulaire de champ, un remplacant et un second
+			// choix, pris dans tout l'effectif (meme poste, ou poste inferieur avec le malus de poste). Le remplacant
+			// doit debuter son match apres le titulaire (en meme temps : absence seule) ; la note du titulaire n'est
+			// connue que LIVE_MATCH_MINUTES apres son coup d'envoi. Seuil calcule comme pour les remplacements tactiques.
+			// Paires choisies par gain estime decroissant, chacun une fois ; le second choix peut etre partage.
+			std::vector<LiveCandidate> LiveCandidates(const Squad& squad, const WMPGTeamSheet& sheet) const
+				{
+				constexpr long long LIVE_MATCH_MINUTES = 120;
+				std::vector<LiveCandidate> pairs;
+				for (int slot = 1; slot < 11; ++slot)
+					{
+					const int starter = sheet.starters[slot];
+					if (starter < 0) continue;
+					const WMPGLineupForecast& s = F(starter);
+					const auto starterKickoff = WMPGKickoffMinutes(s.kickoff);
+					for (int player : squad.players)
+						{
+						const WMPGLineupForecast& r = F(player);
+						const int step = Line(s.position) - Line(r.position);
+						if (step < 0 || Line(r.position) == 0 || r.playProbability < m_settings.minSubPlayProbability
+							|| std::find(sheet.starters.begin(), sheet.starters.end(), player) != sheet.starters.end()) continue;
+						const auto kickoff = WMPGKickoffMinutes(r.kickoff);
+						// Titulaire sans match cette journee : absence connue d'avance.
+						if (!kickoff || (s.fixture >= 0 && (!starterKickoff || *starterKickoff > *kickoff))) continue;
+
+						const double penalty = step * m_rules.positionStepPenalty;
+						const double lost = LostBonus(sheet, starter) + penalty;
+						LiveCandidate pair{ slot, starter, player, 0.0, *kickoff, 0.0 };
+						pair.gain = (1.0 - s.playProbability) * r.playProbability * std::max(0.0, r.meanRating - penalty - m_rules.rotaldoRating);
+						if (starterKickoff && *starterKickoff + LIVE_MATCH_MINUTES <= *kickoff)
+							{
+							const double threshold = std::clamp(CeilHalf(r.meanRating - m_settings.subMargin - lost), 3.0, 7.0);
+							if (threshold >= 4.0)
+								{
+								pair.threshold = threshold;
+								pair.gain += TacticalGain(s, r, threshold, lost);
+								}
+							}
+						if (pair.gain > 0.005) pairs.push_back(pair);
+						}
+					}
+				std::stable_sort(pairs.begin(), pairs.end(), [](const LiveCandidate& a, const LiveCandidate& b) { return a.gain > b.gain; });
+				return pairs;
+				}
+
 			WMPGTeamSheet BuildBest(const Squad& squad, const std::string& composition) const
 				{
 				WMPGComposition counts;
@@ -936,6 +991,47 @@ namespace
 	// Un scenario : note et buts de chaque joueur (index des previsions = index de WMPGMatch::players).
 #include "WMPGScenario.inl"
 #include "WMPGScenarioBank.inl"
+
+	// Consignes de remplacements live, prises par le coach juste avant le coup d'envoi de chaque remplacant.
+	struct LivePolicy
+		{
+		struct Rule
+			{
+			int slot = 0;               // Case du titulaire.
+			int starter = -1, sub = -1;
+			double threshold = 0.0;     // 0 : seulement si le titulaire est absent.
+			bool fallback = false;
+			long long deadline = 0;     // Coup d'envoi du remplacant (minutes).
+			double gain = 0.0;          // Estimation, pour le choix des paires.
+			};
+		std::vector<Rule> rules;        // Dans l'ordre d'application.
+
+		// Hypothese : les compos officielles sont connues au moment de decider. Un absent (titulaire deja en
+		// jeu ou remplacant) est donc connu ; la note du titulaire ne l'est que si son match est fini (threshold > 0).
+		// Un buteur n'est jamais sorti. Gardien : remplace d'office par le second s'il ne joue pas, comme en
+		// mode tactique (regles MPG).
+		void Apply(const Scenario& scenario, const std::vector<WMPGMatchPlayer>& players, WMPGTeamSheet& sheet, std::vector<char>* applied) const
+			{
+			sheet.liveSubstitutes = true;
+			sheet.tacticalSubs.clear();
+			sheet.liveSubs.clear();
+			auto absent = [&](int player) { return player < 0 || scenario.ratings[player] < 0.0f; };
+
+			if (absent(sheet.starters[0]))
+				for (int player : sheet.bench)
+					if (players[player].position == WMPGPlayerPosition::Goalkeeper && !absent(player)) { sheet.starters[0] = player; break; }
+
+			for (std::size_t r = 0; r < rules.size(); ++r)
+				{
+				const Rule& rule = rules[r];
+				if (absent(rule.sub)) continue;
+				if (std::any_of(sheet.liveSubs.begin(), sheet.liveSubs.end(), [&](const WMPGLiveSub& done) { return done.slot == rule.slot || done.sub == rule.sub; })) continue;
+				if (!absent(rule.starter) && (scenario.goals[rule.starter] > 0 || !(scenario.ratings[rule.starter] < rule.threshold))) continue;
+				sheet.liveSubs.push_back({ rule.slot, rule.sub, rule.starter });
+				if (applied) (*applied)[r] = 1;
+				}
+			}
+		};
 
 	class Simulator
 		{
@@ -976,7 +1072,8 @@ namespace
 			// Les identifiants d'equipe du WMPGMatch sont conserves. Scenarios joues en parallele par blocs
 			// fixes (chaque bloc a sa copie du match) ; les resultats sont additionnes ensuite dans l'ordre des
 			// scenarios : resultat identique au calcul sequentiel, quel que soit le nombre de threads.
-			WMPGLineupEvaluation Evaluate(const WMPGTeamSheet& mine, const WMPGTeamSheet& opponent, std::vector<double>* sample = nullptr)
+			WMPGLineupEvaluation Evaluate(const WMPGTeamSheet& mine, const WMPGTeamSheet& opponent, std::vector<double>* sample = nullptr,
+				const LivePolicy* live = nullptr, std::vector<double>* liveShares = nullptr)
 				{
 				WMPGTeamSheet& mySheet = m_myHome ? m_match.home : m_match.away;
 				WMPGTeamSheet& theirSheet = m_myHome ? m_match.away : m_match.home;
@@ -993,6 +1090,7 @@ namespace
 
 				struct Outcome { int raw = 0, myScore = 0, theirScore = 0, myReal = 0, myMpg = 0, theirReal = 0, theirMpg = 0; float note = 0.0f; };
 				std::vector<Outcome> outcomes(m_scenarios.size());
+				std::vector<std::vector<char>> applied(live && liveShares ? m_scenarios.size() : 0, std::vector<char>(live ? live->rules.size() : 0));
 				auto play = [&](std::size_t begin, std::size_t end)
 					{
 					WMPGMatch match = m_match;
@@ -1022,6 +1120,12 @@ namespace
 								player.rating = scenario.ratings[i];
 								player.goals = scenario.goals[i];
 								}
+							}
+						if (live)
+							{
+							WMPGTeamSheet& my = m_myHome ? match.home : match.away;
+							my = m_myHome ? m_match.home : m_match.away;
+							live->Apply(scenario, match.players, my, applied.empty() ? nullptr : &applied[s]);
 							}
 						m_engine.Play(match, false, result);
 						const WMPGTeamResult& my = m_myHome ? result.home : result.away;
@@ -1053,6 +1157,14 @@ namespace
 					for (std::size_t t = 1; t < workers; ++t) tasks.push_back(std::async(std::launch::async, work));
 					work();
 					for (auto& task : tasks) task.get();
+					}
+
+				if (live && liveShares)
+					{
+					liveShares->assign(live->rules.size(), 0.0);
+					for (const auto& row : applied)
+						for (std::size_t r = 0; r < row.size(); ++r)
+							(*liveShares)[r] += row[r] / static_cast<double>(m_scenarios.size());
 					}
 
 				std::vector<float> notes;
@@ -1169,6 +1281,169 @@ namespace
 			describe("sans rempl. tactiques", noSubs, rules);
 			simulator.SetRules(rules);
 			}
+		}
+
+	// Consignes de remplacements live d'une feuille (paires de LiveCandidates), dans l'ordre d'application.
+	LivePolicy BuildLivePolicy(const Squad& squad, const LineupBuilder& builder, const WMPGTeamSheet& sheet)
+		{
+		const std::vector<LiveCandidate> pairs = builder.LiveCandidates(squad, sheet);
+		LivePolicy policy;
+		auto add = [&](const LiveCandidate& pair, bool fallback)
+			{
+			policy.rules.push_back({ pair.slot, pair.starter, pair.sub, pair.threshold, fallback, pair.deadline, pair.gain });
+			};
+
+		std::map<int, LiveCandidate> first;     // Par case.
+		std::set<int> subs;
+		for (const LiveCandidate& pair : pairs)
+			if (!first.count(pair.slot) && subs.insert(pair.sub).second)
+				{
+				first[pair.slot] = pair;
+				add(pair, false);
+				}
+		// Second choix : pas avant le premier (dont l'absence n'est connue qu'a son coup d'envoi).
+		std::set<int> second;
+		for (const LiveCandidate& pair : pairs)
+			if (const auto main = first.find(pair.slot); !second.count(pair.slot)
+				&& (main == first.end() || (pair.sub != main->second.sub && pair.deadline >= main->second.deadline)))
+				{
+				second.insert(pair.slot);
+				add(pair, true);
+				}
+
+		std::stable_sort(policy.rules.begin(), policy.rules.end(), [](const LivePolicy::Rule& a, const LivePolicy::Rule& b)
+			{
+			if (a.deadline != b.deadline) return a.deadline < b.deadline;
+			if (a.fallback != b.fallback) return !a.fallback;
+			return a.gain > b.gain;
+			});
+		return policy;
+		}
+
+	// Remplacements live d'une feuille (titulaires, capitaine et bonus inchanges), compares au mode tactique sur
+	// les memes scenarios. sample : points en live, par scenario.
+	WMPGLiveSubPlan PlanLiveSubs(const WMPGMatch& match, const Squad& squad, const LineupBuilder& builder, Simulator& simulator,
+		const WMPGTeamSheet& sheet, const WMPGTeamSheet& opponentSheet, std::vector<double>* sample = nullptr)
+		{
+		LivePolicy policy = BuildLivePolicy(squad, builder, sheet);
+		WMPGLiveSubPlan plan;
+		std::vector<double> shares;
+		plan.tactical = simulator.Evaluate(sheet, opponentSheet);
+		plan.evaluation = simulator.Evaluate(sheet, opponentSheet, nullptr, &policy, &shares);
+		std::set<int> covered;
+		for (const LivePolicy::Rule& rule : policy.rules) covered.insert(rule.slot);
+
+		// Consignes presque jamais utilisees : retirees (liste lisible), puis plan reevalue tel qu'affiche.
+		constexpr double MIN_SHARE = 0.02;
+		std::vector<LivePolicy::Rule> kept;
+		for (std::size_t r = 0; r < policy.rules.size(); ++r)
+			if (shares[r] >= MIN_SHARE)
+				{
+				kept.push_back(policy.rules[r]);
+				kept.back().fallback = std::any_of(kept.begin(), kept.end() - 1, [&](const LivePolicy::Rule& rule) { return rule.slot == kept.back().slot; });
+				}
+		if (kept.size() < policy.rules.size())
+			{
+			policy.rules = std::move(kept);
+			plan.evaluation = simulator.Evaluate(sheet, opponentSheet, nullptr, &policy, &shares);
+			}
+		if (sample)
+			{
+			sample->clear();
+			simulator.Evaluate(sheet, opponentSheet, sample, &policy);
+			}
+
+		for (std::size_t r = 0; r < policy.rules.size(); ++r)
+			{
+			const LivePolicy::Rule& rule = policy.rules[r];
+			plan.rules.push_back({ match.players[rule.starter].id, match.players[rule.sub].id, builder.F(rule.sub).kickoff, rule.threshold, rule.fallback, shares[r] });
+			}
+		for (int slot = 1; slot < 11; ++slot)
+			if (const int starter = sheet.starters[slot]; starter >= 0 && builder.F(starter).playProbability < 0.95
+				&& !covered.count(slot))
+				plan.uncovered.push_back(match.players[starter].id);
+		return plan;
+		}
+
+	// Titulaires pour le mode live : recherche locale evaluee en live (un titulaire qui joue tot, couvert par un
+	// remplacant qui joue tard, vaut plus qu'en mode tactique). Depart : la meilleure feuille de 'starts' en live
+	// (toutes de la meme formation). Echanges titulaire / non titulaire de la meme ligne, puis capitaine. Bonus des feuilles de
+	// depart conserve ; la cible du McDo+ est rechoisie si elle n'est plus titulaire.
+	WMPGTeamSheet SearchLiveLineup(const Squad& squad, const LineupBuilder& builder, Simulator& simulator, const Settings& settings,
+		bool captainAvailable, const std::vector<WMPGTeamSheet>& starts, const WMPGTeamSheet& opponentSheet)
+		{
+		constexpr double MIN_PLAY = 0.3;        // Comme les alternatives de la recherche tactique.
+
+		auto points = [&](const WMPGTeamSheet& sheet)
+			{
+			const LivePolicy policy = BuildLivePolicy(squad, builder, sheet);
+			return simulator.Evaluate(sheet, opponentSheet, nullptr, &policy).expectedPoints;
+			};
+		auto isStarter = [](const WMPGTeamSheet& sheet, int player) { return std::find(sheet.starters.begin(), sheet.starters.end(), player) != sheet.starters.end(); };
+		auto fixTarget = [&](WMPGTeamSheet& sheet)
+			{
+			if (sheet.bonus != WMPGBonus::BoostOnePlayer || (isStarter(sheet, sheet.bonusTarget) && sheet.bonusTarget != sheet.captain)) return;
+			sheet.bonusTarget = -1;
+			for (int s = 1; s < 11; ++s)
+				if (const int player = sheet.starters[s]; player >= 0 && player != sheet.captain
+					&& (sheet.bonusTarget < 0 || builder.F(player).Score() > builder.F(sheet.bonusTarget).Score()))
+					sheet.bonusTarget = player;
+			};
+
+		struct { WMPGTeamSheet sheet; double points = -1.0; } best;
+		for (WMPGTeamSheet start : starts)
+			{
+			fixTarget(start);
+			if (const double value = points(start); value > best.points) { best.sheet = std::move(start); best.points = value; }
+			}
+
+		auto attempt = [&](WMPGTeamSheet sheet, double required)
+			{
+			fixTarget(sheet);
+			const double value = points(sheet);
+			if (value <= best.points + required) return false;
+			best.sheet = std::move(sheet);
+			best.points = value;
+			return true;
+			};
+
+		for (int pass = 0; pass < settings.searchPasses; ++pass)
+			{
+			bool improved = false;
+			for (int slot = 0; slot < 11; ++slot)
+				for (int player : squad.players)
+					{
+					if (simulator.Cancelled()) return best.sheet;
+					const int outgoing = best.sheet.starters[slot];
+					if (outgoing < 0 || isStarter(best.sheet, player) || builder.F(player).position != builder.F(outgoing).position
+						|| builder.F(player).playProbability < MIN_PLAY) continue;
+
+					WMPGTeamSheet sheet = best.sheet;
+					sheet.starters[slot] = player;
+					std::replace(sheet.bench.begin(), sheet.bench.end(), player, outgoing);     // Seul le gardien du banc compte en live.
+					if (sheet.captain == outgoing) sheet.captain = player;
+					improved = attempt(std::move(sheet), settings.searchMinGain) || improved;
+					}
+			if (!improved) break;
+			}
+
+		if (captainAvailable)
+			for (int slot = 1; slot < 11; ++slot)
+				{
+				if (simulator.Cancelled()) return best.sheet;
+				const int player = best.sheet.starters[slot];
+				if (player < 0 || player == best.sheet.captain) continue;
+				WMPGTeamSheet sheet = best.sheet;
+				sheet.captain = player;
+				attempt(std::move(sheet), 1e-9);
+				}
+
+		// Banc et remplacants dans l'ordre habituel (tout l'effectif reste disponible en live).
+		WMPGTeamSheet sheet = builder.Build(squad, best.sheet.composition, StartersByLine(best.sheet, builder.Forecasts()));
+		sheet.captain = best.sheet.captain;
+		sheet.bonus = best.sheet.bonus;
+		sheet.bonusTarget = best.sheet.bonusTarget;
+		return sheet;
 		}
 
 	// Impact de chaque joueur de notre effectif (explications), mesure par simulation sur la compo retenue
@@ -1397,7 +1672,12 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 			const int index = match.AddPlayer(player);
 			if (index == static_cast<int>(plan.forecasts.size()))
+				{
 				plan.forecasts.push_back(settings.universe ? universe.Find(id) : forecaster.Forecast(*profile));
+				for (const WMPGFixture& fixture : input.dataSet.fixtures)
+					if (fixture.gameweek == day.realGameweek && (fixture.homeClubId == player.clubId || fixture.awayClubId == player.clubId))
+						plan.forecasts.back().kickoff = fixture.date;
+				}
 			squad.players.push_back(index);
 			}
 		};
@@ -1860,6 +2140,63 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		}
 	plan.lineup = WMPGToLineupIds(match, recommendedSheet);
 	plan.evaluation = recommendedEvaluation;
+
+	// --- Remplacements live (ligues qui les autorisent) ---
+	if (day.liveSubstitutesAvailable && !input.quick && !input.lineupOnly)
+		{
+		// Titulaires pour le live, par formation : cherches sur le lot de la recherche, avec le bonus recommande
+		// (le bonus 4-2-4 impose sa formation : elle seule est proposee).
+		std::map<std::string, std::vector<WMPGTeamSheet>> starts;
+		starts[recommendedSheet.composition].push_back(recommendedSheet);
+		if (recommendedSheet.bonus != WMPGBonus::FourStrikers)
+			for (WMPGTeamSheet sheet : refinedSheets)
+				{
+				sheet.bonus = recommendedSheet.bonus;
+				sheet.bonusTarget = recommendedSheet.bonusTarget;
+				starts[sheet.composition].push_back(sheet);
+				}
+		std::vector<WMPGTeamSheet> liveSheets;
+		for (const auto& [composition, sheets] : starts)
+			{
+			liveSheets.push_back(SearchLiveLineup(mySquad, builder, simulator, settings, day.captainAvailable, sheets, opponentSheet));
+			if (simulator.Cancelled()) return plan;
+			}
+
+		// Mesures affichees : lot independant, deux fois plus grand (la recherche favorise ce qui a eu de la chance sur le sien).
+		Settings fresh = settings;
+		fresh.simulations = 2 * settings.simulations;
+		fresh.seed += 1500007;
+		fresh.latentSeed ^= 0x2c9277b5u;
+		Simulator check(match, day.home, fresh.simulations, plan.forecasts, forecaster.GetFixtures(), fresh, input.cancelRequested, input.threads);
+		if (day.tournament) check.SetDrawPoints(1.5);
+		check.Opponents(OpponentDraws(day, fresh, builder, opponentSquad, opponentSheet,
+			builder.BuildBest(mySquad, "343"), plan.forecasts, fresh.simulations));
+
+		plan.live = PlanLiveSubs(match, mySquad, builder, check, recommendedSheet, opponentSheet);
+		for (WMPGLineupCompositionOption& option : plan.compositions)
+			if (option.lineup)
+				option.live = PlanLiveSubs(match, mySquad, builder, check, WMPGToTeamSheet(*option.lineup, match), opponentSheet);
+
+		std::vector<double> tacticalSample;
+		const WMPGLineupEvaluation tactical = check.Evaluate(recommendedSheet, opponentSheet, &tacticalSample);
+		std::vector<WMPGLiveLineup> liveLineups;
+		for (const WMPGTeamSheet& sheet : liveSheets)
+			{
+			WMPGLiveLineup live;
+			std::vector<double> sample;
+			live.live = PlanLiveSubs(match, mySquad, builder, check, sheet, opponentSheet, &sample);
+			if (check.Cancelled()) return plan;
+			live.recommended = tactical;
+			live.lineup = WMPGToLineupIds(match, sheet);
+			live.lineup.tacticalSubs.clear();
+			const auto difference = Paired(sample, tacticalSample);
+			live.gain = difference.mean;
+			live.margin = difference.halfWidth;
+			liveLineups.push_back(std::move(live));
+			}
+		std::stable_sort(liveLineups.begin(), liveLineups.end(), [](const WMPGLiveLineup& a, const WMPGLiveLineup& b) { return a.gain > b.gain; });
+		plan.liveLineups = std::move(liveLineups);
+		}
 
 	// Compo choisie parmi des dizaines sur peu de scenarios : ses points sur ces memes scenarios sont surestimes.
 	if (input.quick && input.checkScenarios > 0)

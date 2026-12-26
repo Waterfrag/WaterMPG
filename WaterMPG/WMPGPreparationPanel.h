@@ -39,10 +39,17 @@ class WMPGPreparationPanel : public Water::WUIPanel
 		void DrawRecommendation(const WMPGMatchDay& day);
 		void DrawLineupTable(const char* id, const WMPGLineupIds& lineup, bool bench);
 		void DrawSubs(const WMPGLineupIds& lineup);
+		void DrawLiveSubs(const WMPGMatchDay& day);
+		void DrawLiveComparison();
 		void DrawBonuses();
 		void DrawCompositions();
 		void DrawCompositionSelector();
+		static constexpr const char* LIVE_SELECTION = "live:";   // Suivi de la formation.
+		const WMPGLiveLineup* SelectedLive() const;         // Compo pour le mode live affichee (nullptr : compo tactique).
+		bool IsLiveSelected() const { return SelectedLive() != nullptr; }
 		const WMPGLineupIds& SelectedLineup() const;
+		const WMPGLiveSubPlan* SelectedLiveSubs() const;    // Remplacements live de SelectedLineup (nullptr : ligue sans live).
+		std::string LiveSubText(const WMPGLiveSubRule& rule) const;
 		void DrawForecasts(const char* id, int first, int last, bool withImpact);
 		void DrawImpactCell(const WMPGLineupPlayerImpact* impact);
 		void DrawExplanation(const std::string& playerId);
@@ -56,5 +63,5 @@ class WMPGPreparationPanel : public Water::WUIPanel
 		std::shared_ptr<std::atomic<bool>> m_cancel;
 		std::future<WMPGLineupPlan> m_future;
 		std::optional<WMPGLineupPlan> m_plan;
-		std::string m_selectedComposition;   // Formation affichee (vide : la recommandee).
+		std::string m_selectedComposition;   // Formation affichee (vide : la recommandee ; LIVE_SELECTION + formation : mode live).
 	};

@@ -137,6 +137,12 @@ std::string WMPGPreparationPanel::LineupText(const WMPGMatchDay& day, const WMPG
 		text += "Remplacement : " + PlayerName(sub.sub) + " remplace " + PlayerName(sub.starter) + " si sa note est inferieure a " + threshold + "\n";
 		}
 
+	if (const WMPGLiveSubPlan* live = m_plan ? SelectedLiveSubs() : nullptr; live && !live->rules.empty())
+		{
+		text += IsLiveSelected() ? "Mode live, remplacements :\n" : "En mode live, a la place des remplacements tactiques :\n";
+		for (const WMPGLiveSubRule& rule : live->rules) text += "  " + LiveSubText(rule) + "\n";
+		}
+
 	if (lineup.bonus != WMPGBonus::None)
 		text += std::string("Bonus : ") + WMPGBonusName(lineup.bonus) + (lineup.bonusTarget.empty() ? "" : " sur " + PlayerName(lineup.bonusTarget)) + "\n";
 
@@ -267,6 +273,7 @@ void WMPGPreparationPanel::DrawRecommendation(const WMPGMatchDay& day)
 		ImGui::TextDisabled("sans bonus");
 
 	DrawEvaluation(plan.evaluation, IsKnockout());
+	if (!plan.liveLineups.empty()) DrawLiveComparison();
 
 	if (plan.savedEvaluation && day.savedLineup)
 		{
@@ -315,7 +322,8 @@ void WMPGPreparationPanel::DrawRecommendation(const WMPGMatchDay& day)
 			ImGui::TextUnformatted("Banc");
 			DrawLineupTable("##Bench", lineup, true);
 			ImGui::Spacing();
-			DrawSubs(lineup);
+			if (!IsLiveSelected()) DrawSubs(lineup);
+			DrawLiveSubs(day);
 			ImGui::EndTabItem();
 			}
 
@@ -472,6 +480,101 @@ void WMPGPreparationPanel::DrawSubs(const WMPGLineupIds& lineup)
 		ImGui::BulletText("%s remplace %s si sa note est inferieure a %.1f", PlayerName(sub.sub).c_str(), PlayerName(sub.starter).c_str(), sub.threshold);
 	}
 
+std::string WMPGPreparationPanel::LiveSubText(const WMPGLiveSubRule& rule) const
+	{
+	const std::string starter = PlayerName(rule.starter);
+	std::string text = "Avant " + WMPGKickoffText(rule.kickoff) + " : " + PlayerName(rule.sub) + " remplace " + starter;
+	if (rule.threshold > 0.0)
+		{
+		char buffer[16];
+		snprintf(buffer, sizeof(buffer), "%.1f", rule.threshold);
+		text += std::string(" s'il n'a pas joue, ou s'il a moins de ") + buffer + " sans avoir marque";
+		}
+	else
+		text += " s'il ne joue pas";
+	if (rule.fallback) text += " (2e choix, si " + starter + " n'a pas deja ete remplace)";
+	return text;
+	}
+
+// Meilleure compo en live contre compo recommandee en tactique, et titulaires qui changent.
+void WMPGPreparationPanel::DrawLiveComparison()
+	{
+	const WMPGLineupPlan& plan = *m_plan;
+	const WMPGLiveLineup& live = plan.liveLineups.front();
+	const bool better = live.gain > live.margin, worse = live.gain < -live.margin;
+	ImGui::TextColored(better ? COLOR_GOOD : worse ? COLOR_BAD : COLOR_WARNING,
+		"Meilleure compo en live (%s) : %.2f pts contre %.2f pour la recommandee en tactique (ecart %+.2f, marge %.2f) : %s",
+		live.lineup.composition.c_str(), live.live.evaluation.expectedPoints, live.recommended.expectedPoints, live.gain, live.margin,
+		better ? "le live vaut mieux si tu peux suivre les matchs" : worse ? "garde le mode tactique" : "equivalent, garde le mode tactique");
+	ImGui::SetItemTooltip("Memes simulations pour les deux, differentes de celles qui ont servi a les choisir. Meme bonus.\n"
+		"Le live suppose que tu es present a chaque coup d'envoi et que les compos officielles sont connues.");
+
+	auto missing = [&](const WMPGLineupIds& from, const WMPGLineupIds& in)
+		{
+		std::string text;
+		for (const std::string& id : from.starters)
+			if (!id.empty() && std::find(in.starters.begin(), in.starters.end(), id) == in.starters.end())
+				text += (text.empty() ? "" : ", ") + PlayerName(id);
+		return text;
+		};
+	const std::string in = missing(live.lineup, plan.lineup), out = missing(plan.lineup, live.lineup);
+	if (!in.empty() || !out.empty())
+		ImGui::TextWrapped("  Titulaires en live : %s, a la place de : %s", in.empty() ? "-" : in.c_str(), out.empty() ? "-" : out.c_str());
+	}
+
+void WMPGPreparationPanel::DrawLiveSubs(const WMPGMatchDay& day)
+	{
+	const WMPGLiveSubPlan* live = SelectedLiveSubs();
+	if (!live) return;
+
+	ImGui::Spacing();
+	ImGui::TextUnformatted(IsLiveSelected() ? "Remplacements live" : "Remplacements live (a la place des tactiques)");
+	ImGui::SameLine();
+	ImGui::TextDisabled("(?)");
+	ImGui::SetItemTooltip("Cette ligue autorise le mode live : pour chaque match, on choisit entre remplacements tactiques et live.\n"
+		"En live, aucun remplacement automatique (sauf le gardien) : un titulaire absent et non remplace devient un Rotaldo.\n"
+		"Le remplacant peut venir de tout l'effectif, avant le coup d'envoi de son match. Chaque titulaire n'est remplace qu'une fois.\n"
+		"Suivre la liste dans l'ordre : un remplacant deja entre n'est plus disponible pour les consignes suivantes.\n"
+		"N'appliquer une consigne que si le remplacant est dans la compo officielle de son club.\n"
+		"La simulation suppose que tu es present a chaque coup d'envoi et que les compos officielles sont connues.");
+
+	const bool knockout = IsKnockout();
+	auto value = [&](const WMPGLineupEvaluation& e) { return knockout ? 100.0 * (e.win + 0.5 * e.draw) : e.expectedPoints; };
+	const double gain = value(live->evaluation) - value(live->tactical);
+	const double noise = knockout ? 1.0 : 0.03;
+	if (!IsLiveSelected()) ImGui::TextColored(gain > noise ? COLOR_GOOD : gain < -noise ? COLOR_BAD : COLOR_WARNING,
+		knockout ? "Avec cette compo, live %.0f %% contre %.0f %% en tactique : %s" : "Avec cette compo, live %.2f pts contre %.2f en tactique : %s", value(live->evaluation), value(live->tactical),
+		gain > noise ? "le live vaut mieux si tu peux suivre les matchs" : gain < -noise ? "garde les remplacements tactiques" : "equivalent, garde les remplacements tactiques");
+	if (day.liveSubstitutesEnabled)
+		ImGui::TextDisabled("La compo enregistree sur MPG est en mode live.");
+
+	if (live->rules.empty())
+		ImGui::TextDisabled("Aucun remplacement live utile (horaires inconnus ou aucun remplacant jouant apres un titulaire).");
+	for (const WMPGLiveSubRule& rule : live->rules)
+		{
+		ImGui::BulletText("%s", LiveSubText(rule).c_str());
+		ImGui::SameLine();
+		ImGui::TextDisabled("%.0f %%", 100.0 * rule.share);
+		ImGui::SetItemTooltip("Part des simulations ou ce remplacement est fait.");
+		}
+
+	std::string uncovered;
+	for (const std::string& id : live->uncovered) uncovered += (uncovered.empty() ? "" : ", ") + PlayerName(id);
+	if (!uncovered.empty())
+		ImGui::TextColored(COLOR_WARNING, "Sans remplacant possible en live (Rotaldo s'ils ne jouent pas) : %s", uncovered.c_str());
+	}
+
+const WMPGLiveSubPlan* WMPGPreparationPanel::SelectedLiveSubs() const
+	{
+	const WMPGLineupPlan& plan = *m_plan;
+	if (const WMPGLiveLineup* live = SelectedLive()) return &live->live;
+	const WMPGLineupIds* selected = &SelectedLineup();
+	for (const WMPGLineupCompositionOption& option : plan.compositions)
+		if (option.lineup && &*option.lineup == selected)
+			return option.live ? &*option.live : nullptr;
+	return plan.live ? &*plan.live : nullptr;
+	}
+
 void WMPGPreparationPanel::DrawBonuses()
 	{
 	const WMPGLineupPlan& plan = *m_plan;
@@ -542,9 +645,19 @@ void WMPGPreparationPanel::DrawBonuses()
 	ImGui::TextDisabled("Gain requis : ce que le bonus rapporterait en le gardant pour les matchs suivants (gains estimes ci-contre, decotes), et au moins le gain minimum. Choix fait avant audit. Les gains affiches sont reestimes sur les memes tirages, face a la feuille recommandee sans bonus (reference standard pour le 424).");
 	}
 
+const WMPGLiveLineup* WMPGPreparationPanel::SelectedLive() const
+	{
+	if (m_plan)
+		for (const WMPGLiveLineup& live : m_plan->liveLineups)
+			if (m_selectedComposition == LIVE_SELECTION + live.lineup.composition)
+				return &live;
+	return nullptr;
+	}
+
 const WMPGLineupIds& WMPGPreparationPanel::SelectedLineup() const
 	{
 	const WMPGLineupPlan& plan = *m_plan;
+	if (const WMPGLiveLineup* live = SelectedLive()) return live->lineup;
 	if (!m_selectedComposition.empty() && m_selectedComposition != plan.lineup.composition)
 		for (const WMPGLineupCompositionOption& option : plan.compositions)
 			if (option.composition == m_selectedComposition && option.lineup)
@@ -556,7 +669,8 @@ const WMPGLineupIds& WMPGPreparationPanel::SelectedLineup() const
 void WMPGPreparationPanel::DrawCompositionSelector()
 	{
 	const WMPGLineupPlan& plan = *m_plan;
-	const std::string current = SelectedLineup().composition;
+	const WMPGLiveLineup* live = SelectedLive();
+	const std::string current = live ? std::string() : SelectedLineup().composition;
 
 	ImGui::TextUnformatted("Formation :");
 	for (const WMPGLineupCompositionOption& option : plan.compositions)
@@ -569,7 +683,27 @@ void WMPGPreparationPanel::DrawCompositionSelector()
 			m_selectedComposition = option.composition;
 		}
 
-	if (current == plan.lineup.composition)
+	if (!plan.liveLineups.empty())
+		{
+		ImGui::PushID("live");
+		ImGui::TextUnformatted("En live :");
+		ImGui::SetItemTooltip("Meilleurs titulaires de chaque formation pour le mode live : ceux qui jouent tot, couverts par des remplacants qui jouent plus tard.");
+		for (const WMPGLiveLineup& option : plan.liveLineups)
+			{
+			ImGui::SameLine();
+			if (ImGui::RadioButton((option.lineup.composition + (&option == &plan.liveLineups.front() ? " (meilleure)" : "")).c_str(), live == &option))
+				m_selectedComposition = LIVE_SELECTION + option.lineup.composition;
+			}
+		ImGui::PopID();
+		}
+	if (live)
+		{
+		DrawEvaluation(live->live.evaluation, IsKnockout());
+		ImGui::SameLine();
+		ImGui::TextDisabled("(en live, meme bonus ; ecart %+.2f pt avec la recommandee en tactique, marge %.2f)", live->gain, live->margin);
+		}
+
+	if (live || current == plan.lineup.composition)
 		return;
 
 	for (const WMPGLineupCompositionOption& option : plan.compositions)
@@ -621,6 +755,41 @@ void WMPGPreparationPanel::DrawCompositions()
 		}
 
 	ImGui::EndTable();
+	if (!plan.liveLineups.empty())
+		{
+		ImGui::Spacing();
+		ImGui::TextUnformatted("En mode live (avec le bonus recommande)");
+		if (ImGui::BeginTable("##LiveCompositions", 6, flags))
+			{
+			ImGui::TableSetupColumn("Formation");
+			ImGui::TableSetupColumn("Points att.");
+			ImGui::TableSetupColumn("V / N / D");
+			ImGui::TableSetupColumn("Buts pour");
+			ImGui::TableSetupColumn("Buts contre");
+			ImGui::TableSetupColumn("Ecart avec la tactique");
+			ImGui::TableHeadersRow();
+			for (const WMPGLiveLineup& option : plan.liveLineups)
+				{
+				const WMPGLineupEvaluation& e = option.live.evaluation;
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				if (ImGui::Selectable(option.lineup.composition.c_str(), SelectedLive() == &option, ImGuiSelectableFlags_SpanAllColumns))
+					m_selectedComposition = LIVE_SELECTION + option.lineup.composition;
+				ImGui::SetItemTooltip("Compo detaillee dans l'onglet Compo");
+				ImGui::TableSetColumnIndex(1);
+				ImGui::Text("%.2f", e.expectedPoints);
+				ImGui::TableSetColumnIndex(2);
+				ImGui::Text("%.0f / %.0f / %.0f %%", e.win * 100.0, e.draw * 100.0, e.loss * 100.0);
+				ImGui::TableSetColumnIndex(3);
+				ImGui::Text("%.2f", e.goalsFor);
+				ImGui::TableSetColumnIndex(4);
+				ImGui::Text("%.2f", e.goalsAgainst);
+				ImGui::TableSetColumnIndex(5);
+				ImGui::Text("%+.2f (marge %.2f)", option.gain, option.margin);
+				}
+			ImGui::EndTable();
+			}
+		}
 	ImGui::TextDisabled("* : formations affinees (echanges de joueurs, remplacements tactiques), compo visible dans l'onglet Compo. Les autres : meilleurs joueurs, sans affinage.");
 	}
 

@@ -221,6 +221,13 @@ Pour chaque scénario :
    Coût d'opportunité d'un bonus = `V(0, stock) − V(0, stock − 1 exemplaire)`. Un bonus est **recommandé** si son gain ≥ `bonusMinGain` et dépasse son coût d'opportunité ; s'il y en a plusieurs, celui dont l'écart est le plus grand.
 6. **Compo enregistrée** : évaluée telle quelle (avec son bonus) et sans son bonus, pour comparaison.
 
+7. **Remplacements live** (`gameSettings.liveSubstitutesAvailable`, pas en mode rapide) : pour la compo recommandée et chaque formation affinée, mêmes titulaires, capitaine et bonus, sans remplacements tactiques (MPG impose de choisir l'un ou l'autre à chaque match).
+   - Paires possibles : un titulaire de champ et un joueur de **tout l'effectif** (même poste, ou poste inférieur avec -1 par poste), P(jouer) ≥ `minSubPlayProbability`, dont le match ne commence pas avant celui du titulaire. Si le match du titulaire a commencé au moins 2 h plus tôt, sa note est connue : seuil calculé comme pour un remplacement tactique, et un buteur ne sort jamais. Sinon, il n'est remplacé que s'il est absent.
+   - Choix par gain estimé décroissant : un premier remplaçant par titulaire, chacun une fois, puis un second choix qui ne joue pas avant le premier (il peut être partagé). Les consignes utilisées dans moins de 2 % des simulations sont retirées.
+   - **Titulaires pour le live** (`liveLineups`, une compo par formation) : recherche locale évaluée en mode live, avec le bonus recommandé, pour chaque formation depuis sa feuille affinée (et la recommandée pour la sienne ; avec le bonus 4-2-4, cette formation seule) : échanges avec chaque joueur de la même ligne à P(jouer) ≥ 0,3 (gain > `searchMinGain`, `searchPasses` passes au plus), puis capitaine. Chaque compo trouvée est comparée à la recommandée en tactique sur un lot indépendant deux fois plus grand (écart apparié et marge à 95 %) ; toutes les valeurs live affichées viennent de ce lot.
+   - Évaluation sur les mêmes scénarios que le mode tactique. Le gardien est remplacé d'office par le second s'il ne joue pas (règles officielles) ; un autre absent non remplacé est un Rotaldo.
+   - Hypothèses favorables au live : le coach est présent à chaque coup d'envoi et les compos officielles sont connues (en réalité, un joueur sur le banc peut entrer en jeu, ou non).
+
 Diagnostic `explainFormations` : pour chaque formation affinée, points attendus et détail des buts normalement, sans bonus de défense et sans remplacements tactiques.
 
 ### 3.6 Paramètres de l'optimiseur

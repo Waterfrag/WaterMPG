@@ -3,6 +3,8 @@
 #include <cassert>
 #include "WMPGScenarioCLI.h"
 #include <iostream>
+// Doublure : WMPGLineupOptimizer.cpp (dates Windows) n'est pas lie ici, et le mode live n'est pas teste.
+std::optional<long long> WMPGKickoffMinutes(const std::string&) { return std::nullopt; }
 
 int main()
 	{

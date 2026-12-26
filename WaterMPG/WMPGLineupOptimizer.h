@@ -32,6 +32,7 @@ struct WMPGLineupForecast
 
 	std::string opponentClubId;     // Vide si le club ne joue pas.
 	bool home = false;
+	std::string kickoff;            // Coup d'envoi de son match (ISO 8601, UTC ; vide : inconnu).
 
 	double playProbability = 0.0;   // Probabilite d'avoir une note.
 	double meanRating = 0.0;        // Note moyenne attendue s'il joue (buts compris).
@@ -112,11 +113,47 @@ struct WMPGLineupEvaluation
 	WMPGDistribution distribution;  // Note de chaque match simule (WMPGMatchNote).
 	};
 
+// Consigne de remplacement live : a appliquer juste avant le coup d'envoi du match du remplacant.
+struct WMPGLiveSubRule
+	{
+	std::string starter;
+	std::string sub;
+	std::string kickoff;            // Coup d'envoi du remplacant : heure limite (ISO 8601, UTC).
+	double threshold = 0.0;         // Entre si la note du titulaire est strictement inferieure et qu'il n'a pas marque (0 : seulement s'il est absent).
+	bool fallback = false;          // Second choix, si le premier remplacant n'est pas entre.
+	double share = 0.0;             // Part des simulations ou le remplacement est fait.
+	};
+
+// Remplacements live d'une compo (memes titulaires, capitaine et bonus que la version tactique).
+struct WMPGLiveSubPlan
+	{
+	std::vector<WMPGLiveSubRule> rules;     // Par coup d'envoi du remplacant.
+	std::vector<std::string> uncovered;     // Titulaires de champ incertains qu'aucun remplacant ne peut couvrir (Rotaldo s'ils sont absents).
+	WMPGLineupEvaluation evaluation;        // En mode live.
+	WMPGLineupEvaluation tactical;          // Meme compo en mode tactique, memes scenarios.
+	};
+
+// Meilleure compo d'une formation en jouant en mode live (titulaires choisis pour ce mode), comparee a la compo
+// recommandee en mode tactique sur des scenarios qui n'ont servi a choisir ni l'une ni l'autre. Meme bonus.
+struct WMPGLiveLineup
+	{
+	WMPGLineupIds lineup;                   // Sans remplacements tactiques.
+	WMPGLiveSubPlan live;
+	WMPGLineupEvaluation recommended;       // Compo recommandee en mode tactique, memes scenarios que live.evaluation.
+	double gain = 0.0;                      // Points attendus : live.evaluation - recommended.
+	double margin = 0.0;                    // Marge d'erreur de gain (95 %).
+	};
+
+// Date ISO 8601 UTC -> minutes depuis 1970 (absent si illisible ou sans heure) ; texte en heure locale ("sam. 23/01 17h00").
+std::optional<long long> WMPGKickoffMinutes(const std::string& date);
+std::string WMPGKickoffText(const std::string& date);
+
 struct WMPGLineupCompositionOption
 	{
 	std::string composition;
 	WMPGLineupEvaluation evaluation;
 	std::optional<WMPGLineupIds> lineup;   // Compo affinee (echanges, remplacements tactiques) : meilleures formations seulement.
+	std::optional<WMPGLiveSubPlan> live;   // Remplacements live de cette compo (ligues qui les autorisent).
 	};
 
 struct WMPGLineupBonusOption
@@ -138,6 +175,8 @@ struct WMPGLineupPlan
 
 	WMPGLineupIds lineup;                       // Compo recommandee (bonus compris).
 	WMPGLineupEvaluation evaluation;            // Avec le bonus recommande.
+	std::optional<WMPGLiveSubPlan> live;        // Remplacements live de la compo recommandee (ligues qui les autorisent).
+	std::vector<WMPGLiveLineup> liveLineups;    // Compos pour le mode live (memes ligues), une par formation, la meilleure d'abord.
 	WMPGLineupEvaluation evaluationWithoutBonus; // Audit : meme feuille sans bonus, ou meilleure standard de la recherche pour le 424.
 
 	std::vector<WMPGLineupCompositionOption> compositions;

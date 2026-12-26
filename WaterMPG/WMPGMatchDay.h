@@ -95,7 +95,8 @@ struct WMPGMatchDay
 	// domicile l'emporte toujours) ou Attacker (aller simple et tournoi : l'attaquant l'emporte des deux cotes).
 	WMPGTieBreak tieBreak = WMPGTieBreak::Home;
 	bool captainAvailable = true;           // gameSettings.captainAvailable.
-	bool liveSubstitutesAvailable = false;  // Remplacements live actives sur la compo (lu, pas encore exploite).
+	bool liveSubstitutesAvailable = false;  // gameSettings.liveSubstitutesAvailable : chaque coach choisit a chaque match entre tactique et live.
+	bool liveSubstitutesEnabled = false;    // Mode live choisi sur la compo enregistree (isLiveSubstitutesEnabled).
 	std::map<WMPGBonus, int> bonusesRules;  // Stock initial de la ligue (lu, pas encore exploite).
 
 	std::map<std::string, WMPGCoachTeam> teams;

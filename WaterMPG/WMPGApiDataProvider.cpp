@@ -1931,6 +1931,7 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 
 	const Water::WUJson settings = division.Get("gameSettings");
 	day.captainAvailable = settings.Get("captainAvailable").GetBool(true);
+	day.liveSubstitutesAvailable = settings.Get("liveSubstitutesAvailable").GetBool(false);
 
 	const Water::WUJson bonusesRules = settings.Get("bonusesRules");
 	for (const std::string& key : bonusesRules.GetKeys())
@@ -2064,7 +2065,7 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 					day.savedLineup = std::move(lineup);
 
 				day.availableBonuses = info.availableBonuses;
-				day.liveSubstitutesAvailable = info.sheet.liveSubstitutes;
+				day.liveSubstitutesEnabled = info.sheet.liveSubstitutes;
 				}
 
 			if (day.availableBonuses.empty())

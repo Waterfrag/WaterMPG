@@ -543,7 +543,9 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		// --- Journee : compo optimale (args[6] = equipe, args[7] = "live" si la journee est en cours) ---
 		if (data.matchDay && data.matchDay->phase != WMPGLeaguePhase::Mercato)
 			{
-			const WMPGMatchDay& day = *data.matchDay;
+			// "livesubs" : remplacements live forces, meme si la ligue ne les autorise pas.
+			WMPGMatchDay day = *data.matchDay;
+			if (std::find(args.begin(), args.end(), std::wstring(L"livesubs")) != args.end()) day.liveSubstitutesAvailable = true;
 			report << "\n=== Journee MPG ===\n";
 			report << Format("Etape : %s, J%d (reelle %d), %s contre %s, %d journees restantes\n", WMPGLeaguePhaseName(day.phase), day.divisionGameweek, day.realGameweek,
 				day.home ? "domicile" : "exterieur", day.TeamName(day.opponentTeamId).c_str(), day.RemainingGameweeks());
@@ -723,12 +725,31 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 					if (!option.futureText.empty()) report << "      suivants : " << option.futureText << "\n";
 					}
 
+				auto printLive = [&](const std::optional<WMPGLiveSubPlan>& live)
+					{
+					if (!live) return;
+					report << Format("  live : %.3f pts contre %.3f en tactique\n", live->evaluation.expectedPoints, live->tactical.expectedPoints);
+					for (const WMPGLiveSubRule& rule : live->rules)
+						report << Format("    %s : %s -> %s si absent%s%s, %.0f%%\n", WMPGKickoffText(rule.kickoff).c_str(), playerName(rule.starter).c_str(), playerName(rule.sub).c_str(),
+							rule.threshold > 0.0 ? Format(" ou < %.1f", rule.threshold).c_str() : "", rule.fallback ? " (2e choix)" : "", 100 * rule.share);
+					for (const std::string& id : live->uncovered) report << "    sans remplacant : " << playerName(id) << "\n";
+					};
+
 				printLineup("Compo recommandee", lineupPlan.lineup);
+				printLive(lineupPlan.live);
+				for (const WMPGLiveLineup& live : lineupPlan.liveLineups)
+					{
+					printLineup("Compo pour le live", live.lineup);
+					printLive(live.live);
+					report << Format("  live %.3f pts contre %.3f (recommandee, tactique) : %+.3f +-%.3f\n", live.live.evaluation.expectedPoints,
+						live.recommended.expectedPoints, live.gain, live.margin);
+					}
 				report << Format("  => %.3f pts (V %.0f%% N %.0f%% D %.0f%%)\n", lineupPlan.evaluation.expectedPoints, lineupPlan.evaluation.win * 100, lineupPlan.evaluation.draw * 100, lineupPlan.evaluation.loss * 100);
 				for (const WMPGLineupCompositionOption& option : lineupPlan.compositions)
 					if (option.lineup && option.composition != lineupPlan.lineup.composition)
 						{
 						printLineup(("Variante " + option.composition).c_str(), *option.lineup);
+						printLive(option.live);
 						report << Format("  => %.3f pts (V %.0f%% N %.0f%% D %.0f%%)\n", option.evaluation.expectedPoints, option.evaluation.win * 100, option.evaluation.draw * 100, option.evaluation.loss * 100);
 						}
 				if (lineupPlan.savedEvaluation)

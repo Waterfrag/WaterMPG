@@ -333,6 +333,13 @@ sont écrites en haut de chaque zone.
   | Rôle          | Capitaine, McDo+, Rempl. tactique.                                      |
 
   Puis la liste des **remplacements tactiques** (« X remplace Y si sa note est inférieure à … »).
+  Si la ligue autorise les **remplacements live**, une seconde liste propose ceux à faire en mode live,
+  à la place des tactiques, dans l'ordre des coups d'envoi (heure locale) : « Avant sam. 02/01 19h00 : X
+  remplace Y s'il n'a pas joué, ou s'il a moins de 5.5 sans avoir marqué », avec la part des simulations où
+  le remplacement est fait, la comparaison live / tactique pour cette compo et les titulaires incertains
+  que personne ne peut remplacer. *Copier la compo* les inclut.
+  La ligne **En live** du sélecteur montre, pour chaque formation, les meilleurs titulaires pour ce mode (la
+  meilleure d'abord ; aussi en tableau dans l'onglet *Formations*) ; sous la recommandation, une ligne compare la meilleure à la compo recommandée en tactique (écart, marge d'erreur, titulaires qui changent).
 - **Bonus** : évaluation sans bonus, puis une ligne par bonus disponible : stock, cible,
   points attendus (infobulle : courbe), **Gain** (par rapport à sans bonus), **Gain requis**
   (ce que le bonus rapporterait en le gardant pour les matchs suivants, décoté, et au moins le

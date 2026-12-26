@@ -1,4 +1,7 @@
 #include "WMPGLineupOptimizer.h"
+
+#include <cstdio>
+#include <ctime>
 #include "WMPGMatchEngine.h"
 
 #include <algorithm>
@@ -425,4 +428,29 @@ WMPGLivePrediction WMPGLineupOptimizer::PredictLive(const WMPGLiveForecast& live
 
 	prediction.valid = true;
 	return prediction;
+	}
+
+std::optional<long long> WMPGKickoffMinutes(const std::string& date)
+	{
+	std::tm time{};
+	if (sscanf_s(date.c_str(), "%d-%d-%dT%d:%d", &time.tm_year, &time.tm_mon, &time.tm_mday, &time.tm_hour, &time.tm_min) != 5)
+		return std::nullopt;
+	time.tm_year -= 1900;
+	time.tm_mon -= 1;
+	const std::time_t seconds = _mkgmtime(&time);
+	if (seconds < 0) return std::nullopt;
+	return static_cast<long long>(seconds) / 60;
+	}
+
+std::string WMPGKickoffText(const std::string& date)
+	{
+	const auto minutes = WMPGKickoffMinutes(date);
+	if (!minutes) return "?";
+	const std::time_t seconds = static_cast<std::time_t>(*minutes * 60);
+	std::tm local{};
+	if (localtime_s(&local, &seconds) != 0) return "?";
+	static const char* const DAYS[] = { "dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam." };
+	char buffer[32];
+	std::snprintf(buffer, sizeof(buffer), "%s %02d/%02d %dh%02d", DAYS[local.tm_wday], local.tm_mday, local.tm_mon + 1, local.tm_hour, local.tm_min);
+	return buffer;
 	}
