@@ -189,18 +189,28 @@ int WMPGRunPostMortemTest(const std::wstring& commandLine)
 		// Par journee : recommandation de l'optimiseur (si demandee), puis analyse (reel, optimiseur,
 		// optimal par formation) ; les deux temps de calcul sont mesures separement.
 		const WMPGMatchEngine engine;
-		for (const WMPGPostMortemGameweek& gameweek : data.gameweeks)
+		std::vector<std::optional<WMPGPostMortemRecommendation>> recommendations(data.gameweeks.size());
+		std::vector<double> recommendationSeconds(data.gameweeks.size(), 0.0);
+		if (full)
 			{
 			// Compo reelle et compos optimales a evaluer par l'optimiseur avec les infos de la veille.
-			std::optional<WMPGPostMortemAnalysis> hindsight;
-			if (full) hindsight = WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr);
+			std::vector<std::optional<WMPGPostMortemAnalysis>> hindsights;
+			for (const WMPGPostMortemGameweek& gameweek : data.gameweeks) hindsights.push_back(WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr));
+			WMPGRecommendPostMortems(data, *full, mercato.GetLineupOptimizers().Selected(), nullptr, useMpgStatuses, &corrections, oracle, opponentOracle, hindsights,
+				[&](std::size_t i, std::optional<WMPGPostMortemRecommendation> result, double elapsed)
+				{
+				recommendations[i] = std::move(result);
+				recommendationSeconds[i] = elapsed;
+				});
+			}
+		for (std::size_t week = 0; week < data.gameweeks.size(); ++week)
+			{
+			const WMPGPostMortemGameweek& gameweek = data.gameweeks[week];
+			const auto& recommendation = recommendations[week];
+			const double optimizerSeconds = recommendationSeconds[week];
 			const auto before = std::chrono::steady_clock::now();
-			std::optional<WMPGPostMortemRecommendation> recommendation;
-			if (full) recommendation = WMPGRecommendPostMortem(data, gameweek, *full, mercato.GetLineupOptimizers().Selected(), nullptr, useMpgStatuses, &corrections, oracle, opponentOracle,
-				hindsight ? &*hindsight : nullptr);
-			const double optimizerSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
 			const auto analysis = WMPGAnalysePostMortem(data, gameweek, engine, options, nullptr, recommendation ? &*recommendation : nullptr);
-			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count() - optimizerSeconds;
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
 			if (!analysis) { report << Format("\nJ%d : pas de match\n", gameweek.gameweek); continue; }
 
 			int played = 0;

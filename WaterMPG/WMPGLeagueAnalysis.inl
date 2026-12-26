@@ -219,7 +219,8 @@ WMPGLeagueAnalysis AnalyzeLeagueImpl(const WMPGLeagueAnalysisInput& input, const
 				result.lineups.push_back(std::move(lineup));
 				}
 			}
-		const auto scenarios = ProjectScenarios(n, forecast, forecaster.GetFixtures(), model, input.cancelRequested);
+		const auto scenarios = ProjectScenarios(n, forecast, forecaster.GetFixtures(), model, input.cancelRequested,
+			input.threads > 0 ? input.threads : static_cast<int>(std::thread::hardware_concurrency()));
 		if (static_cast<int>(scenarios.size()) != n) return fail("Analyse annulee.");
 
 		// Affiches restantes de la journee.

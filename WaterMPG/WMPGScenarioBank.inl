@@ -120,8 +120,10 @@ struct MatchSource
 		}
 	};
 
+// Affiches et blocs tires puis projetes en parallele (threads) : chaque tache remplit ses propres cases,
+// le resultat ne depend pas du nombre de threads.
 std::vector<Scenario> ProjectScenarios(int count,const std::vector<WMPGLineupForecast>& forecasts,
-	const std::vector<FixtureForecast>& fixtures,const Settings& model,const std::atomic<bool>* cancel)
+	const std::vector<FixtureForecast>& fixtures,const Settings& model,const std::atomic<bool>* cancel,int threads=1)
 	{
 	using namespace WMPGBank;
 	if(!model.universe)
@@ -140,33 +142,43 @@ std::vector<Scenario> ProjectScenarios(int count,const std::vector<WMPGLineupFor
 		scenario.ratings.resize(forecasts.size());
 		scenario.goals.resize(forecasts.size());
 		}
-	std::uint64_t elapsed=0;
+	struct Column { std::size_t to,from; double margin; };
+	struct Fixture { MatchSource source; std::vector<Column> columns; };
+	std::vector<std::unique_ptr<Fixture>> games;
+	std::vector<std::pair<const Fixture*,int>> tasks;
+	// Scenarios [begin, begin + count) du lot, bloc par bloc.
+	const int begin=model.firstScenario;
 	for(const auto& [index,indices]:selected)
 		{
-		const MatchSource source(all,index,fixtures,model);
-		struct Column { std::size_t to,from; double margin; };
-		std::vector<Column> columns;
+		auto& game=*games.emplace_back(new Fixture{MatchSource(all,index,fixtures,model),{}});
+		const auto& source=game.source;
 		for(auto i:indices)
 			{
 			const auto& f=forecasts[i];
 			const auto it=std::lower_bound(source.players.begin(),source.players.end(),f.id,
 				[](const auto& a,const auto& id){return a.id<id;});
 			if(it==source.players.end() || it->id!=f.id) throw std::logic_error("Joueur absent de la banque");
-			columns.push_back({i,2+static_cast<std::size_t>(it-source.players.begin()),f.baseRating-it->baseRating});
+			game.columns.push_back({i,2+static_cast<std::size_t>(it-source.players.begin()),f.baseRating-it->baseRating});
 			}
-		// Scenarios [begin, begin + count) du lot, bloc par bloc.
-		const int begin=model.firstScenario;
-		for(int block=begin/Block;block*Block<begin+count;++block)
+		for(int block=begin/Block;block*Block<begin+count;++block) tasks.emplace_back(&game,block);
+		}
+	std::atomic<std::uint64_t> elapsed{0};
+	std::atomic<std::size_t> next{0};
+	std::atomic<bool> stopped{false};
+	auto work=[&]()
+		{
+		for(std::size_t t;!stopped && (t=next++)<tasks.size();)
 			{
-			if(cancel && cancel->load()) return {};
-			const auto page=source.Get(block,Action::Generate,cancel);
-			if(!page) return {};
+			const auto& [game,block]=tasks[t];
+			const auto& source=game->source;
+			const auto page=cancel && cancel->load() ? Handle{} : source.Get(block,Action::Compute,cancel);
+			if(!page) { stopped=true; return; }
 			const auto start=Clock::now();
 			for(int s=std::max(begin,block*Block);s<std::min(begin+count,(block+1)*Block);++s)
 				{
 				const auto* data=page->data()+(s-block*Block)*(source.players.size()+2);
 				auto& out=result[s-begin];
-				for(const auto& col:columns)
+				for(const auto& col:game->columns)
 					{
 					const auto& cell=data[col.from];
 					out.ratings[col.to]=cell.raw < -1e10f ? -1.f :
@@ -176,7 +188,13 @@ std::vector<Scenario> ProjectScenarios(int count,const std::vector<WMPGLineupFor
 				}
 			elapsed+=Micros(start);
 			}
-		}
+		};
+	std::vector<std::future<void>> pool;
+	for(std::size_t t=1;t<std::min(tasks.size(),static_cast<std::size_t>(std::max(1,threads)));++t)
+		pool.push_back(std::async(std::launch::async,work));
+	work();
+	for(auto& worker:pool) worker.get();
+	if(stopped) return {};
 	std::lock_guard guard(store.mutex);
 	store.stats.projectionUs+=elapsed;
 	return result;

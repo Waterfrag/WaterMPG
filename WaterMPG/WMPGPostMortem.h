@@ -165,11 +165,19 @@ struct WMPGPostMortemRecommendation
 std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel = nullptr,
 	bool useMpgStatuses = true, const WMPGCorrectionSet* corrections = nullptr, bool presenceOracle = false, bool opponentOracle = false,
-	const WMPGPostMortemAnalysis* hindsight = nullptr);
+	const WMPGPostMortemAnalysis* hindsight = nullptr, int threads = 1);
 // hindsight : analyse de la journee (sans recommandation) ; sa compo reelle et ses compos optimales sont evaluees
 // avec les memes scenarios que la recommandation (realExpected, optimalExpected).
 // presenceOracle (diagnostic) : l'optimiseur sait lesquels de nos joueurs auront une note (probabilite 1 ou 0).
 // opponentOracle (diagnostic) : l'optimiseur connait la compo finale de l'adversaire (borne haute : un peu plus que sa compo d'origine).
+
+// Recommandation de chaque journee, plusieurs journees a la fois (tous les coeurs), les plus recentes d'abord.
+// hindsights : une analyse par journee (ou vide). done : appele depuis les threads de calcul, dans un ordre
+// quelconque, avec l'indice de la journee, sa recommandation et sa duree en secondes.
+void WMPGRecommendPostMortems(const WMPGPostMortemData& data, const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer,
+	const std::atomic<bool>* cancel, bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle,
+	const std::vector<std::optional<WMPGPostMortemAnalysis>>& hindsights,
+	const std::function<void(std::size_t, std::optional<WMPGPostMortemRecommendation>, double)>& done);
 
 // Renvoie nullopt si l'equipe n'a pas de match termine cette journee. recommendation : compo de
 // l'optimiseur a rejouer avec les notes reelles (banc et remplacements tactiques compris).

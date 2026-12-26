@@ -175,6 +175,48 @@ std::uintmax_t DiskBytes()
 		}
 	return total;
 	}
+std::string Clean(bool wholeFile,std::uintmax_t maxBytes)
+	{
+	const auto root=Directory();
+	std::error_code ec;
+	const auto path=DatabaseFile(root);
+	if(root.empty() || !fs::exists(path,ec)) return {};
+	const auto before=DiskBytes();
+	// Les pages encore en RAM ne sont plus dans la base : une preparation les reecrira.
+	const auto forget=[](){std::lock_guard guard(store.mutex);for(auto& [id,entry]:store.pages) entry.persisted=false;};
+	const auto size=[](std::uintmax_t bytes){return std::to_string(bytes/1048576)+" Mio";};
+	std::lock_guard lock(database.mutex);
+	try
+		{
+		if(wholeFile && before>maxBytes)
+			{
+			// Effacer ligne a ligne une base de plusieurs Gio serait tres long : tout est regenerable.
+			database.close();
+			if(!fs::remove(path,ec)) return "Base trop grosse ("+size(before)+") mais utilisee par un autre programme : nettoyage au prochain lancement.";
+			for(auto suffix:{"-wal","-shm"})
+				{
+				auto side=path;
+				side+=suffix;
+				fs::remove(side,ec);
+				}
+			forget();
+			return "Base supprimee : "+size(before)+" liberes.";
+			}
+		database.open(path);
+		SqlStatement old(database.db,"DELETE FROM T_SIMULATION WHERE created_utc<datetime('now',?)");
+		old.text(1,"-"+std::to_string(MaxAgeDays)+" days");
+		old.execute();
+		const int removed=sqlite3_changes(database.db);
+		if(!removed) return {};
+		forget();
+		database.sql("VACUUM");
+		database.sql("PRAGMA wal_checkpoint(TRUNCATE)");
+		const auto after=DiskBytes();
+		return std::to_string(removed)+" simulation(s) de plus de "+std::to_string(MaxAgeDays)+" jours effacee(s), "+
+			size(before>after ? before-after : 0)+" liberes.";
+		}
+	catch(const std::exception& e){database.error=e.what();return std::string("Nettoyage impossible : ")+e.what();}
+	}
 static std::uint64_t Checksum(const Page& page)
 	{
 	Hash h;
@@ -246,7 +288,7 @@ static bool Write(const fs::path& path,const BlockInfo& info,const Page& page)
 		database.open(path);
 		database.sql("BEGIN IMMEDIATE");
 		SqlStatement sim(database.db,"INSERT INTO T_SIMULATION(id,format,championship,season,gameweek,home_club,away_club,seed,environment,lambda_home,lambda_away,player_count) "
-			"VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET format=excluded.format,player_count=excluded.player_count");
+			"VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET format=excluded.format,player_count=excluded.player_count,created_utc=CURRENT_TIMESTAMP");
 		sim.num(1,info.simulation);sim.num(2,Version);sim.text(3,info.championship);sim.num(4,info.season);
 		sim.num(5,info.week);sim.text(6,info.home);sim.text(7,info.away);sim.num(8,info.seed);
 		sim.num(9,info.environment);sim.real(10,info.homeGoals);sim.real(11,info.awayGoals);
@@ -278,19 +320,33 @@ template<class Generate>
 Handle Fetch(std::uint64_t key,const BlockInfo& info,Action action,const Generate& generate)
 	{
 	std::lock_guard stripe(store.locks[key%store.locks.size()]);
+	const auto root=action==Action::Compute ? fs::path{} : Directory();
+	const auto path=DatabaseFile(root);
 	if(action!=Action::Validate)
+		{
+		Handle ready;
 		{
 		std::lock_guard guard(store.mutex);
 		if(auto it=store.pages.find(key);it!=store.pages.end())
 			{
 			++store.stats.hits;
-			if(!it->second.persisted) ++store.stats.errors;
 			it->second.tick=++store.tick;
-			return it->second.page;
+			if(root.empty() || it->second.persisted) return it->second.page;
+			ready=it->second.page;
 			}
 		}
-	const auto root=Directory();
-	const auto path=DatabaseFile(root);
+		// Page tiree par un calcul : la preparation l'enregistre.
+		if(ready)
+			{
+			const auto start=Clock::now();
+			const bool written=Write(path,info,*ready);
+			std::lock_guard guard(store.mutex);
+			store.stats.writeUs+=Micros(start);
+			if(!written) ++store.stats.errors;
+			else if(auto it=store.pages.find(key);it!=store.pages.end()) it->second.persisted=true;
+			return ready;
+			}
+		}
 	const auto cells=Block*(info.players.size()+2);
 	auto page=std::make_shared<Page>(cells);
 	auto start=Clock::now();
@@ -324,12 +380,12 @@ Handle Fetch(std::uint64_t key,const BlockInfo& info,Action action,const Generat
 		if(!generate(*page)) return {};
 		auto elapsed=Micros(start);
 		start=Clock::now();
-		persisted=root.empty() || (status!=Lookup::Error && Write(path,info,*page));
+		persisted=!root.empty() && status!=Lookup::Error && Write(path,info,*page);
 		std::lock_guard guard(store.mutex);
 		++store.stats.generated;
 		store.stats.generationUs+=elapsed;
 		store.stats.writeUs+=Micros(start);
-		if(!persisted && status!=Lookup::Error) ++store.stats.errors;
+		if(!root.empty() && !persisted && status!=Lookup::Error) ++store.stats.errors;
 		}
 	std::lock_guard guard(store.mutex);
 	store.pages[key]={page,++store.tick,persisted};

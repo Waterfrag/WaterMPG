@@ -33,7 +33,7 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 	std::vector<std::vector<double>> pilot(sheets.size());
 	std::vector<double> regret(sheets.size()), central(sheets.size());
 	std::vector<int> wins(sheets.size());
-	const int environments = !compare ? 0 : settings.stress > 0 ? 9 : 1;
+	const int environments = !compare ? 0 : settings.Robustness() && (settings.decision == 1 || !input.lineupOnly) ? 9 : 1;
 	for (int env = 0; env < environments; ++env)
 		{
 		auto players = forecasts;
@@ -57,7 +57,7 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 				}
 		Settings stressed=validation;
 		stressed.environment=env;
-		Simulator sim(match,day.home,validation.simulations,players,games,stressed,input.cancelRequested);
+		Simulator sim(match,day.home,validation.simulations,players,games,stressed,input.cancelRequested,input.threads);
 		configure(sim,validation);
 		std::vector<double> values;
 		for (const auto& sheet : sheets)
@@ -98,7 +98,7 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 			Settings extra = validation;
 			extra.seed += 500003;
 			extra.latentSeed ^= 0x84763au;
-			Simulator more(match,day.home,extra.simulations,forecasts,fixtures,extra,input.cancelRequested);
+			Simulator more(match,day.home,extra.simulations,forecasts,fixtures,extra,input.cancelRequested,input.threads);
 			configure(more,extra);
 			for (auto i : close)
 				central[i] = 0.5*(central[i]+more.Evaluate(sheets[i],predicted).expectedPoints);
@@ -113,11 +113,12 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 	for (std::size_t i = 1; i < sheets.size(); ++i)
 		if (utility(i) > utility(chosen) + 1e-10 || (std::abs(utility(i)-utility(chosen)) < 1e-10 && central[i] > central[chosen])) chosen = i;
 	recommended = sheets[chosen];
+	if (input.lineupOnly) return;   // Compo choisie : l'audit ne sert qu'a l'affichage.
 	// Audit hors selection : les intervalles sont ponctuels, pas simultanes.
 	Settings audit = validation;
 	audit.seed += 1000003;
 	audit.latentSeed ^= 0x53014227u;
-	Simulator check(match,day.home,audit.simulations,forecasts,fixtures,audit,input.cancelRequested);
+	Simulator check(match,day.home,audit.simulations,forecasts,fixtures,audit,input.cancelRequested,input.threads);
 	configure(check,audit);
 	std::vector<double> reference;
 	evaluation = check.Evaluate(recommended,predicted,&reference);
@@ -169,7 +170,7 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 		return;
 		}
 	plan.diagnostics.push_back("Audit independant, bonus fixe. Ecart en points vs " + recommended.composition +
-		" (IC 95 % Monte Carlo). Regret en points, victoires par hypothese.");
+		" (IC 95 % Monte Carlo)." + (environments > 1 ? " Regret en points, victoires par hypothese." : ""));
 	for (std::size_t i = 0; i < sheets.size(); ++i)
 		{
 		if (check.Cancelled()) return;
@@ -177,8 +178,9 @@ void Decide(const WMPGLineupInput& input, const Settings& settings, const WMPGMa
 		check.Evaluate(sheets[i],predicted,&sample);
 		const auto ci = Paired(sample,reference);
 		std::string row = sheets[i].composition + "   " + Decimal(ci.mean) + " [" + Decimal(ci.mean-ci.halfWidth)
-			+ " ; " + Decimal(ci.mean+ci.halfWidth) + "]   regret " + Decimal(regret[i])
-			+ "   " + std::to_string(wins[i]) + "/" + std::to_string(environments);
+			+ " ; " + Decimal(ci.mean+ci.halfWidth) + "]";
+		if (environments > 1)
+			row += "   regret " + Decimal(regret[i]) + "   " + std::to_string(wins[i]) + "/" + std::to_string(environments);
 		if (!titles.empty()) row += "   titre " + Decimal(titles[i]*100) + " %";
 		plan.diagnostics.push_back(row);
 		}

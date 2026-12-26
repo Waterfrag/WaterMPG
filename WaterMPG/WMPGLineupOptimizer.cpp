@@ -154,6 +154,7 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 			const bool future = job.gameweek > std::max(day.divisionGameweek, first);
 			WMPGLineupInput lineupInput{ future ? available : input.dataSet, context, input.cancelRequested };
 			lineupInput.threads = 0;   // Peu de compos calculables en meme temps (dependances) : scenarios en parallele aussi.
+			lineupInput.lineupOnly = true;
 			const WMPGLineupPlan plan = Optimize(lineupInput);
 			if (plan.valid) job.lineup = plan.lineup;
 			job.stockAfter = stockBefore;

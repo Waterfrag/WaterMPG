@@ -59,6 +59,7 @@ Tout est rangé dans `WaterMPGData/`, à côté de l'exécutable :
 | `settings.json`                     | Modules choisis et valeurs des paramètres                                                 |
 | `cache/`                            | Réponses brutes de l'API, de MPGStats et de ClubElo, avec durée de validité par ressource |
 | `corrections/championnat_<id>.json` | Corrections manuelles de statut ou de poste                                               |
+| `WaterMPG.db`                       | Scénarios préparés à la main (Banque de scénarios), nettoyés automatiquement              |
 | `window.ini`                        | Position des fenêtres                                                                     |
 
 ## Modes en ligne de commande

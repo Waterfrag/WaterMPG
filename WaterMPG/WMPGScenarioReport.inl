@@ -158,7 +158,7 @@ Report Prepare(const WMPGMercatoDataSet& data,const WMPGParameterSet& params,con
 			validation.latentSeed^=0x3111db5u;
 			process("validation",all,validation);
 			if(!request.allLots) continue;
-			if(validation.stress>0)
+			if(validation.Robustness())
 				for(int env=3;env<=8;++env)
 					{
 					auto stressed=validation;
@@ -182,6 +182,7 @@ Report Prepare(const WMPGMercatoDataSet& data,const WMPGParameterSet& params,con
 			process("titre",future,title);
 			}
 		}
+	const auto cleaned=request.action==Action::Generate ? Clean(false) : std::string();
 	const auto after=Stats();
 	const auto errors=after.errors-before.errors;
 	std::ostringstream summary;
@@ -190,6 +191,7 @@ Report Prepare(const WMPGMercatoDataSet& data,const WMPGParameterSet& params,con
 		<<", corrompus "<<after.corrupt-before.corrupt<<", erreurs SQLite "<<errors
 		<<". Temps cumules en ms : generation "<<(after.generationUs-before.generationUs)/1000.0
 		<<", lecture "<<(after.readUs-before.readUs)/1000.0<<", ecriture "<<(after.writeUs-before.writeUs)/1000.0<<"\n";
+	if(!cleaned.empty()) summary<<cleaned<<"\n";
 	if(errors) summary<<"SQLite : "<<LastError()<<"\n";
 	return {ok && !errors && !(cancel && cancel->load()),summary.str()+out.str()};
 	}

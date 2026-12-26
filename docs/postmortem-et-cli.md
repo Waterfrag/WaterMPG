@@ -62,6 +62,9 @@ suspensions...), utilises par l'optimiseur.
 
 ### 1.3 Compo de l'optimiseur (`WMPGRecommendPostMortem`)
 
+`WMPGRecommendPostMortems` calcule plusieurs journees a la fois (une par coeur, coeurs restants partages
+entre elles) ; le resultat ne depend pas du nombre de threads.
+
 La journee est reconstituee telle que l'optimiseur l'aurait vue en phase de preparation :
 - donnees du championnat tronquees a la veille de la journee reelle (`WMPGTruncateSeason` : notes,
   bilans des clubs, ClubElo) ; postes de l'epoque ;

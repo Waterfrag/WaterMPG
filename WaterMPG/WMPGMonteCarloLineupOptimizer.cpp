@@ -78,6 +78,9 @@ namespace
 		bool suspensionsServed = false;   // Voir WMPGLineupInput.
 		int decision = 0, seasonDraws = 1000;
 		double stress = 0.5;
+		bool robustness = false;
+		// Hypotheses perturbees : necessaires au choix par regret, sinon seulement affichees (a la demande).
+		bool Robustness() const { return stress > 0 && (robustness || decision == 1); }
 
 		int recentMatches = 3;
 		double previousSeasonMatches = 6.0;
@@ -137,6 +140,7 @@ namespace
 		s.decision = p.GetInt("decision");
 		s.seasonDraws = p.GetInt("seasonDraws");
 		s.stress = p.Get("stress");
+		s.robustness = p.GetBool("robustness");
 		s.recentMatches = p.GetInt("recentMatches");
 		s.previousSeasonMatches = p.Get("previousSeasonMatches");
 		s.statusHistory = p.GetBool("statusHistory");
@@ -941,7 +945,7 @@ namespace
 				: m_match(std::move(match)), m_myHome(myHome), m_cancel(cancel),
 				m_threads(threads > 0 ? threads : static_cast<int>((std::max)(1u, std::thread::hardware_concurrency())))
 				{
-				m_scenarios = ProjectScenarios(scenarios, forecasts, fixtures, settings, cancel);
+				m_scenarios = ProjectScenarios(scenarios, forecasts, fixtures, settings, cancel, m_threads);
 				}
 
 			void Opponents(std::vector<WMPGTeamSheet> choices) { m_choices = std::move(choices); }
@@ -1248,6 +1252,7 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.AddBool("uncertainty", "Incertitude des parametres", false, "Beta pour la presence, gamma pour les buts, normale pour la note. Experimental.");
 	p.AddBool("mixOpponent", "Strategies adverses", true, "Tire une formation et un bonus selon l'historique et le stock connu.");
 	p.AddInt("decision", "Objectif des finalistes", 0, 0, 2, "0 : points attendus. 1 : regret maximal minimum. 2 : probabilite de titre en ligue complete, sinon points.");
+	p.AddBool("robustness", "Afficher les tests de robustesse", false, "Rejoue les finalistes dans 8 hypotheses perturbees et affiche leur regret (Preparation, Robustesse et validation). Calcul nettement plus long ; ne change pas la compo, sauf objectif 1 qui les calcule toujours.");
 	p.AddFloat("stress", "Amplitude des tests de robustesse", 0.5, 0.0, 1.0, "Variation de note du gardien adverse. Les autres variations sont proportionnelles.");
 	p.AddInt("seasonDraws", "Saisons par finaliste", 1000, 100, 10000, "Trajectoires communes pour le mode titre.");
 	p.SetCurrentGroup("Temps de jeu");
@@ -1424,7 +1429,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	if (day.tournament) simulator.SetDrawPoints(1.5);
 	simulator.Opponents(OpponentDraws(day,settings,builder,opponentSquad,opponentSheet,
 		builder.BuildBest(mySquad,"343"),plan.forecasts,settings.simulations));
-	if (!input.quick && !input.bonusGainsOnly)
+	if (!input.quick && !input.bonusGainsOnly && !input.lineupOnly)
 		for (std::size_t i = 0; i < plan.forecasts.size(); ++i)
 			plan.forecasts[i].ratingDistribution = simulator.PlayerRatings(i);
 
@@ -1845,7 +1850,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 			opponentSheet,refinedSheets,best,bonusSheets,plan,recommendedSheet,recommendedEvaluation);
 		if (simulator.Cancelled()) return plan;
 		}
-	if (!input.quick)
+	if (!input.quick && !input.lineupOnly)
 		{
 		const WMPGTeamSheet* impactSheet = &best;
 		for (const auto& candidate : refinedSheets)

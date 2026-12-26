@@ -550,26 +550,28 @@ void WMPGPostMortemState::StartAnalysis()
 		// 3. Compo recommandee la veille de chaque journee, rejouee avec les notes reelles.
 		WMPGMonteCarloLineupOptimizer optimizer;
 		for (const auto& [id, value] : parameters) optimizer.GetParameters().Set(id, value);
+		optimizer.GetParameters().Set("robustness", 0);   // Diagnostic non affiche ici.
 
-		int done = 0;
-		for (std::size_t i = data->gameweeks.size(); i-- > 0;)
+		std::atomic<int> finished = 0;
+		auto progress = [&](int count)
 			{
-			if (job->cancel) return;
-			const WMPGPostMortemGameweek& gameweek = data->gameweeks[i];
-			setStep("Optimiseur de compo : " + std::string(data->tournament ? "tour " : "journee ") + std::to_string(gameweek.gameweek)
-				+ " (" + std::to_string(++done) + " / " + std::to_string(data->gameweeks.size()) + ")");
-
-			const auto recommendation = WMPGRecommendPostMortem(*data, gameweek, *full, optimizer, &job->cancel, options.useMpgStatuses, &corrections,
-				false, false, firstPass[i] ? &*firstPass[i] : nullptr);
-			if (job->cancel) return;
-			if (!recommendation) continue;
-
-			std::optional<WMPGPostMortemAnalysis> analysis = WMPGAnalysePostMortem(*data, gameweek, engine, options, &job->cancel, &*recommendation);
-			if (job->cancel) return;
-
-			std::lock_guard lock(job->mutex);
-			job->done.emplace_back(i, std::move(analysis));
-			}
+			setStep("Optimiseur de compo : " + std::to_string(count) + " / " + std::to_string(data->gameweeks.size())
+				+ (data->tournament ? " tours calcules" : " journees calculees"));
+			};
+		progress(0);
+		WMPGRecommendPostMortems(*data, *full, optimizer, &job->cancel, options.useMpgStatuses, &corrections, false, false, firstPass,
+			[&](std::size_t i, std::optional<WMPGPostMortemRecommendation> recommendation, double)
+			{
+			if (recommendation)
+				{
+				std::optional<WMPGPostMortemAnalysis> analysis = WMPGAnalysePostMortem(*data, data->gameweeks[i], engine, options, &job->cancel, &*recommendation);
+				if (job->cancel) return;
+				std::lock_guard lock(job->mutex);
+				job->done.emplace_back(i, std::move(analysis));
+				}
+			progress(++finished);
+			});
+		if (job->cancel) return;
 		setStep({});
 		});
 	}

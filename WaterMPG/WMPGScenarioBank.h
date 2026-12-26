@@ -19,7 +19,12 @@ Statistics Stats();
 std::string LastError();
 void ReleaseMemory();
 std::uintmax_t DiskBytes();
-enum class Action { Generate, Validate, Benchmark };
+// Nettoyage automatique (demarrage de l'application, fin d'une preparation) : simulations plus vieilles que
+// MaxAgeDays effacees et, si wholeFile, base supprimee en entier au-dela de MaxDiskMiB. Resume (vide : rien a faire).
+inline constexpr int MaxAgeDays = 7, MaxDiskMiB = 1024;
+std::string Clean(bool wholeFile, std::uintmax_t maxBytes = std::uintmax_t(MaxDiskMiB)*1024*1024);
+// Compute : calculs (RAM seule, plus rapide que relire la base). Generate : complete aussi la base.
+enum class Action { Compute, Generate, Validate, Benchmark };
 struct Request
 	{
 	int first=1, last=1, count=10000, workers=4;

@@ -132,6 +132,7 @@ void WMPGApplication::Draw()
 	if (!m_savedTokenTried)
 		{
 		m_savedTokenTried = true;
+		m_cleanJob = std::async(std::launch::async, []() { return WMPGBank::Clean(true); });
 
 		const std::string savedToken = m_state.LoadSavedToken();
 		if (!savedToken.empty())
@@ -302,6 +303,11 @@ void WMPGApplication::DrawBank()
 	ImGui::SetNextWindowSize(ImVec2(850,570),ImGuiCond_FirstUseEver);
 	if(ImGui::Begin("Banque de scénarios",&m_showBank))
 		{
+		if(m_cleanJob.valid() && m_cleanJob.wait_for(std::chrono::seconds(0))==std::future_status::ready)
+			{
+			m_cleanReport=m_cleanJob.get();
+			m_diskBytes=DiskBytes();
+			}
 		const auto stats=Stats();
 		ImGui::Text("RAM %.1f / %d Mio   SQLite %.1f Mio",stats.bytes/1048576.0,MemoryMiB,m_diskBytes/1048576.0);
 		ImGui::Text("Blocs en session : RAM %llu   disque %llu   générés %llu   corrompus %llu   erreurs %llu",
@@ -310,6 +316,8 @@ void WMPGApplication::DrawBank()
 			static_cast<unsigned long long>(stats.errors));
 		ImGui::Text("Temps cumulés (ms) : génération %.1f   lecture %.1f   écriture %.1f   projection %.1f",
 			stats.generationUs/1000.,stats.readUs/1000.,stats.writeUs/1000.,stats.projectionUs/1000.);
+		ImGui::TextDisabled("Les calculs n'utilisent que la RAM. Base nettoyée au démarrage : plus de %d jours, ou %d Mio dépassés.",MaxAgeDays,MaxDiskMiB);
+		if(!m_cleanReport.empty()) ImGui::TextWrapped("%s",m_cleanReport.c_str());
 		if(ImGui::Button("Actualiser la taille")) m_diskBytes=DiskBytes();
 		ImGui::SameLine();
 		if(ImGui::Button("Libérer la RAM")) ReleaseMemory();
@@ -337,7 +345,7 @@ void WMPGApplication::DrawBank()
 			ImGui::Checkbox("Inclure validation, robustesse, finalistes, audit et titre",&m_request.allLots);
 			const auto& parameters=engine.GetLineupOptimizers().Selected().GetParameters();
 			const double blocks=std::ceil((std::max)(0.0,double(m_request.count))/1024.);
-			const double lots=m_request.allLots ? (parameters.Get("stress")>0 ? 11 : 5) : (m_request.marketLots ? 2 : 1);
+			const double lots=m_request.allLots ? (parameters.Get("stress")>0 && (parameters.Get("robustness")!=0 || parameters.Get("decision")==1) ? 11 : 5) : (m_request.marketLots ? 2 : 1);
 			const double weeks=(std::max)(0.0,double(m_request.last)-m_request.first+1);
 			ImGui::Text("Volume indicatif hors en-têtes et scores : %.1f Mio",weeks*lots*blocks*data.players.size()*8/1024.);
 			if(stats.errors) ImGui::TextWrapped("Erreur SQLite, cache RAM disponible : %s",LastError().c_str());

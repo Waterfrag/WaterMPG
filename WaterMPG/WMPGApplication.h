@@ -50,6 +50,8 @@ class WMPGApplication : public Water::WUIApplication
 		int m_bankGeneration=-1;
 		WMPGBank::Request m_request;
 		std::atomic<bool> m_stopBank{false};
+		std::future<std::string> m_cleanJob;   // Nettoyage de la base de scenarios au demarrage.
+		std::string m_cleanReport;
 		std::future<WMPGBank::Report> m_bankJob;
 		std::string m_bankReport;
 		char m_searchBank[96]={};

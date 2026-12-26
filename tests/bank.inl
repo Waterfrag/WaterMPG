@@ -25,12 +25,19 @@ auto a=universe.Find("0_0"),b=universe.Find("0_2");
 auto first=ProjectScenarios(900,{a,b},games,model,nullptr);
 assert(Stats().generated==2 && Stats().hits==2);
 ReleaseMemory();
+// Un calcul ne lit pas la base : il retire les memes scenarios.
 auto more=ProjectScenarios(1100,{b,a},games,model,nullptr);
-assert(Stats().reads==2 && Stats().generated==4);
+assert(Stats().reads==0 && Stats().generated==6);
+const auto threaded=ProjectScenarios(1100,{b,a},games,model,nullptr,8);
+for(int i=0;i<1100;++i) assert(threaded[i].ratings==more[i].ratings && threaded[i].goals==more[i].goals);
+ReleaseMemory();
+const auto redrawn=ProjectScenarios(1100,{b,a},games,model,nullptr,8);
+for(int i=0;i<1100;++i) assert(redrawn[i].ratings==more[i].ratings && redrawn[i].goals==more[i].goals);
+assert(Stats().generated==10 && !Stats().errors);
 auto gk=a;
 gk.baseRating+=0.5;
 auto margin=ProjectScenarios(900,{gk},games,model,nullptr);
-assert(Stats().generated==4);
+assert(Stats().generated==10);
 for(int i=0;i<900;++i)
 	{
 	assert(first[i].ratings[0]==more[i].ratings[1] && first[i].goals[1]==more[i].goals[0]);
@@ -40,12 +47,12 @@ for(int i=0;i<900;++i)
 	}
 auto changed=data;
 changed.players[0].forcedPlayProbability=0;
-assert(Prepare(changed,params,req).ok && Stats().generated==5);
+assert(Prepare(changed,params,req).ok && Stats().generated==11);
 changed=data;
 changed.mercato.remainingBudget=100;
 std::reverse(changed.players.begin(),changed.players.end());
 for(auto& p:changed.players) p.quotation+=4;
-assert(Prepare(changed,params,req).ok && Stats().generated==5);
+assert(Prepare(changed,params,req).ok && Stats().generated==11);
 MatchSource fixture(universe,0,games,model);
 assert(std::filesystem::exists(path/"WaterMPG.db"));
 {
@@ -60,7 +67,7 @@ req.action=Action::Validate;
 assert(!Prepare(data,params,req).ok && Stats().corrupt==1);
 ReleaseMemory();
 req.action=Action::Generate;
-assert(Prepare(data,params,req).ok && Stats().generated==6);
+assert(Prepare(data,params,req).ok && Stats().generated==12);
 req.action=Action::Validate;
 assert(Prepare(data,params,req).ok);
 auto after=ProjectScenarios(900,{a,b},games,model,nullptr);
@@ -77,6 +84,7 @@ assert(Prepare(data,params,req).ok && Stats().reads==4 && Stats().generated==0);
 req.marketLots=false;
 req.action=Action::Generate;
 req.allLots=true;
+params.Set("robustness",1);
 assert(!Prepare(data,params,req,&stop).ok);
 assert(Prepare(data,params,req).ok);
 req.action=Action::Validate;
@@ -90,6 +98,23 @@ fromBank.quick=true;
 fromBank.validationLot=true;
 assert(engine.Optimize(fromBank).valid);
 assert(Stats().generated==ready);
+// Compo seule (analyse de ligue) : meme choix, sans les mesures d'affichage.
+fromBank.quick=fromBank.validationLot=false;
+for(int mode:{0,1})
+	{
+	params.Set("decision",mode);
+	fromBank.lineupOnly=false;
+	fromBank.threads=1;
+	const auto complete=engine.Optimize(fromBank);
+	fromBank.lineupOnly=true;
+	fromBank.threads=4;
+	const auto light=engine.Optimize(fromBank);
+	assert(light.valid && light.lineup.composition==complete.lineup.composition && light.lineup.starters==complete.lineup.starters);
+	assert(light.lineup.bench==complete.lineup.bench && light.lineup.bonus==complete.lineup.bonus && light.lineup.captain==complete.lineup.captain);
+	assert(light.impacts.empty() && !complete.impacts.empty());
+	}
+params.Set("decision",0);
+params.Set("robustness",0);
 params.Set("seed",2);
 assert(!Prepare(data,params,req).ok);
 params.Set("seed",1);
@@ -115,6 +140,24 @@ assert(integrity.next() && std::string(reinterpret_cast<const char*>(sqlite3_col
 SqlStatement fks(database.db,"PRAGMA foreign_key_check");
 assert(!fks.next());
 }
+// Nettoyage : simulations trop vieilles, puis base entiere au-dela du plafond.
+assert(Clean(true).empty());
+auto rows=[]{SqlStatement q(database.db,"SELECT COUNT(*) FROM T_SIMULATION");assert(q.next());return sqlite3_column_int(q.stmt,0);};
+const int kept=rows();
+database.sql("UPDATE T_SIMULATION SET created_utc=datetime('now','-8 days') WHERE id=(SELECT MIN(id) FROM T_SIMULATION)");
+assert(!Clean(true).empty() && rows()==kept-1);
+{
+SqlStatement orphan(database.db,"PRAGMA foreign_key_check");
+assert(!orphan.next());
+}
+assert(Clean(true).empty() && rows()==kept-1);
+assert(!Clean(false,1).size() && DiskBytes()>0);
+assert(!Clean(true,1).empty() && DiskBytes()==0);
+assert(ProjectScenarios(900,{a,b},games,model,nullptr).size()==900 && DiskBytes()==0);
+req.action=Action::Generate;
+assert(Prepare(past,params,req).ok);
+req.action=Action::Validate;
+assert(Prepare(past,params,req).ok);
 SetDirectory(path/"parallel");
 std::vector<std::future<Handle>> readers;
 for(int t=0;t<12;++t) readers.push_back(std::async(std::launch::async,[&]{return fixture.Get(0,Action::Generate,nullptr);}));

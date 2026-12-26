@@ -367,9 +367,9 @@ Projection du reste de la saison pour tous les coachs de la ligue chargée (sais
 - la compo précédente de l’adversaire (qui sert à prévoir la sienne) est celle calculée pour lui à la journée d’avant ;
 - les statuts actuels (blessures, suspensions) valent jusqu’à la journée à préparer ; ensuite tous les joueurs sont supposés disponibles.
 
-Les compos sont calculées en parallèle : chacune démarre dès que la compo précédente de son coach et celle de son adversaire sont prêtes, et chaque préparation simule elle-même ses scénarios sur plusieurs cœurs (environ 20 s pour 8 coachs et 6 journées sur 20 cœurs). Une barre indique les étapes faites (compos, puis journées simulées).
+Les compos sont calculées en parallèle : chacune démarre dès que la compo précédente de son coach et celle de son adversaire sont prêtes, et chaque préparation simule elle-même ses scénarios sur plusieurs cœurs (environ une minute pour 8 coachs, 6 journées et 10 000 simulations sur 20 cœurs ; environ 15 s avec 2 000). Seul le choix de la compo est calculé : l'audit, les tests de robustesse et l'impact de chaque joueur, propres à l'onglet Préparation, sont sautés sans changer la compo. Une barre indique les étapes faites (compos, puis journées simulées).
 
-**Simulation.** Des saisons complètes sont ensuite simulées avec ces compos, bonus compris : une seule série de prestations par journée, commune à tous les matchs. Les matchs déjà terminés comptent avec leur score officiel ; une journée en direct est simulée entièrement (les notes déjà tombées sont ignorées). Les scénarios viennent de la banque en cache (lot titre). Le résultat ne dépend pas du nombre de threads.
+**Simulation.** Des saisons complètes sont ensuite simulées avec ces compos, bonus compris : une seule série de prestations par journée, commune à tous les matchs. Les matchs déjà terminés comptent avec leur score officiel ; une journée en direct est simulée entièrement (les notes déjà tombées sont ignorées). Les scénarios viennent de la banque en RAM (lot titre). Le résultat ne dépend pas du nombre de threads.
 
 **Réglages** : *Saisons simulées* (5 000 par défaut, 100 à 50 000) ; *Force (tous contre tous)*, décochée par défaut, qui ajoute pour chaque saison et chaque journée les matchs de chaque coach contre chacun des autres, avec les mêmes compos sans leur bonus.
 
@@ -519,7 +519,8 @@ Chargement et analyse tournent en arrière-plan ; les journées apparaissent au 
 1. compo réelle rejouée et compos optimales de chaque formation (rapide) ;
 2. si *Comparer à l'optimiseur de compo* est coché : compo que l'optimiseur aurait recommandée
    la veille de chaque journée (lent la première fois : chargement du détail de tous les joueurs
-   du championnat et de l'historique ClubElo, puis cache).
+   du championnat et de l'historique ClubElo, puis cache). Plusieurs journées sont calculées à la
+   fois, sur tous les cœurs : elles peuvent s'afficher dans le désordre.
 
 **Espérance et chance.** Quand l'optimiseur a été calculé pour la journée, la compo réelle, celle de
 l'optimiseur et les compos optimales sont aussi évaluées avec ce qu'on savait la veille, sur les

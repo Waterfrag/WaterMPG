@@ -4,7 +4,7 @@ Ouvrir WaterMPG.sln avec Visual Studio 2022 et compiler en Release x64 dans l'ar
 
 ## Fonctionnement
 
-Le mercato simulé et l'optimiseur Monte Carlo utilisent automatiquement la banque. Au premier calcul, le moteur génère les blocs manquants. Pour anticiper ce coût, charger le championnat puis ouvrir **Fichier → Banque de scénarios**. Choisir les journées et le nombre de tirages par lot. La fenêtre indique les lectures, les générations et les erreurs SQLite. Libérer la RAM conserve la base.
+Le mercato simulé et l'optimiseur Monte Carlo utilisent automatiquement la banque. Les calculs tirent les scénarios en parallèle et les gardent en RAM. Ils ne lisent ni n'écrivent la base : les retirer est plus rapide que les relire, avec exactement les mêmes valeurs. La base sert à inspecter, vérifier ou interroger en SQL des simulations préparées à la main : charger le championnat puis ouvrir **Fichier → Banque de scénarios**. Choisir les journées et le nombre de tirages par lot. La fenêtre indique les lectures, les générations et les erreurs SQLite. Libérer la RAM conserve la base.
 
 Chaque affiche est simulée avec les joueurs des deux clubs présents dans les données du championnat, triés par identifiant. La répartition des buts peut donc changer par rapport à une simulation limitée aux joueurs des deux effectifs MPG. Les joueurs hors effectif concourent aussi pour les buts. La banque conserve les scores des clubs, les notes brutes, les absences et les buts individuels. Le moteur applique ensuite la marge gardien et l'arrondi lors de la projection sur les effectifs MPG.
 
@@ -21,7 +21,7 @@ Exécuter chaque commande séparément et attendre sa fin. Exemple pour six jour
 ```
 
 - Sans option de lot, la commande traite uniquement la recherche.
-- `--market-lots` ajoute la validation. `--all-lots` inclut les variantes de robustesse actives, les finalistes, l'audit et le titre. Chaque lot reçoit le nombre de tirages demandé. Le volume peut donc atteindre onze fois celui du lot principal.
+- `--market-lots` ajoute la validation. `--all-lots` inclut les variantes de robustesse (si `robustness` est activé ou `decision` = 1), les finalistes, l'audit et le titre. Chaque lot reçoit le nombre de tirages demandé. Le volume peut donc atteindre onze fois celui du lot principal.
 - `--validate-scenarios` relit les blocs sur disque et signale les absences ou corruptions sans les réparer. Relancer la génération pour les reconstruire.
 - `--benchmark` effectue deux passages en conservant le cache existant.
 - `--league` accepte PL, L1, L2, LDC ou un identifiant numérique. Pour retrouver les mêmes prévisions, utiliser les mêmes réglages sauvegardés, corrections et données que dans l'interface. Au besoin, préciser `--division ID` et `--details`. L'option `--refresh` force le rafraîchissement des données source.
@@ -47,7 +47,12 @@ ORDER BY mean_goals DESC;
 
 Pour 10 000 tirages, la banque stocke dix blocs, soit 10 240 scénarios par affiche. La vue SQL inclut les blocs entiers. Le rapport et les optimiseurs utilisent exactement le nombre demandé. Augmenter ce nombre réutilise le préfixe existant.
 
-Une nouvelle empreinte est calculée quand les prévisions utiles, la graine, le format ou la version du compilateur changent. Les anciennes simulations restent sur disque. Pour une purge complète, fermer toutes les instances de WaterMPG puis supprimer uniquement WaterMPG.db et ses éventuels fichiers WaterMPG.db-wal et WaterMPG.db-shm. La prochaine utilisation reconstruira la banque.
+Une nouvelle empreinte est calculée quand les prévisions utiles, la graine, le format ou la version du compilateur changent. Les anciennes simulations restent sur disque jusqu'au nettoyage automatique :
+
+- au démarrage de l'application, une base de plus de 1 Gio est supprimée en entier, y compris des simulations récentes, sauf si un autre programme l'utilise (nouvel essai au lancement suivant) ;
+- au démarrage et à la fin de chaque génération, les simulations écrites il y a plus de 7 jours sont effacées et la place est rendue au disque.
+
+Les modes en ligne de commande ne suppriment jamais la base entière. Le résultat du nettoyage s'affiche dans la fenêtre Banque de scénarios. Pour une purge complète à la main, fermer toutes les instances de WaterMPG puis supprimer uniquement WaterMPG.db et ses éventuels fichiers WaterMPG.db-wal et WaterMPG.db-shm. La prochaine utilisation reconstruira la banque.
 
 ## Tests
 

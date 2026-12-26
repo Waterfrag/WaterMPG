@@ -149,7 +149,7 @@ std::vector<double> TitleProbabilities(const WMPGLineupInput& input, const Setti
 			if (past != day.history.end() && !past->second.empty()) context.opponentPreviousLineup = past->second.back();
 			sheets[index] = PredictOpponentSheet(context,match,builder,squads[index]);
 			}
-		const auto scenarios = ProjectScenarios(n,forecast,forecaster.GetFixtures(),model,input.cancelRequested);
+		const auto scenarios = ProjectScenarios(n,forecast,forecaster.GetFixtures(),model,input.cancelRequested,input.threads > 0 ? input.threads : static_cast<int>(std::thread::hardware_concurrency()));
 		if (static_cast<int>(scenarios.size()) != n) return {};
 		for (int s = 0; s < n; ++s)
 			{

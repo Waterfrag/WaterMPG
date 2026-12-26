@@ -14,9 +14,10 @@ Dans **Paramètres → Composition → Simulation**, choisir les paramètres sui
 | uncertainty | désactivé | Active les tirages de paramètres individuels |
 | mixOpponent | activé | Utilise plusieurs formations adverses et le stock de bonus |
 | stress | 0,5 | Amplitude en points de note du test gardien. Zéro désactive les perturbations |
+| robustness | désactivé | Affiche les tests de robustesse (regret). Les huit hypothèses perturbées sont alors rejouées à chaque préparation, nettement plus longue. Ne change pas la compo |
 | seasonDraws | 1 000 | Nombre de trajectoires du mode titre, de 100 à 10 000 |
 
-**Préparation → Robustesse et validation** affiche les écarts entre finalistes à bonus fixé. Le nombre de simulations en haut de la fenêtre est la taille d'un lot. Le temps total comprend la recherche, la validation, les tests de sensibilité et l’audit. Les calculs rapides du mercato et du coût futur des bonus conservent leur recherche réduite. Le calcul complet est plus long que dans la version initiale.
+**Préparation → Robustesse et validation** affiche les écarts entre finalistes à bonus fixé. Le regret et les victoires par hypothèse n'y figurent que si **Afficher les tests de robustesse** est coché ou si l'objectif est le regret (`decision` = 1), qui en a besoin pour choisir. Le nombre de simulations en haut de la fenêtre est la taille d'un lot. Le temps total comprend la recherche, la validation, les tests de sensibilité s'ils sont demandés et l’audit. Les calculs rapides du mercato et du coût futur des bonus conservent leur recherche réduite. Le calcul complet est plus long que dans la version initiale.
 
 ## Interpréter le résultat
 

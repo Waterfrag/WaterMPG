@@ -174,6 +174,7 @@ struct WMPGLineupInput
 	int firstScenario = 0;            // Evaluation rapide : premier scenario du lot (marches du mercato : des scenarios differents chacun).
 	int checkScenarios = 0;           // Evaluation rapide : la compo choisie est notee sur autant de scenarios suivants, pas sur ceux du choix (0 : memes scenarios).
 	bool suspensionsServed = false;   // Journee simulee apres la prochaine : les suspendus d'aujourd'hui sont de retour.
+	bool lineupOnly = false;          // Meme compo, sans les mesures d'affichage : audit, robustesse, impacts, distributions (analyse de ligue).
 	bool validationLot = false;       // Marches reconstruits, independants du lot des effectifs ideaux.
 	// Threads pour evaluer les scenarios de chaque compo (0 : nombre de coeurs). 1 (sequentiel) quand l'appelant
 	// lance deja plusieurs optimisations en parallele (mercato, post mortem) : evite d'empiler les threads.

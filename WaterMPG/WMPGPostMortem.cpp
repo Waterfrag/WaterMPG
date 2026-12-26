@@ -19,7 +19,10 @@
 #include <array>
 #include <cstdlib>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
+#include <future>
+#include <thread>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -727,7 +730,7 @@ WMPGPostMortemData WMPGLoadPostMortem(const WMPGClient& client, const WMPGCache&
 std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
 	const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer, const std::atomic<bool>* cancel,
 	bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle,
-	const WMPGPostMortemAnalysis* hindsight)
+	const WMPGPostMortemAnalysis* hindsight, int threads)
 	{
 	// Reconstitue la journee telle que l'optimiseur l'aurait vue en phase de preparation : donnees
 	// tronquees, statuts et corrections de la journee, effectifs et bonus de l'epoque, compo d'origine
@@ -828,6 +831,7 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 					}
 
 	WMPGLineupInput input { truncated, day, cancel };
+	input.threads = threads;
 	auto& inventory = day.teams[opponentId].bonuses;
 	inventory = data.initialBonuses;
 	day.bonusHorizon = std::max(1,data.seasonLength-gameweek.gameweek+1);
@@ -884,6 +888,35 @@ std::optional<WMPGPostMortemRecommendation> WMPGRecommendPostMortem(const WMPGPo
 		if (const WMPGPlayerProfile* profile = truncated.FindPlayer(id); profile && profile->availability != WMPGPlayerAvailability::Available)
 			recommendation.unavailable.push_back(profile->GetDisplayName() + " (" + WMPGAvailabilityName(profile->availability) + ")");
 	return recommendation;
+	}
+
+void WMPGRecommendPostMortems(const WMPGPostMortemData& data, const WMPGMercatoDataSet& fullData, const WMPGLineupOptimizer& optimizer,
+	const std::atomic<bool>* cancel, bool useMpgStatuses, const WMPGCorrectionSet* corrections, bool presenceOracle, bool opponentOracle,
+	const std::vector<std::optional<WMPGPostMortemAnalysis>>& hindsights,
+	const std::function<void(std::size_t, std::optional<WMPGPostMortemRecommendation>, double)>& done)
+	{
+	const std::size_t count = data.gameweeks.size();
+	if (count == 0) return;
+	const std::size_t cores = std::max(1u, std::thread::hardware_concurrency());
+	const std::size_t workers = std::min(count, cores);
+	std::atomic<std::size_t> next = 0;
+	auto work = [&]()
+		{
+		for (std::size_t n; (n = next++) < count;)
+			{
+			if (cancel && cancel->load()) return;
+			const std::size_t i = count - 1 - n;
+			const auto start = std::chrono::steady_clock::now();
+			auto recommendation = WMPGRecommendPostMortem(data, data.gameweeks[i], fullData, optimizer, cancel, useMpgStatuses, corrections,
+				presenceOracle, opponentOracle, i < hindsights.size() && hindsights[i] ? &*hindsights[i] : nullptr, static_cast<int>(cores / workers));
+			if (cancel && cancel->load()) return;
+			done(i, std::move(recommendation), std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+			}
+		};
+	std::vector<std::future<void>> pool;
+	for (std::size_t t = 1; t < workers; ++t) pool.push_back(std::async(std::launch::async, work));
+	work();
+	for (auto& worker : pool) worker.get();
 	}
 
 std::optional<WMPGPostMortemAnalysis> WMPGAnalysePostMortem(const WMPGPostMortemData& data, const WMPGPostMortemGameweek& gameweek,
