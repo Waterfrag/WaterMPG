@@ -465,6 +465,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		};
 
 	std::vector<Candidate> candidates;
+	std::vector<std::string> failures;     // Raisons des formations impossibles, sans doublon.
 	for (const Variant& variant : VARIANTS)
 		{
 		const bool hybrid = variant.defenders + variant.midfielders + variant.attackers > 10;
@@ -477,7 +478,12 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		base.Set("budget.maxShare.D", std::min(1.0, saved.at("budget.maxShare.D") * variant.defenders / 3.0));
 
 		WMPGSquadPlan plan = choose(marketBids);
-		if (!plan.feasible) continue;
+		if (!plan.feasible)
+			{
+			for (const std::string& message : plan.messages)
+				if (std::find(failures.begin(), failures.end(), message) == failures.end()) failures.push_back(message);
+			continue;
+			}
 
 		std::vector<std::string> ids;
 		for (const WMPGSquadPick& pick : plan.picks)
@@ -531,6 +537,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		{
 		WMPGSquadPlan plan;
 		plan.messages.push_back("Aucun effectif candidat ne respecte les contraintes.");
+		plan.messages.insert(plan.messages.end(), failures.begin(), failures.end());
 		return plan;
 		}
 

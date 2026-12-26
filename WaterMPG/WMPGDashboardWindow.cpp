@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <exception>
 #include <string>
 #include <utility>
@@ -104,6 +105,23 @@ void WMPGDashboardWindow::DrawSimulation()
 		}
 	}
 
+// Identifiant MPG d'un tournoi a partir d'une saisie libre : identifiant complet, lien contenant cet identifiant
+// ou code court affiche par MPG (UWRRJMHX). Vide si rien d'exploitable.
+static std::string TournamentIdFromInput(const std::string& input)
+	{
+	const std::string prefix = "mpg_tournament_";
+	const std::size_t found = input.find(prefix);
+	std::string code;
+	for (std::size_t i = found == std::string::npos ? 0 : found + prefix.size(); i < input.size(); ++i)
+		{
+		const unsigned char character = static_cast<unsigned char>(input[i]);
+		if (std::isalnum(character)) code += static_cast<char>(std::toupper(character));
+		else if (found != std::string::npos) break;       // Fin de l'identifiant dans un lien.
+		else if (!std::isspace(character)) return {};
+		}
+	return code.empty() ? std::string() : prefix + code;
+	}
+
 // Appel synchrone (bouton) : liste des tournois publics ouverts.
 void WMPGDashboardWindow::LoadPublicTournaments()
 	{
@@ -161,14 +179,16 @@ void WMPGDashboardWindow::DrawTournaments()
 
 	// Tournoi prive ou deja connu : saisie directe de l'identifiant.
 	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
-	ImGui::InputTextWithHint("##TournamentId", "mpg_tournament_...", m_tournamentId, sizeof(m_tournamentId));
+	ImGui::InputTextWithHint("##TournamentId", "Code ou lien du tournoi", m_tournamentId, sizeof(m_tournamentId));
+	ImGui::SetItemTooltip("Code MPG (ex. UWRRJMHX), identifiant mpg_tournament_... ou lien.\nInutile d'etre inscrit : MPG n'inscrit qu'au premier enregistrement d'une equipe,\nle tournoi n'apparait dans \"Mes ligues et tournois\" qu'ensuite.");
 	ImGui::SameLine();
-	if (ImGui::Button("Calculer##TournamentId") && m_tournamentId[0] != '\0')
+	const std::string typedId = TournamentIdFromInput(m_tournamentId);
+	if (ImGui::Button("Calculer##TournamentId") && !typedId.empty())
 		{
 		WMPGCompetition tournament;
 		tournament.type = WMPGCompetitionType::Tournament;
-		tournament.id = m_tournamentId;
-		tournament.name = std::string("Tournoi ") + m_tournamentId;
+		tournament.id = typedId;
+		tournament.name = "Tournoi " + typedId.substr(std::string("mpg_tournament_").size());
 		open(tournament);
 		}
 

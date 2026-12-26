@@ -61,7 +61,13 @@ namespace
 		std::array<int, WMPG_POSITION_COUNT> depth = {};
 		double playableThreshold = 0.4;
 		bool keeperRotation = true;
-		int Need(std::size_t position) const { return std::max(0, std::min(maximum[position], starters[position] + depth[position])); }
+		// Joueurs jouables existants par poste : le besoin de profondeur ne peut pas les depasser (-1 : pas de borne).
+		std::array<int, WMPG_POSITION_COUNT> playableLimit = { -1, -1, -1, -1 };
+		int Need(std::size_t position) const
+			{
+			const int need = std::max(0, std::min(maximum[position], starters[position] + depth[position]));
+			return playableLimit[position] >= 0 ? std::min(need, playableLimit[position]) : need;
+			}
 
 		// Valeur du joueur au rang 'rank' de son poste : note effective x poids du poste x poids de la place.
 		// Un remplacant non jouable ne vaut rien (il ne pallierait aucune absence).
@@ -420,6 +426,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		{
 		std::vector<Candidate> pool;
 		std::vector<Candidate> forced;
+		std::vector<Candidate> unfit;     // Ecartes seulement par leur statut (blesse, suspendu...).
 
 		for (std::size_t p = 0; p < dataSet.players.size(); ++p)
 			{
@@ -452,11 +459,34 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 				continue;
 				}
 
-			if (!input.available[p] || !input.bids[p].affordable || isExcluded(player))
+			if (!input.available[p] || !input.bids[p].affordable)
 				continue;
 
 			candidate.cost = useMaximumPrice ? input.bids[p].maximum : input.bids[p].target;
-			pool.push_back(candidate);
+			(isExcluded(player) ? unfit : pool).push_back(candidate);
+			}
+
+		// Tournoi : l'effectif minimal est obligatoire, meme si les regles (age, cote, clubs...) laissent moins de
+		// joueurs aptes que de places. Les places manquantes vont aux meilleurs des joueurs ecartes par leur statut.
+		if (dataSet.tournament)
+			{
+			const int missing = league.minimumPlayers[position] - static_cast<int>(pool.size() + forced.size());
+			std::sort(unfit.begin(), unfit.end(), [](const Candidate& a, const Candidate& b)
+				{
+				return a.effectiveScore != b.effectiveScore ? a.effectiveScore > b.effectiveScore : a.cost < b.cost;
+				});
+			std::string names;
+			for (int i = 0; i < missing && i < static_cast<int>(unfit.size()); ++i)
+				{
+				const WMPGPlayerProfile& player = dataSet.players[unfit[i].playerIndex];
+				names += (names.empty() ? "" : ", ") + player.GetDisplayName() + " (" + WMPGAvailabilityName(player.availability) + ")";
+				pool.push_back(unfit[i]);
+				}
+			if (!names.empty())
+				plan.messages.push_back(std::string(WMPGPositionName(WMPGPositionFromIndex(position))) + " : pas assez de joueurs aptes eligibles, effectif complete avec " + names + ".");
+			if (missing > static_cast<int>(unfit.size()))
+				plan.messages.push_back(std::string(WMPGPositionName(WMPGPositionFromIndex(position))) + " : " + std::to_string(pool.size() + forced.size())
+					+ " joueur(s) eligible(s) pour " + std::to_string(league.minimumPlayers[position]) + " places obligatoires.");
 			}
 
 		// Meilleures notes + joueurs les moins chers (pour pouvoir completer l'effectif).
@@ -496,7 +526,15 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		settings.maximum[position] = std::max(settings.minimum[position], league.PositionMaximum(position, m_parameters.GetInt(std::string("squad.max.") + PositionKey(position))));
 		// Tournoi : effectif exact (18 joueurs : 2 G, 6 D, 6 M, 4 A).
 		if (dataSet.tournament)
+			{
 			settings.maximum[position] = settings.minimum[position];
+			// Joueurs jouables trop rares parmi les eligibles : la profondeur demandee se limite a ceux qui existent.
+			const int wanted = settings.Need(position);
+			settings.playableLimit[position] = static_cast<int>(std::count_if(candidates[position].begin(), candidates[position].end(), [](const Candidate& candidate) { return candidate.playable; }));
+			if (settings.Need(position) < wanted)
+				plan.messages.push_back(std::string(WMPGPositionName(WMPGPositionFromIndex(position))) + " : " + std::to_string(settings.playableLimit[position])
+					+ " joueur(s) jouable(s) eligible(s) pour " + std::to_string(wanted) + " demandes, profondeur reduite.");
+			}
 		settings.positionWeight[position] = m_parameters.Get(std::string("weight.") + PositionKey(position));
 		if (!candidates[position].empty() && input.evaluations[candidates[position].front().playerIndex].positionNeutral)
 			settings.positionWeight[position] = 1.0;

@@ -1139,7 +1139,9 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	// --- Detail par joueur (optionnel) -----------------------------------------------
 	// Option loadPlayerDetails : une requete par joueur ayant joue (plusieurs centaines, cache 12 h) ;
 	// apporte aussi les resultats de tous les matchs de la saison.
-	if (options.loadPlayerDetails)
+	// Toujours actif en tournoi : sinon seuls des titulaires absents et les deux effectifs du match a venir seraient
+	// detailles, et la note d'un joueur (donc l'effectif optimal) dependrait de l'equipe enregistree et de l'adversaire.
+	if (options.loadPlayerDetails || competition.type == WMPGCompetitionType::Tournament)
 		{
 		std::size_t index = 0;
 

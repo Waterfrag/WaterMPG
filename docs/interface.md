@@ -76,8 +76,10 @@ respectant les contraintes du tournoi.
 - **Tournoi fictif** : championnat, *Budget* (18 à 2000), *Max par club* (0 = pas de limite),
   puis **Simuler**. Tous les joueurs du championnat sont proposés au prix de leur cote, effectif
   de 18 joueurs.
-- **Tournoi par identifiant** : saisir `mpg_tournament_...` puis **Calculer** (tournoi privé
-  ou déjà connu).
+- **Tournoi par identifiant** : saisir le code MPG (`UWRRJMHX`), l'identifiant `mpg_tournament_...`
+  ou un lien qui le contient, puis **Calculer**. Inutile d'être inscrit : MPG n'inscrit un coach
+  qu'au premier enregistrement d'une équipe (au moins un joueur), et le tournoi n'apparaît dans
+  *Mes ligues et tournois* qu'ensuite.
 - **Tournois publics** : **Afficher / Actualiser les tournois publics** liste les tournois
   ouverts (nom, championnat, nombre de coachs, délai avant le début). Cliquer une ligne lance
   le calcul pour ce tournoi ; l'infobulle rappelle son identifiant.

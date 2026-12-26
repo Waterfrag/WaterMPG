@@ -323,6 +323,8 @@ Utilisable seul, et générateur des effectifs candidats de l'optimiseur par dé
 2. *Combinaison des postes sous le budget* (sac à dos par groupes) : pour chaque poste, on choisit une dépense ; on garde la combinaison de valeur maximale (paires de gardiens à la place de la programmation dynamique pour le poste G si la rotation s'applique).
 3. *Recherche locale* : la programmation dynamique ignore les clubs. On applique ensuite le meilleur échange 1 pour 1 (même poste, respectant budget, plafond du poste et profondeur) qui améliore l'objectif complet : valeur - 1000 par joueur au-delà de la limite par club - coût des titulaires du même club. Ce coût est, avec `matchpoints`, la somme sur les paires de titulaires d'un même club de `club.pair.<poste1><poste2>` (points de match par journée × échelle de la note) ; avec `weighted`, `club.starterPairPenalty` par paire. Jusqu'à 200 échanges.
 
+**Tournoi avec peu de joueurs éligibles** (âge, cote, clubs...) : si un poste compte moins de joueurs aptes que de places obligatoires, les places manquantes vont aux mieux notés des joueurs écartés par `exclude.*` (blessés, suspendus...). La profondeur demandée est aussi limitée au nombre de joueurs jouables éligibles du poste. Un message le signale dans les deux cas.
+
 Si aucun effectif ne respecte les contraintes, le plan est déclaré impossible (augmenter les parts de budget max, réduire les effectifs max ou la profondeur).
 
 **Paramètres**
