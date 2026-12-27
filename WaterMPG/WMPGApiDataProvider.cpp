@@ -15,10 +15,12 @@
 #include <WUJson.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -513,10 +515,8 @@ namespace
 	// minutesPlayed, rating, goals, assists, ownGoals } } ] }. Remplace les derniers matchs du pool
 	// par la saison complete (matchesComplete) ; status >= 4 : raison de l'absence (4 blesse, 5 suspendu,
 	// 6 hors du groupe). Les penaltys sont comptes d'apres les buts du match (type "penalty").
-	void ApplyPlayerDetails(WMPGPlayerProfile& player, const Water::WUJson& root, int championshipId)
+	void ApplySeasonDetails(WMPGPlayerSeasonStats& season, const std::string& playerId, const Water::WUJson& total)
 		{
-		const Water::WUJson championship = root.Get("championships").Get(std::to_string(championshipId));
-		const Water::WUJson total = championship.Get("total");
 		const Water::WUJson matches = total.Get("matches");
 
 		if (!matches.IsArray())
@@ -556,7 +556,7 @@ namespace
 				if (!goals.IsArray()) continue;
 
 				for (const Water::WUJson& goal : goals.GetArray())
-					if (ToString(goal.Get("scorerId")) == player.id && ToString(goal.Get("type")) == "penalty")
+					if (ToString(goal.Get("scorerId")) == playerId && ToString(goal.Get("type")) == "penalty")
 						entry.penaltyGoals++;
 				}
 
@@ -568,12 +568,42 @@ namespace
 
 		std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.gameweek < b.gameweek; });
 
-		player.currentSeason.matches = std::move(entries);
-		player.currentSeason.matchesComplete = true;
-		player.currentSeason.penaltyGoals = penaltyGoals;
+		season.matches = std::move(entries);
+		season.matchesComplete = true;
+		season.penaltyGoals = penaltyGoals;
 
 		const int minutes = ToInt(total.Get("stats").Get("totalMinutesPlayed"));
-		if (minutes > 0) player.currentSeason.minutes = minutes;
+		if (minutes > 0) season.minutes = minutes;
+		}
+
+	void ApplyPlayerDetails(WMPGPlayerProfile& player, const Water::WUJson& root, int championshipId)
+		{
+		ApplySeasonDetails(player.currentSeason, player.id, root.Get("championships").Get(std::to_string(championshipId)).Get("total"));
+		}
+
+	// Detail de la saison precedente : championnat du club actuel, sinon (Ligue Super, joueur venu d'un autre
+	// championnat) celui ou il a le plus de matchs. Faux si le detail compte moins de matchs notes que le pool.
+	bool ApplyPreviousSeasonDetails(WMPGPlayerProfile& player, const Water::WUJson& root, int championshipId)
+		{
+		const Water::WUJson championships = root.Get("championships");
+		const auto matchCount = [](const Water::WUJson& championship)
+			{
+			const Water::WUJson matches = championship.Get("total").Get("matches");
+			return matches.IsArray() ? matches.GetArray().size() : std::size_t(0);
+			};
+
+		Water::WUJson best = championships.Get(std::to_string(championshipId));
+		if (matchCount(best) == 0 && championships.IsObject())
+			for (const std::string& id : championships.GetKeys())
+				if (const Water::WUJson championship = championships.Get(id); matchCount(championship) > matchCount(best)) best = championship;
+		if (matchCount(best) == 0) return false;
+
+		WMPGPlayerSeasonStats season = *player.previousSeason;
+		ApplySeasonDetails(season, player.id, best.Get("total"));
+		if (std::count_if(season.matches.begin(), season.matches.end(), [](const WMPGPlayerMatchStats& match) { return match.rating.has_value(); }) < season.matchesPlayed)
+			return false;
+		player.previousSeason = std::move(season);
+		return true;
 		}
 
 	// Detail d'un joueur charge apres coup (journee en cours) : son championnat reel, puis les
@@ -734,6 +764,62 @@ void WMPGApiDataProvider::LoadSquadDetails(const std::set<std::string>& squadIds
 		if (const auto details = Fetch("/championship-player-stats/" + player.id + "/" + std::to_string(dataSet.league.season), Access::Public, 12 * HOUR, false, options, dataSet))
 			ApplyDetailsInCompetition(player, *details, dataSet);
 		}
+	}
+
+// Saison precedente match par match (fenetre glissante des evaluations : WMPGMatchHistory) : une requete par joueur la
+// premiere fois, puis cache sans limite d'age (saison terminee). Un detail incomplet (cache ecrit pendant la saison)
+// est relu ; s'il le reste, le joueur garde ses totaux, repartis sur la saison.
+void WMPGApiDataProvider::LoadPreviousSeasonDetails(std::vector<WMPGPlayerProfile>& players, int season, const std::function<int(const WMPGPlayerProfile&)>& championshipOf,
+	const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet, const WMPGProgressCallback& progress) const
+	{
+	constexpr int THREADS = 4;          // Requetes simultanees.
+	constexpr int MAX_FAILURES = 8;     // Au-dela (hors ligne...), on n'insiste pas.
+
+	std::vector<WMPGPlayerProfile*> targets;
+	for (WMPGPlayerProfile& player : players)
+		if (player.previousSeason && player.previousSeason->matchesPlayed > 0) targets.push_back(&player);
+
+	WMPGLoadOptions detailOptions = options;
+	detailOptions.forceRefresh = false;
+
+	std::atomic<std::size_t> next = 0;
+	std::atomic<int> failures = 0, incomplete = 0;
+	const auto cancelled = [&]() { return options.cancelRequested && options.cancelRequested->load(); };
+
+	const auto work = [&](bool reports)
+		{
+		WMPGMercatoDataSet scratch;     // Avertissements de Fetch, regroupes en un seul plus bas.
+		for (std::size_t index = next++; index < targets.size() && failures < MAX_FAILURES && !cancelled(); index = next++)
+			{
+			if (reports && progress)
+				progress("Matchs de la saison precedente " + std::to_string(index + 1) + " / " + std::to_string(targets.size()), 0.9f);
+
+			WMPGPlayerProfile& player = *targets[index];
+			const std::string path = "/championship-player-stats/" + player.id + "/" + std::to_string(season);
+			bool applied = false, read = false;
+			for (const long long maxAge : { -1LL, 30 * DAY })
+				if (!applied)
+					if (const auto details = Fetch(path, Access::Public, maxAge, false, detailOptions, scratch))
+						{
+						read = true;
+						applied = ApplyPreviousSeasonDetails(player, *details, championshipOf(player));
+						}
+			if (!read) failures++;
+			else if (!applied) incomplete++;
+			}
+		};
+
+	std::vector<std::future<void>> workers;
+	for (int i = 1; i < THREADS; ++i) workers.push_back(std::async(std::launch::async, work, false));
+	work(true);
+	for (auto& worker : workers) worker.get();
+	if (cancelled()) throw std::runtime_error("Chargement annule.");
+
+	// Quelques details incomplets sont normaux (le pool et le detail ne comptent pas toujours pareil).
+	if (failures > 0 || static_cast<std::size_t>(incomplete) * 20 > targets.size())
+		dataSet.warnings.push_back("Saison precedente match par match : " + std::to_string(failures) + " joueur(s) illisible(s)"
+			+ (failures >= MAX_FAILURES ? " (lecture abandonnee)" : "") + ", " + std::to_string(incomplete)
+			+ " incomplet(s) ; leurs totaux N-1 sont repartis sur la saison.");
 	}
 
 std::optional<Water::WUJson> WMPGApiDataProvider::FetchPlayerDetails(const std::string& playerId, int season, std::string& error) const
@@ -1070,7 +1156,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 	if (const auto previousPool = Fetch(poolPath + "?season=" + std::to_string(league.season - 1), Access::Public, 30 * DAY, false, options, dataSet))
 		previous = ParsePool(*previousPool, league.season - 1);
 
-	// Saison N-1 : totaux seulement (les derniers matchs de N-1 ne servent pas a la forme).
+	// Saison N-1 : totaux du pool ; les matchs sont lus un par un plus bas (LoadPreviousSeasonDetails).
 	std::map<std::string, const WMPGPlayerProfile*> previousById;
 	for (const WMPGPlayerProfile& player : previous.players)
 		previousById[player.id] = &player;
@@ -1194,6 +1280,8 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 				ApplyPlayerDetails(player, *details, detailChampionship(player));
 			}
 		}
+
+	LoadPreviousSeasonDetails(current.players, league.season - 1, detailChampionship, options, dataSet, progress);
 
 	remapFixtures();
 

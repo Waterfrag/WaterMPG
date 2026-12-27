@@ -48,7 +48,7 @@ Quels que soient le modèle de prix et l'optimiseur, aucune fourchette ni mise p
 
 ### 1.3 Persistance des réglages
 
-Les paramètres de tous les modules (même non sélectionnés) et le module choisi pour chaque étape sont sauvegardés dans `settings.json` sous la forme `modules.<étape>.<module>.<paramètre>`. Un paramètre absent du fichier garde sa valeur par défaut ; un paramètre inconnu est ignoré ; une valeur hors plage est ramenée dans la plage (et arrondie pour les entiers / booléens).
+Les paramètres de tous les modules (même non sélectionnés) et le module choisi pour chaque étape sont sauvegardés dans `settings.json` sous la forme `modules.<étape>.<module>.<paramètre>`. Un paramètre absent du fichier garde sa valeur par défaut ; un paramètre inconnu est ignoré (`data.previousSeasonWeight` et `previousSeasonMatches`, remplacés par la fenêtre glissante, restent sans effet dans un ancien fichier) ; une valeur hors plage est ramenée dans la plage (et arrondie pour les entiers / booléens).
 
 Migrations à l'ouverture d'un ancien fichier (`version`) :
 - version < 2 : l'évaluateur sélectionné est ignoré (on garde `matchpoints`) ;
@@ -63,7 +63,7 @@ Le jeu de données (`WMPGMercatoDataSet`) est neutre vis-à-vis de la source :
 
 - **Ligue** : nombre de coachs, budget (500 par défaut), effectif minimal par poste (2 G, 6 D, 6 M, 4 A), effectif maximal (30, ou la limite de l'option de ligue « Limiter les effectifs » : `gameSettings.squadRestrictions`, total ou par poste ; offres du tour comprises), journées réelles couvertes par la compétition MPG (`firstGameweek` → `lastGameweek`), calendrier MPG domicile / extérieur s'il est publié, ligue aller simple.
 - **État du mercato** : tour (1, 2, 3...), budget restant, joueurs déjà possédés (avec prix payé), joueurs déjà achetés par d'autres coachs.
-- **Joueurs** : poste MPG (G, D, M, A) et poste fin (DC, DL, MD, MO...), cote, club, statut MPG (disponible, incertain, blessé, suspendu, absent), statistiques saison N et N-1 (matchs du club, matchs joués, titularisations, minutes, note moyenne, buts dont penaltys, passes, clean sheets) et détail match par match (souvent les derniers matchs seulement, parfois toute la saison), éventuellement les enchères observées sur MPGStats.
+- **Joueurs** : poste MPG (G, D, M, A) et poste fin (DC, DL, MD, MO...), cote, club, statut MPG (disponible, incertain, blessé, suspendu, absent), statistiques saison N et N-1 (matchs du club, matchs joués, titularisations, minutes, note moyenne, buts dont penaltys, passes, clean sheets) et détail match par match (saison N : souvent les derniers matchs seulement, parfois toute la saison ; saison N-1 : complet), éventuellement les enchères observées sur MPGStats.
 - **Clubs** : bilan domicile / extérieur saisons N et N-1, historique Elo (ClubElo).
 - **Matchs réels** : journée, équipes, score si joué.
 - **Tournoi** (le cas échéant) : prix fixes des joueurs éligibles, limite de joueurs par club, 18 joueurs au plus.
@@ -87,7 +87,10 @@ Les deux évaluateurs partagent le même **contexte d'évaluation** (`WMPGEvalua
 
 ### 3.1 Outils statistiques
 
-- **Mélange N / N-1 (Blend)** : `(v_N × n_N + v_N-1 × n_N-1 × w) / (n_N + n_N-1 × w)`, où n est la taille d'échantillon (matchs) de chaque saison et w le poids d'un match de la saison précédente. 0 si aucun échantillon.
+- **Fenêtre glissante** (`WMPGMatchHistory`) : les matchs du joueur des deux dernières saisons sont mis bout à bout (la J38 de N-1 précède la J1 de N) et chacun est pondéré par son ancienneté : `poids = 2^(-i / h)` si `i < fenêtre`, 0 sinon, avec i = nombre de journées écoulées depuis (0 : dernière journée jouée), h = `data.halfLife` et fenêtre = `data.historyWindow`. L'ancienneté compte toutes les journées, que le joueur ait joué ou non. En début de saison, N-1 pèse donc presque tout ; il s'efface ensuite tout seul (à la J17, il reste les 13 dernières journées de N-1). Titularisation, note, buts et passes sont des moyennes ainsi pondérées, et la taille d'échantillon est la somme des poids (au plus environ 19 matchs avec les défauts).
+  - Détail d'une saison indisponible ou partiel : le reste de ses totaux est réparti sur les journées inconnues, au poids moyen de ces journées.
+  - Mesure du 2026-12-27 (`--modeltest … evaluateur`, moyenne des championnats 1 à 5, corrélation points prévus / réels sur 5 journées, périodes J2-J5 / J4-J10 / J11-J16) : ancien modèle (totaux N-1 au poids 0,35) 0,468 / 0,490 / 0,527 ; ancien modèle au poids 0,095 : 0,458 / 0,481 / 0,524 ; fenêtre 30 et demi-vie 20 : 0,463 / 0,487 / 0,522 ; fenêtre 38 et demi-vie 20 : 0,466 / 0,489 / 0,523 ; fenêtre 20 et demi-vie 10 : 0,454 / 0,483 / 0,523. Écarts faibles : la fenêtre ne prédit pas mieux que l'ancien réglage, elle évite d'avoir à le changer en cours de saison. Oublier plus vite (demi-vie 10) ne gagne rien.
+- **Mélange N / N-1 (Blend)**, pour les bilans de clubs seulement : `(v_N × n_N + v_N-1 × n_N-1 × w) / (n_N + n_N-1 × w)`, où n est la taille d'échantillon (matchs) de chaque saison et w le poids d'un match de la saison précédente. 0 si aucun échantillon.
 - **Lissage bayésien (Shrink)** : `(v × n + a priori × k) / (n + k)` : on ajoute k matchs « fictifs » à la valeur a priori (moyenne du poste ou club moyen). Un petit échantillon est tiré vers l'a priori, un gros échantillon garde sa valeur.
 
 ### 3.2 Force des clubs
@@ -112,24 +115,24 @@ Facteur calendrier affiché par poste : gardien = défensif ; défenseur = `part
 ### 3.4 Métriques d'un joueur
 
 **Probabilité d'être titulaire (P(jouer))**
-- Taux saison = (titularisations + entrées en jeu × `data.subAppearanceWeight`) / matchs du club où il était disponible. Les matchs manqués sur blessure ou suspension sont exclus du dénominateur (ils ne disent rien de sa place dans l'équipe). Si le détail de toute la saison est connu, il est compté match par match.
+- Taux de la fenêtre = (titularisations + entrées en jeu × `data.subAppearanceWeight`) / matchs du club où il était disponible. Les matchs manqués sur blessure ou suspension sont exclus du dénominateur (ils ne disent rien de sa place dans l'équipe). 
 - Matchs manqués : raison d'absence MPG du match (blessé, suspendu), et, avec `data.statusHistory` (défaut : activé), toute journée jouée par le club où la liste MPG publiée avant la journée donnait le joueur blessé ou suspendu et où il n'a pas joué (voir [données, 4.4](donnees.md)). Avec ce paramètre, la saison N-1 est corrigée de la même façon (avant, ses matchs manqués n'étaient pas retirés). Backtest `--modeltest … evaluateur` du 2026-12-20 (activé / désactivé) : statut de la journée testée pris dans la liste MPG publiée : Ligue 1 J4-J14 points par fenêtre prévus 0,144 / 0,141 pour 0,155 réels, corrélation 0,526 / 0,524 ; Premier League J4-J16 0,150 / 0,147 pour 0,159, corrélation 0,542 / 0,542. Gain faible : les joueurs souvent blessés sont moins sous-estimés, le classement des joueurs change peu.
-- Saisons N et N-1 mélangées (poids `data.previousSeasonWeight` ; sans nombre de matchs du club en N-1, on prend 2 × (nombre de clubs - 1)).
-- Forme : taux sur les `data.recentMatchCount` dernières journées jouées par le club (où il était disponible, dans la période couverte par le détail).
-- `P = (1 - data.recentStartWeight) × taux saison + data.recentStartWeight × taux récent`.
+- Pondération par l'ancienneté sur les deux saisons (§ 3.1).
+- Forme : taux sur les `data.recentMatchCount` dernières journées jouées par le club de la saison en cours (où il était disponible, dans la période couverte par le détail).
+- `P = (1 - data.recentStartWeight) × taux de la fenêtre + data.recentStartWeight × taux récent`.
 - Statut MPG : × `data.injuredStartFactor` (blessé), × `data.absentStartFactor` (absent), × `data.uncertainStartFactor` (incertain), × (n - 1) / n pour un suspendu (un match manqué sur les n de la période).
 
-**Buts par match** : buts / matchs joués, un penalty comptant `data.penaltyWeight` but, mélangés N / N-1 puis lissés vers la moyenne du poste avec `data.goalShrinkMatches` matchs fictifs.
+**Buts par match** : buts / matchs joués, un penalty comptant `data.penaltyWeight` but, pondérés par l'ancienneté puis lissés vers la moyenne du poste avec `data.goalShrinkMatches` matchs fictifs.
 
-**Passes par match** : mélange N / N-1, sans lissage (utilisé par le critère « Profil offensif »).
+**Passes par match** : pondérées par l'ancienneté, sans lissage (utilisé par le critère « Profil offensif »).
 
 **Note moyenne**
-- Saison en cours, corrigée de la chance du club (`data.luckRemoval` > 0) : pour chaque match noté du détail, `chance = luckConceded × (buts encaissés attendus - buts encaissés) + luckScored × (buts marqués - buts marqués attendus)` (attendus = force du club × moyenne de buts). La somme est divisée par max(matchs du détail, matchs joués de la saison) : la correction ne porte que sur la part de la moyenne couverte par le détail. Note corrigée = note - `luckRemoval` × chance.
-- Mélange N / N-1, puis lissage vers la note moyenne du poste avec `data.ratingShrinkMatches × data.ratingShrinkFactor.<poste>` matchs fictifs.
+- Saison en cours, corrigée de la chance du club (`data.luckRemoval` > 0) : pour chaque match noté du détail, `chance = luckConceded × (buts encaissés attendus - buts encaissés) + luckScored × (buts marqués - buts marqués attendus)` (attendus = force du club × moyenne de buts). Chaque match corrige sa propre note, avec son poids : note - `luckRemoval` × chance. Les matchs N-1 et ceux hors du détail ne sont pas corrigés.
+- Moyenne pondérée par l'ancienneté, puis lissage vers la note moyenne du poste avec `data.ratingShrinkMatches × data.ratingShrinkFactor.<poste>` matchs fictifs.
 
 **Forme (note récente)** : moyenne des notes des `data.recentMatchCount` derniers matchs joués.
 
-**Fiabilité** : `min(1, (matchs N + matchs N-1 × poids N-1) / data.reliableMatchCount)`.
+**Fiabilité** : `min(1, matchs joués pondérés par l'ancienneté / data.reliableMatchCount)`.
 
 **Buts attendus sur la période** : `P(jouer) × buts par match × nombre de journées de la période × calendrier offensif`.
 
@@ -212,7 +215,8 @@ Groupe « Données et saisons » :
 
 | Identifiant                       | Défaut                    | Plage           | Signification / effet                                                                                                                                 |
 | --------------------------------- | ------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `data.previousSeasonWeight`       | 0,35                      | 0 – 1           | Poids d'un match de la saison précédente par rapport à un match de la saison en cours (titularisation, buts, note, a priori de poste).                |
+| `data.historyWindow`              | 30                        | 1 – 76 (entier) | Fenêtre glissante : nombre de dernières journées prises en compte (titularisation, note, buts, a priori de poste), jouées ou non par le joueur, saison N-1 à la suite (§ 3.1). |
+| `data.halfLife`                   | 20                        | 0 – 200         | Demi-vie en journées : un match vieux de h journées compte moitié moins. 0 : tous les matchs de la fenêtre comptent autant. |
 | `data.recentMatchCount`           | 5                         | 1 – 15 (entier) | Nombre de journées de la forme récente (titularisation et note).                                                                                      |
 | `data.recentStartWeight`          | 0,35 (0,5)                | 0 – 1           | Part de la titularisation récente dans P(jouer).                                                                                                      |
 | `data.subAppearanceWeight`        | 0 (0,5)                   | 0 – 1           | Une entrée en jeu compte pour cette part d'une titularisation (un joueur entré en jeu a une note MPG).                                                |
@@ -223,7 +227,7 @@ Groupe « Données et saisons » :
 | `data.luckConceded.G/D/M/A`       | 0,75 / 0,52 / 0,26 / 0,16 | 0 – 1,5         | Note perdue par but encaissé par son club (pour la correction de chance).                                                                             |
 | `data.luckScored.G/D/M/A`         | 0,15 / 0,25 / 0,25 / 0,22 | 0 – 1,5         | Note gagnée par but marqué par son club hors ses buts (correction de chance).                                                                         |
 | `data.penaltyWeight`              | 1                         | 0 – 1           | Valeur d'un but sur penalty par rapport à un but dans le jeu (0 : penaltys ignorés).                                                                  |
-| `data.reliableMatchCount`         | 15                        | 1 – 50          | Matchs (N + N-1 pondéré) pour une fiabilité de 100 %. Influence la pénalité d'incertitude de `weighted` et la mention « Échantillon faible ».         |
+| `data.reliableMatchCount`         | 15                        | 1 – 50          | Matchs (pondérés par l'ancienneté) pour une fiabilité de 100 %. Influence la pénalité d'incertitude de `weighted` et la mention « Échantillon faible ».         |
 | `data.injuredStartFactor`         | 0,4                       | 0 – 1           | Multiplicateur de P(jouer) d'un blessé (durée inconnue).                                                                                              |
 | `data.absentStartFactor`          | 0,5                       | 0 – 1           | Multiplicateur de P(jouer) d'un absent (sélection, raison personnelle...).                                                                            |
 | `data.uncertainStartFactor`       | 0,85                      | 0 – 1           | Multiplicateur de P(jouer) d'un incertain.                                                                                                            |

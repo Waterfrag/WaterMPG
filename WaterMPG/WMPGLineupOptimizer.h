@@ -53,11 +53,13 @@ struct WMPGLineupForecast
 	// Detail du calcul (explications dans l'UI). -1 : donnee absente.
 	struct Breakdown
 		{
-		int seasonPlayed = 0;           // Saison en cours : matchs joues / matchs du club.
+		// Matchs joues / matchs ou il etait disponible, dans la fenetre glissante (sans ponderation).
+		int seasonPlayed = 0;           // Saison en cours.
 		int seasonClubMatches = 0;
 		int previousPlayed = 0;         // Saison precedente.
 		int previousClubMatches = 0;
-		double seasonPlayRate = -1.0;   // Taux de la saison, saison precedente incluse (lissage).
+		double seasonPlayRate = -1.0;   // Taux de jeu pondere sur la fenetre (les deux saisons).
+		double playSample = 0.0;        // Matchs (ponderes) a l'origine de ce taux.
 		int injuredMatches = 0;         // Matchs manques sur blessure (exclus du calcul).
 		int suspendedMatches = 0;       // Matchs manques sur suspension (exclus du calcul).
 		int previousUnavailable = 0;    // Saison precedente : matchs manques sur blessure ou suspension (retires des matchs du club).
@@ -72,7 +74,7 @@ struct WMPGLineupForecast
 		double statusFactor = 1.0;      // Statut MPG (0 blesse / suspendu / absent).
 		bool clubPlays = true;
 
-		double seasonRating = 0.0;      // Moyenne saison (lissee avec la saison precedente).
+		double seasonRating = 0.0;      // Moyenne ponderee de la fenetre, lissee.
 		double recentRating = -1.0;     // Moyenne des derniers matchs.
 		double opponentAdjustment = 0.0;
 		double homeAdjustment = 0.0;

@@ -57,6 +57,9 @@
     <ClCompile Include="WMPGEvaluationContext.cpp">
       <Filter>Mercato\Evaluation</Filter>
     </ClCompile>
+    <ClCompile Include="WMPGMatchHistory.cpp">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClCompile>
     <ClCompile Include="WMPGEvaluationCriteria.cpp">
       <Filter>Mercato\Evaluation</Filter>
     </ClCompile>
@@ -203,6 +206,9 @@
       <Filter>Mercato\Evaluation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGEvaluationContext.h">
+      <Filter>Mercato\Evaluation</Filter>
+    </ClInclude>
+    <ClInclude Include="WMPGMatchHistory.h">
       <Filter>Mercato\Evaluation</Filter>
     </ClInclude>
     <ClInclude Include="WMPGEvaluationCriteria.h">

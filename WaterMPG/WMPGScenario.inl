@@ -16,7 +16,7 @@ Latent DrawLatent(const WMPGLineupForecast& f, const Settings& settings, std::mt
 	{
 	const auto& d = f.breakdown;
 	double p = std::clamp(f.playProbability, 0.0, 1.0);
-	const double n = std::max(2.0, d.seasonClubMatches + settings.previousSeasonMatches);
+	const double n = std::max(2.0, d.playSample);
 	// Approximation empirique centree sur les estimations regularisees.
 	// Les probabilites forcees 0 et 1 restent exactes.
 	if (p > 0 && p < 1)

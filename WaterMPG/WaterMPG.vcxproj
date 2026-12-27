@@ -179,6 +179,7 @@
     <ClCompile Include="WMPGWeightedEvaluator.cpp" />
     <ClCompile Include="WMPGEvaluationCriteria.cpp" />
     <ClCompile Include="WMPGEvaluationContext.cpp" />
+    <ClCompile Include="WMPGMatchHistory.cpp" />
     <ClCompile Include="WMPGLoadTask.cpp" />
     <ClCompile Include="WMPGCache.cpp" />
     <ClCompile Include="WMPGApiDataProvider.cpp" />
@@ -245,6 +246,7 @@
     <ClInclude Include="WMPGWeightedEvaluator.h" />
     <ClInclude Include="WMPGEvaluationCriteria.h" />
     <ClInclude Include="WMPGEvaluationContext.h" />
+    <ClInclude Include="WMPGMatchHistory.h" />
     <ClInclude Include="WMPGEvaluation.h" />
     <ClInclude Include="WMPGLoadTask.h" />
     <ClInclude Include="WMPGCache.h" />

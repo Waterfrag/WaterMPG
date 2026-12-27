@@ -133,7 +133,7 @@ void WMPGPlayerPanel::DrawContent()
 	if (evaluation.injuredMatches + evaluation.suspendedMatches > 0)
 		ImGui::TextDisabled("Titularisation calculee hors matchs manques sur blessure (%d) et suspension (%d).", evaluation.injuredMatches, evaluation.suspendedMatches);
 	if (evaluation.previousUnavailableMatches > 0)
-		ImGui::TextDisabled("Saison precedente : %d match(s) manque(s) sur blessure ou suspension retire(s) du calcul.", evaluation.previousUnavailableMatches);
+		ImGui::TextDisabled("Saison precedente (dans la fenetre) : %d match(s) manque(s) sur blessure ou suspension retire(s) du calcul.", evaluation.previousUnavailableMatches);
 
 	// Historique des statuts publies par MPG avant chaque journee (saison en cours et precedente).
 	const auto drawStatusHistory = [](const char* label, const WMPGPlayerSeasonStats& season)

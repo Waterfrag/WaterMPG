@@ -80,6 +80,10 @@ class WMPGApiDataProvider : public WMPGDataProvider
 		// sur les matchs ou le joueur etait disponible.
 		void LoadSquadDetails(const std::set<std::string>& squadIds, const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet) const;
 
+		// Matchs de la saison precedente (season) des joueurs qui en ont une. championshipOf : championnat reel du club actuel.
+		void LoadPreviousSeasonDetails(std::vector<WMPGPlayerProfile>& players, int season, const std::function<int(const WMPGPlayerProfile&)>& championshipOf,
+			const WMPGLoadOptions& options, WMPGMercatoDataSet& dataSet, const WMPGProgressCallback& progress) const;
+
 		// Historique des statuts MPG (blessures, suspensions...) publies avant chaque journee jouee de la saison en
 		// cours et de toutes les journees de la saison precedente : remplit statusHistory des saisons des joueurs.
 		// A appeler apres le remplissage des joueurs, des clubs et des matchs. Avec token seulement.

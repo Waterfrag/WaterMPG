@@ -12,6 +12,7 @@
 // Lissage bayesien (Shrink) : valeur lissee = (valeur x n + a priori x k) / (n + k), ou n est la taille
 // de l'echantillon (matchs) et k le nombre de matchs "fictifs" a la valeur a priori.
 
+#include "WMPGMatchHistory.h"
 #include "WMPGMercatoData.h"
 #include "WMPGParameters.h"
 
@@ -39,20 +40,20 @@ struct WMPGClubStrength
 
 struct WMPGPlayerMetrics
 	{
-	double startRate = 0.0;                 // Taux de titularisation pondere N / N-1 et forme recente.
-	double seasonStartRate = 0.0;
+	double startRate = 0.0;                 // Taux de titularisation : fenetre glissante et forme recente.
+	double seasonStartRate = 0.0;           // Fenetre glissante seule.
 	std::optional<double> recentStartRate;
 	int injuredMatches = 0;                 // Matchs du club manques sur blessure (exclus du taux).
 	int suspendedMatches = 0;               // Matchs du club manques sur suspension (exclus du taux).
-	int previousUnavailableMatches = 0;      // Saison N-1 : matchs manques sur blessure ou suspension (exclus du taux, data.statusHistory).
+	int previousUnavailableMatches = 0;      // Saison N-1 : matchs manques sur blessure ou suspension (exclus du taux, dans la fenetre).
 
 	double goalsPerMatch = 0.0;             // Buts par match joue, lisse vers la moyenne du poste.
 	double assistsPerMatch = 0.0;
 
-	std::optional<double> rating;           // Note moyenne ponderee N / N-1, lissee.
+	std::optional<double> rating;           // Note moyenne ponderee de la fenetre, lissee.
 	std::optional<double> recentRating;     // Note moyenne sur les derniers matchs joues.
 
-	double effectiveMatches = 0.0;          // Matchs joues (N + N-1 pondere).
+	double effectiveMatches = 0.0;          // Matchs joues, ponderes par leur anciennete.
 	double reliability = 0.0;
 
 	WMPGClubStrength club;
@@ -74,7 +75,7 @@ class WMPGEvaluationContext
 		const WMPGClubStrength& GetClubStrength(const std::string& clubId) const;
 		const WMPGMercatoDataSet& GetDataSet() const { return *m_dataSet; }
 
-		// Melange une valeur saison N et une valeur saison N-1 au prorata des
+		// Bilans des clubs : melange une valeur saison N et une valeur saison N-1 au prorata des
 		// echantillons, la saison N-1 etant ponderee par previousSeasonWeight.
 		static double Blend(double current, double currentSample, double previous, double previousSample, double previousSeasonWeight);
 
@@ -93,7 +94,8 @@ class WMPGEvaluationContext
 		std::array<double, WMPG_POSITION_COUNT> m_ratingPrior = {};    // Note moyenne du poste.
 
 		// Parametres lus au Build.
-		double m_previousSeasonWeight = 0.35;
+		WMPGMatchHistorySettings m_history;     // Fenetre glissante et demi-vie.
+		int m_lastPlayedGameweek = 0;
 		double m_goalShrinkMatches = 5.0;
 		double m_ratingShrinkMatches = 3.0;
 		std::array<double, WMPG_POSITION_COUNT> m_ratingShrinkFactor = { 1.0, 1.0, 1.0, 1.0 };
@@ -118,5 +120,4 @@ class WMPGEvaluationContext
 		double m_injuredStartFactor = 0.4;
 		double m_absentStartFactor = 0.5;
 		double m_uncertainStartFactor = 0.85;
-		bool m_useStatusHistory = true;
 	};

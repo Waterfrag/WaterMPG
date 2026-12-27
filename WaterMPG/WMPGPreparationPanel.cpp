@@ -982,7 +982,7 @@ void WMPGPreparationPanel::DrawExplanation(const std::string& playerId)
 			forecast->opponentClubId.empty() ? "?" : dataSet.GetClubName(forecast->opponentClubId).c_str());
 
 	if (b.seasonClubMatches > 0)
-		ImGui::BulletText("Saison : note dans %d des %d matchs ou il etait disponible (%.0f%%)", b.seasonPlayed, b.seasonClubMatches, 100.0 * b.seasonPlayed / b.seasonClubMatches);
+		ImGui::BulletText("Saison en cours : note dans %d des %d matchs ou il etait disponible (%.0f%%)", b.seasonPlayed, b.seasonClubMatches, 100.0 * b.seasonPlayed / b.seasonClubMatches);
 	else
 		ImGui::BulletText("Saison : aucun match ou il etait disponible");
 	if (b.injuredMatches + b.suspendedMatches > 0)
@@ -990,12 +990,11 @@ void WMPGPreparationPanel::DrawExplanation(const std::string& playerId)
 	if (!b.detailed)
 		ImGui::TextDisabled("    (detail match par match indisponible : absences des derniers matchs et statuts MPG publies)");
 	if (b.previousClubMatches > 0)
-		ImGui::BulletText("Saison precedente : %d / %d (%.0f%%), comptee pour %.0f matchs", b.previousPlayed, b.previousClubMatches,
-			100.0 * b.previousPlayed / b.previousClubMatches, parameter("previousSeasonMatches", 6.0));
+		ImGui::BulletText("Saison precedente (dans la fenetre) : %d / %d (%.0f%%)", b.previousPlayed, b.previousClubMatches, 100.0 * b.previousPlayed / b.previousClubMatches);
 	if (b.previousUnavailable > 0)
 		ImGui::TextDisabled("    (%d match(s) manque(s) sur blessure ou suspension retire(s) des matchs du club)", b.previousUnavailable);
 	if (b.seasonPlayRate >= 0.0)
-		ImGui::BulletText("=> taux de la saison : %.0f%%", b.seasonPlayRate * 100.0);
+		ImGui::BulletText("=> taux sur les %.0f dernieres journees, les plus recentes comptant plus : %.0f%%", parameter("historyWindow", 30.0), b.seasonPlayRate * 100.0);
 	if (b.recentCount > 0)
 		ImGui::BulletText("Derniers matchs : %d / %d joues (poids %.0f%%)", b.recentPlayed, b.recentCount, parameter("recentPlayWeight", 0.4) * 100.0);
 	if (b.statusFactor <= 0.0)
@@ -1012,9 +1011,9 @@ void WMPGPreparationPanel::DrawExplanation(const std::string& playerId)
 	// Note.
 	ImGui::Text("Note attendue s'il joue : %.2f (ecart-type %.2f), buts attendus s'il joue : %.2f", forecast->meanRating, forecast->ratingDeviation, forecast->goalRate);
 	ImGui::Indent();
-	ImGui::BulletText("Moyenne de la saison : %.2f (sur %.0f match(s), lissee vers %.1f)", b.seasonRating, b.ratingSample, parameter("defaultRating", 5.0));
+	ImGui::BulletText("Moyenne ponderee : %.2f (equivalent a %.0f match(s) recent(s), lissee vers %.1f)", b.seasonRating, b.ratingSample, parameter("defaultRating", 5.0));
 	if (forecast->position != WMPGPlayerPosition::Goalkeeper)
-		ImGui::BulletText("Buts : %.1f en %.0f match(s) joue(s), lisses vers la moyenne du poste", b.goalsObserved, b.goalSample);
+		ImGui::BulletText("Buts (ponderes) : %.1f en %.0f match(s) joue(s), lisses vers la moyenne du poste", b.goalsObserved, b.goalSample);
 	if (b.recentRating >= 0.0)
 		ImGui::BulletText("Forme recente : %.2f (poids %.0f%%)", b.recentRating, parameter("recentRatingWeight", 0.3) * 100.0);
 	if (forecast->fixture >= 0)

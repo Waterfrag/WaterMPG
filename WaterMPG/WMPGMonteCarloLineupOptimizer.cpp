@@ -13,6 +13,7 @@
 #include "WMPGMonteCarloLineupOptimizer.h"
 
 #include "WMPGMatchEngine.h"
+#include "WMPGMatchHistory.h"
 #include "WMPGClubEloSource.h"
 #include "WMPGCorrections.h"
 
@@ -83,8 +84,7 @@ namespace
 		bool Robustness() const { return stress > 0 && (robustness || decision == 1); }
 
 		int recentMatches = 3;
-		double previousSeasonMatches = 6.0;
-		bool statusHistory = true;
+		WMPGMatchHistorySettings history;   // Fenetre glissante et demi-vie (historyWindow, halfLife, statusHistory).
 		double ratingShrinkMatches = 6.0;
 		double goalShrinkMatches = 8.0;
 		std::array<double, 4> goalPrior = { 0.0, 0.035, 0.10, 0.18 };
@@ -142,8 +142,9 @@ namespace
 		s.stress = p.Get("stress");
 		s.robustness = p.GetBool("robustness");
 		s.recentMatches = p.GetInt("recentMatches");
-		s.previousSeasonMatches = p.Get("previousSeasonMatches");
-		s.statusHistory = p.GetBool("statusHistory");
+		s.history.window = p.GetInt("historyWindow");
+		s.history.halfLife = p.Get("halfLife");
+		s.history.statusHistory = p.GetBool("statusHistory");
 		s.ratingShrinkMatches = p.Get("ratingShrinkMatches");
 		s.goalShrinkMatches = p.Get("goalShrinkMatches");
 		for (int line = 1; line < 4; ++line) s.goalPrior[line] = p.Get(std::string("goalPrior") + LINE_KEYS[line]);
@@ -260,6 +261,8 @@ namespace
 					m_linePrior[line] = count[line] >= 20.0 ? sum[line] / count[line] : settings.defaultRating;
 				}
 
+				m_lastPlayedGameweek = WMPGLastPlayedGameweek(dataSet.fixtures);
+
 				// Buts par equipe et par match dans le championnat (1,3 sans match joue ; une moyenne nulle,
 				// tous les matchs a 0-0, rendrait les scores attendus indefinis : 1,3 aussi).
 				m_averageGoals = totalMatches > 0.0 && totalGoals > 0.0 ? totalGoals / totalMatches : 1.3;
@@ -305,9 +308,9 @@ namespace
 			const std::vector<FixtureForecast>& GetFixtures() const { return m_fixtures; }
 
 			// Prevision d'un joueur, en trois parties :
-			//   1. P(avoir une note) : taux de matchs joues (saison lissee par la saison precedente, puis
-			//      melangee avec les derniers matchs), plafonnee, multipliee par le facteur de statut MPG ;
-			//   2. note attendue : moyenne saison (+ saison precedente) sans la chance du club, lissee vers
+			//   1. P(avoir une note) : taux de matchs joues sur la fenetre glissante (WMPGMatchHistory), melange
+			//      avec les derniers matchs, plafonne, multiplie par le facteur de statut MPG ;
+			//   2. note attendue : moyenne ponderee de la fenetre sans la chance du club, lissee vers
 			//      la moyenne du poste, melangee avec la forme recente, decalee selon le score attendu du match ;
 			//   3. buts attendus : rythme lisse vers une valeur typique du poste, ajuste a l'adversaire.
 			WMPGLineupForecast Forecast(const WMPGPlayerProfile& player) const
@@ -332,105 +335,36 @@ namespace
 				WMPGLineupForecast::Breakdown& detail = forecast.breakdown;
 				detail.clubPlays = plays;
 
-				// Temps de jeu : saison en cours lissee par la saison precedente, qui compte pour
-				// previousSeasonMatches matchs (evite qu'un carton rouge sur 6 matchs fasse tout basculer).
-				const WMPGPlayerSeasonStats& current = player.currentSeason;
+				// Matchs de la fenetre glissante (saison en cours puis saison precedente), ponderes par leur anciennete.
+				// La journee en cours peut figurer sans note : elle ne compte pas.
+				const WMPGMatchHistory history = WMPGBuildMatchHistory(player, m_lastPlayedGameweek, m_settings.history,
+					[&](int gameweek) { return m_unplayed.count({ player.clubId, gameweek }) > 0; });
 
-				// Matchs termines (la journee en cours peut figurer sans note).
-				std::vector<WMPGPlayerMatchStats> allMatches;
-				for (const WMPGPlayerMatchStats& entry : current.matches)
-					if (!m_unplayed.count({ player.clubId, entry.gameweek }))
-						allMatches.push_back(entry);
-
-				// Absence d'un match : raison MPG du match (4 blesse, 5 suspendu), sinon (statusHistory) statut publie
-				// avant la journee (2 blesse, 3 suspendu) s'il n'a pas joue. 0 : disponible.
-				const auto absence = [&](const WMPGPlayerSeasonStats& season, int gameweek, const WMPGPlayerMatchStats* entry)
-					{
-					if (entry && entry->Unavailable()) return entry->absenceStatus;
-					if (!m_settings.statusHistory || (entry && entry->played)) return 0;
-					const int status = season.StatusAt(gameweek);
-					return status == 2 ? 4 : status == 3 ? 5 : 0;
-					};
-
-				// Matchs ou il etait disponible : les matchs manques sur blessure ou suspension ne comptent pas.
+				// Saison en cours, du plus ancien au plus recent : matchs ou il etait disponible (les matchs manques sur
+				// blessure ou suspension ne comptent pas).
 				std::vector<WMPGPlayerMatchStats> matches;
-				for (const WMPGPlayerMatchStats& entry : allMatches)
-					{
-					if (const int status = absence(current, entry.gameweek, &entry))
-						{
-						(status == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
-						continue;
-						}
-					matches.push_back(entry);
-					}
-
-				// Sans detail complet, journees jouees par le club hors des derniers matchs connus : statuts publies seulement.
-				if (m_settings.statusHistory && !current.matchesComplete)
-					for (const auto& [gameweek, status] : current.statusHistory)
-						if (!m_unplayed.count({ player.clubId, gameweek })
-							&& std::none_of(allMatches.begin(), allMatches.end(), [&](const WMPGPlayerMatchStats& entry) { return entry.gameweek == gameweek; }))
-							if (const int reason = absence(current, gameweek, nullptr))
-								(reason == 4 ? detail.injuredMatches : detail.suspendedMatches)++;
+				for (auto entry = history.entries.rbegin(); entry != history.entries.rend(); ++entry)
+					if (!entry->previousSeason && entry->absence == 0) matches.push_back(*entry->match);
 
 				// Absences en cours (affichage) : derniers matchs manques d'affilee.
-				for (auto it = allMatches.rbegin(); it != allMatches.rend(); ++it)
+				for (const WMPGMatchHistoryEntry& entry : history.entries)
 					{
-					const int status = absence(current, it->gameweek, &*it);
-					if (status == 0) break;
+					if (entry.previousSeason || entry.absence == 0) break;
 					detail.trailingAbsences++;
-					detail.trailingAbsenceStatus = status;
+					detail.trailingAbsenceStatus = entry.absence;
 					}
 
-				int seasonPlayed = current.matchesPlayed;
-				int seasonMatches = current.clubMatches;
+				detail.detailed = player.currentSeason.matchesComplete;
+				detail.injuredMatches = history.current.injured;
+				detail.suspendedMatches = history.current.suspended;
+				detail.seasonPlayed = static_cast<int>(std::lround(history.current.played));
+				detail.seasonClubMatches = static_cast<int>(std::lround(history.current.available));
+				detail.previousPlayed = static_cast<int>(std::lround(history.previous.played));
+				detail.previousClubMatches = static_cast<int>(std::lround(history.previous.available));
+				detail.previousUnavailable = history.previous.injured + history.previous.suspended;
+				detail.playSample = history.available;
 
-				if (current.matchesComplete)
-					{
-					// Detail complet : matchs avec une note MPG sur les matchs ou il etait disponible.
-					detail.detailed = true;
-					seasonMatches = static_cast<int>(matches.size());
-					seasonPlayed = static_cast<int>(std::count_if(matches.begin(), matches.end(), [](const WMPGPlayerMatchStats& entry) { return entry.rating.has_value(); }));
-					}
-				else
-					seasonMatches = std::max(seasonPlayed, seasonMatches - detail.injuredMatches - detail.suspendedMatches);
-
-				detail.seasonPlayed = seasonPlayed;
-				detail.seasonClubMatches = seasonMatches;
-
-				double previousRate = -1.0;
-				if (player.previousSeason && player.previousSeason->clubMatches > 0)
-					{
-					const WMPGPlayerSeasonStats& previous = *player.previousSeason;
-					detail.previousPlayed = previous.matchesPlayed;
-					detail.previousClubMatches = previous.clubMatches;
-
-					// Journees manquees sur blessure / suspension (raisons des matchs, statuts publies) retirees des matchs du club.
-					if (m_settings.statusHistory)
-						{
-						std::set<int> unavailable;
-						for (const WMPGPlayerMatchStats& entry : previous.matches)
-							if (absence(previous, entry.gameweek, &entry)) unavailable.insert(entry.gameweek);
-						for (const auto& [gameweek, status] : previous.statusHistory)
-							{
-							const auto entry = std::find_if(previous.matches.begin(), previous.matches.end(), [&](const WMPGPlayerMatchStats& match) { return match.gameweek == gameweek; });
-							if (absence(previous, gameweek, entry != previous.matches.end() ? &*entry : nullptr)) unavailable.insert(gameweek);
-							}
-						detail.previousUnavailable = static_cast<int>(unavailable.size());
-						detail.previousClubMatches = std::max(detail.previousPlayed, detail.previousClubMatches - detail.previousUnavailable);
-						}
-					if (detail.previousClubMatches > 0)
-						previousRate = std::clamp(static_cast<double>(detail.previousPlayed) / detail.previousClubMatches, 0.0, 1.0);
-					}
-
-				// Taux de la saison : (joues + k x taux precedent) / (matchs + k), k = previousSeasonMatches.
-				double play = m_settings.unknownPlayProbability;
-				if (seasonMatches > 0 && previousRate >= 0.0)
-					play = (seasonPlayed + m_settings.previousSeasonMatches * previousRate) / (seasonMatches + m_settings.previousSeasonMatches);
-				else if (seasonMatches > 0)
-					play = static_cast<double>(seasonPlayed) / seasonMatches;
-				else if (previousRate >= 0.0)
-					play = previousRate;
-				play = std::clamp(play, 0.0, 1.0);
+				double play = history.available > 0.0 ? std::clamp(history.played / history.available, 0.0, 1.0) : m_settings.unknownPlayProbability;
 				detail.seasonPlayRate = play;
 
 				// Derniers matchs (ou il etait disponible) : part recentPlayWeight du taux de jeu.
@@ -474,54 +408,40 @@ namespace
 				// Diagnostic post mortem ("oracle") : probabilite imposee.
 				if (player.forcedPlayProbability) forecast.playProbability = plays ? *player.forcedPlayProbability : 0.0;
 
-				// Note et buts : saison en cours + saison precedente (comptee pour previousSeasonMatches
-				// matchs au plus), lisses vers une valeur typique du poste tant que l'echantillon est petit
-				// (2 buts en 3 entrees en jeu ne font pas un buteur a 0,7 but par match).
-				const WMPGPlayerSeasonStats* previous = player.previousSeason ? &*player.previousSeason : nullptr;
-				const double currentSample = current.matchesPlayed;
-				const double previousSample = previous ? previous->matchesPlayed : 0.0;
-				const double previousWeight = previousSample > 0.0 ? std::min(previousSample, m_settings.previousSeasonMatches) / previousSample : 0.0;
-
-				double ratingSum = 0.0, ratingSample = 0.0;
-				if (current.averageRating && currentSample > 0.0) { ratingSum += *current.averageRating * currentSample; ratingSample += currentSample; }
-				if (previous && previous->averageRating && previousSample > 0.0) { ratingSum += *previous->averageRating * previousSample * previousWeight; ratingSample += previousSample * previousWeight; }
+				// Note et buts : memes matchs et memes poids, lisses vers une valeur typique du poste tant que
+				// l'echantillon est petit (2 buts en 3 entrees en jeu ne font pas un buteur a 0,7 but par match).
+				double ratingSum = history.ratingSum;
+				const double ratingSample = history.played;
 				// Chance du club retiree (saison en cours) : un gardien dont la defense a peu encaisse a une moyenne
 				// gonflee par des buts evites qui ne se repetent pas.
 				const int ratingLine = Line(player.position);
 				const double luckWeight = m_settings.luckRemoval[ratingLine];
 				std::map<int, double> luckByGameweek;
-				if (luckWeight > 0.0 && current.averageRating && currentSample > 0.0)
-					{
-					double luckSum = 0.0;
-					int luckCount = 0;
-					for (const WMPGPlayerMatchStats& entry : matches)
-						if (entry.rating)
-							{
-							const double luck = LuckEffect(entry, ratingLine);
-							luckByGameweek[entry.gameweek] = luck;
-							luckSum += luck;
-							luckCount++;
-							}
-					// Chance connue sur les seuls matchs du detail : chacun corrige sa propre note, les autres
-					// matchs de la saison restent sans correction (pas d'extrapolation de 2 ou 3 matchs a toute la saison).
-					if (luckCount > 0)
-						ratingSum -= luckWeight * luckSum / luckCount * std::min(static_cast<double>(luckCount), currentSample);
-					}
+				// Chaque match connu ne corrige que sa propre note, avec son poids (scores N-1 non charges).
+				if (luckWeight > 0.0)
+					for (const WMPGMatchHistoryEntry& entry : history.entries)
+						{
+						if (entry.previousSeason) break;
+						if (entry.absence != 0 || !entry.match->rating) continue;
+						const double luck = LuckEffect(*entry.match, ratingLine);
+						luckByGameweek[entry.match->gameweek] = luck;
+						ratingSum -= luckWeight * entry.weight * luck;
+						}
 				// Lissage bayesien : (somme + k x a priori) / (echantillon + k). Sans echantillon ni lissage
 				// (k = 0), l'a priori seul (evite 0 / 0).
 				const double prior = m_settings.linePrior ? m_linePrior[ratingLine] : m_settings.defaultRating;
 				const double ratingWeight = ratingSample + m_settings.ratingShrinkMatches;
 				double mean = ratingWeight > 0.0 ? (ratingSum + m_settings.ratingShrinkMatches * prior) / ratingWeight : prior;
 
-				const double goalSum = current.goals + (previous ? previous->goals * previousWeight : 0.0);
-				const double goalSample = currentSample + previousSample * previousWeight;
+				const double goalSum = history.goals;
+				const double goalSample = history.played;
 				const double goalPrior = m_settings.goalPrior[Line(player.position)];
 				const double goalWeight = goalSample + m_settings.goalShrinkMatches;
 				double goalRate = goalWeight > 0.0 ? (goalSum + m_settings.goalShrinkMatches * goalPrior) / goalWeight : goalPrior;
 
 				// Peu de titularisations : note revue a la baisse (une note d'entree en jeu ou un petit echantillon
 				// est moins fiable), sans toucher a la dispersion.
-				const double starts = current.matchesStarted + (previous ? previous->matchesStarted * previousWeight : 0.0);
+				const double starts = history.started;
 				const double startConfidence = m_settings.fullStartMatches > 0.0 ? std::clamp(starts / m_settings.fullStartMatches, 0.0, 1.0) : 1.0;
 				mean *= m_settings.lowStartFactor + (1.0 - m_settings.lowStartFactor) * startConfidence;
 
@@ -697,6 +617,7 @@ namespace
 			std::map<std::pair<std::string, int>, Result> m_results;  // (club, journee) -> score du match joue
 			std::array<double, 4> m_linePrior = { 5.0, 5.0, 5.0, 5.0 };
 			double m_averageGoals = 1.3;
+			int m_lastPlayedGameweek = 0;
 
 			// Effet sur la note du score de son club ce jour-la, au-dela du niveau habituel du club
 			// (positif = son club a moins encaisse / plus marque que d'habitude).
@@ -1532,9 +1453,10 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.AddInt("seasonDraws", "Saisons par finaliste", 1000, 100, 10000, "Trajectoires communes pour le mode titre.");
 	p.SetCurrentGroup("Temps de jeu");
 	p.AddInt("recentMatches", "Derniers matchs", 3, 0, 10, "Nombre de derniers matchs du joueur pris en compte pour sa forme et son temps de jeu recent.");
-	p.AddFloat("previousSeasonMatches", "Poids de la saison precedente", 6.0, 0.0, 30.0, "Le taux de matchs joues de la saison precedente compte comme ce nombre de matchs dans celui de la saison en cours. Evite qu'une absence ponctuelle (carton rouge...) pese trop quand la saison compte peu de matchs.");
+	p.AddInt("historyWindow", "Fenetre (journees)", 30, 1, 76, "Nombre de dernieres journees prises en compte (temps de jeu, note, buts), que le joueur ait joue ou non. Les journees de la saison precedente suivent celles de la saison en cours.");
+	p.AddFloat("halfLife", "Demi-vie (journees)", 20.0, 0.0, 200.0, "Un match vieux de ce nombre de journees compte moitie moins (poids 2^(-anciennete / demi-vie)). 0 : tous les matchs de la fenetre comptent autant.");
 	p.AddBool("statusHistory", "Historique des statuts MPG", true, "Retire du taux de jeu (saison en cours et precedente) les journees ou MPG donnait le joueur blesse ou suspendu et ou il n'a pas joue : un titulaire blesse la moitie de la saison n'est plus vu comme un remplacant.");
-	p.AddFloat("recentPlayWeight", "Poids du temps de jeu recent", 0.4, 0.0, 1.0, "Part des derniers matchs dans la probabilite d'avoir une note (le reste : toute la saison).");
+	p.AddFloat("recentPlayWeight", "Poids du temps de jeu recent", 0.4, 0.0, 1.0, "Part des derniers matchs dans la probabilite d'avoir une note (le reste : toute la fenetre).");
 	p.AddFloat("uncertainFactor", "Facteur joueur incertain", 0.6, 0.0, 1.0, "Probabilite de jouer multipliee par ce facteur pour un joueur au statut incertain.");
 	p.AddFloat("unknownPlayProbability", "Probabilite sans historique", 0.3, 0.0, 1.0, "Probabilite d'avoir une note pour un joueur sans aucune donnee de temps de jeu.");
 	p.AddFloat("maxPlayProbability", "Probabilite de jouer maximale", 1.0, 0.5, 1.0, "Plafond de la probabilite d.avoir une note. Backtest --modeltest (championnat 4, J4-J15) : les joueurs prevus a 100 % n.ont eu une note que dans 90 % des cas (85 % en comptant les blesses du jour). Mais en post mortem (112 matchs, MPG Battle div. 1 et 4) : plafond 1 -> 201 pts, 0,92 -> 197, 0,88 -> 195 : laisse a 1.");
@@ -1550,7 +1472,7 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.AddFloat("defaultDeviation", "Ecart-type des notes", 1.0, 0.3, 2.5, "Dispersion des notes d'un match a l'autre.");
 	p.AddFloat("deviationPriorMatches", "Lissage de l'ecart-type (matchs)", 10.0, 0.0, 40.0, "L'ecart-type des notes de la saison est tire vers l'ecart-type par defaut comme si le joueur avait joue ce nombre de matchs a cette dispersion : 3 notes ne suffisent pas a faire un joueur irregulier.");
 	p.AddFloat("lowStartFactor", "Note des joueurs peu titularises", 1.0, 0.5, 1.0, "Un joueur sans titularisation est compte a cette part de sa note. Backtest (championnat 4, 2026) : 1 (aucun malus) est le mieux calibre ; 0,8 sous-estimait ces joueurs de 0,7 point.");
-	p.AddFloat("fullStartMatches", "Titularisations pour une note pleine", 5.0, 1.0, 20.0, "A partir de ce nombre de titularisations (saison + saison precedente ponderee), la note est comptee en entier ; entre les deux, le malus decroit lineairement.");
+	p.AddFloat("fullStartMatches", "Titularisations pour une note pleine", 5.0, 1.0, 20.0, "A partir de ce nombre de titularisations (ponderees par leur anciennete), la note est comptee en entier ; entre les deux, le malus decroit lineairement.");
 	p.AddFloat("opponentKeeperMargin", "Marge sur le gardien adverse", 0.5, -1.0, 2.0,
 		"Ajoute ce nombre de points a la note attendue du gardien adverse (dispersion inchangee) : test de robustesse, les buts MPG deviennent plus difficiles a marquer.");
 	p.AddFloat("residualFactor", "Part individuelle de l'ecart-type", 0.8, 0.3, 1.0, "Part de la dispersion des notes propre au joueur ; le reste vient du score du match (buts encaisses et marques par son club), tire une fois pour tout le club.");

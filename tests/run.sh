@@ -13,6 +13,9 @@ g++ -std=c++20 -pthread -O1 -ffunction-sections -fdata-sections -Wl,--gc-section
 g++ -std=c++20 -pthread -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I. \
  ../tests/test_market.cpp WMPGMercatoData.cpp -o "$tmp/market"
 "$tmp/market"
+g++ -std=c++20 -pthread -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I. \
+ ../tests/test_history.cpp WMPGMatchHistory.cpp WMPGMercatoData.cpp -o "$tmp/history"
+"$tmp/history"
 g++ -std=c++20 -pthread -fsyntax-only WMPGSimulatedSquadOptimizer.cpp WMPGKnapsackSquadOptimizer.cpp
 g++ -std=c++20 -pthread -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I. \
  ../tests/test_rounds.cpp "$tmp/Parameters.cpp" WMPGKnapsackSquadOptimizer.cpp WMPGMercatoData.cpp -o "$tmp/rounds"

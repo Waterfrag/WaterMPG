@@ -7,7 +7,7 @@
 
 namespace
 	{
-	// Taux de titularisation (N / N-1 pondere + forme recente).
+	// Taux de titularisation (fenetre glissante + forme recente).
 	class StartRateCriterion : public WMPGEvaluationCriterion
 		{
 		public:
@@ -28,7 +28,7 @@ namespace
 		public:
 			std::string GetId() const override { return "goalThreat"; }
 			std::string GetLabel() const override { return "Buts / match"; }
-			std::string GetDescription() const override { return "Buts reels par match joue (N / N-1 pondere, lisse vers la moyenne du poste)."; }
+			std::string GetDescription() const override { return "Buts reels par match joue (fenetre glissante, lisse vers la moyenne du poste)."; }
 			std::array<double, WMPG_POSITION_COUNT> GetDefaultWeights() const override { return { 0.0, 1.5, 3.0, 4.0 }; }
 
 			std::optional<double> Compute(const WMPGPlayerProfile&, const WMPGPlayerMetrics& metrics) const override
@@ -58,7 +58,7 @@ namespace
 		public:
 			std::string GetId() const override { return "rating"; }
 			std::string GetLabel() const override { return "Note moyenne"; }
-			std::string GetDescription() const override { return "Note MPG moyenne (N / N-1 ponderee, lissee vers la moyenne du poste)."; }
+			std::string GetDescription() const override { return "Note MPG moyenne (fenetre glissante, lissee vers la moyenne du poste)."; }
 			std::array<double, WMPG_POSITION_COUNT> GetDefaultWeights() const override { return { 3.0, 1.5, 1.5, 1.0 }; }
 
 			std::optional<double> Compute(const WMPGPlayerProfile&, const WMPGPlayerMetrics& metrics) const override

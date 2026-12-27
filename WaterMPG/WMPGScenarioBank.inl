@@ -65,7 +65,6 @@ struct MatchSource
 		if(settings.uncertainty)
 			{
 			key.Add(settings.latentSeed);
-			key.Add(settings.previousSeasonMatches);
 			key.Add(settings.goalShrinkMatches);
 			key.Add(settings.ratingShrinkMatches);
 			for(double prior:settings.goalPrior) key.Add(prior);
@@ -88,7 +87,7 @@ struct MatchSource
 			key.Add(f.clubGoalsFor); key.Add(f.clubGoalsAgainst);
 			if(settings.uncertainty)
 				{
-				key.Add(f.breakdown.seasonClubMatches);
+				key.Add(f.breakdown.playSample);
 				key.Add(f.breakdown.goalsObserved);
 				key.Add(f.breakdown.ratingSample);
 				}

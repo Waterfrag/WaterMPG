@@ -314,11 +314,15 @@ std::string WMPGRunEvaluatorBacktest(const WMPGMercatoDataSet& dataSet, int firs
 	double ratingBias = 0, ratingSq = 0;
 	// Buts.
 	double goalsPredicted = 0, goalsActual = 0, topPredicted = 0, topActual = 0;
+	// Erreurs a comparer d'un jeu de parametres a l'autre : Brier de presence, deviance de Poisson des buts.
+	double brier = 0, deviance = 0;
+	int goalCount = 0;
 	for (const Record& r : records)
 		{
 		if (!r.unavailable)
 			{
 			playPoints.push_back({ r.play, r.played ? 1.0 : 0.0 });
+			brier += (r.play - (r.played ? 1.0 : 0.0)) * (r.play - (r.played ? 1.0 : 0.0));
 			playPredicted += r.play; playActual += r.played ? 1 : 0; startActual += r.started ? 1 : 0;
 			}
 		if (r.played)
@@ -329,6 +333,9 @@ std::string WMPGRunEvaluatorBacktest(const WMPGMercatoDataSet& dataSet, int firs
 			if (r.line > 0)
 				{
 				goalsPredicted += r.goals; goalsActual += r.actualGoals;
+				const double mu = std::max(1e-4, r.goals);
+				deviance += 2.0 * ((r.actualGoals > 0 ? r.actualGoals * std::log(r.actualGoals / mu) : 0.0) - (r.actualGoals - mu));
+				goalCount++;
 				if (r.goals >= 0.3) { topPredicted += r.goals; topActual += r.actualGoals; }
 				}
 			}
@@ -341,10 +348,10 @@ std::string WMPGRunEvaluatorBacktest(const WMPGMercatoDataSet& dataSet, int firs
 	for (const Window& w : windows) { windowPoints.push_back({ w.predicted, w.actual }); windowPredicted += w.predicted; windowActual += w.actual; }
 	const double nWindows = std::max<std::size_t>(1, windows.size());
 
-	const std::string summary = F("%-14s J%d-J%d h%d | jouer : prevu %.3f, note %.3f, titu %.3f, pente %.2f | notes : biais %+.3f EQ %.3f pente %.2f | buts : reel/prevu %.2f (>=0.3 : %.2f)"
-		" | points/fenetre : prevu %.3f reel %.3f pente %.2f correl %.3f\n",
-		label.c_str(), firstGameweek, lastPlayed, horizon, playPredicted / nPlay, playActual / nPlay, startActual / nPlay, slope(playPoints),
-		ratingBias / nRating, std::sqrt(ratingSq / nRating), slope(ratingPoints), goalsPredicted > 0 ? goalsActual / goalsPredicted : 0.0, topPredicted > 0 ? topActual / topPredicted : 0.0,
+	const std::string summary = F("%-14s J%d-J%d h%d | jouer : prevu %.3f, note %.3f, titu %.3f, pente %.2f Brier %.4f | notes : biais %+.3f EQ %.4f pente %.2f | buts : reel/prevu %.2f (>=0.3 : %.2f) deviance %.4f"
+		" | points/fenetre : prevu %.3f reel %.3f pente %.2f correl %.4f\n",
+		label.c_str(), firstGameweek, lastPlayed, horizon, playPredicted / nPlay, playActual / nPlay, startActual / nPlay, slope(playPoints), brier / nPlay,
+		ratingBias / nRating, std::sqrt(ratingSq / nRating), slope(ratingPoints), goalsPredicted > 0 ? goalsActual / goalsPredicted : 0.0, topPredicted > 0 ? topActual / topPredicted : 0.0, deviance / std::max(1, goalCount),
 		windowPredicted / nWindows, windowActual / nWindows, slope(windowPoints), correlation(windowPoints));
 
 	// Par ligne : pente de la note, et pente / correlation des points sur la fenetre parmi les titulaires probables
