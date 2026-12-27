@@ -83,4 +83,24 @@ int main()
 	assert(!contains(CompleteMarket(input,generator,drawn,bids,w,{{0,10}}),14));
 	assert(data.mercato.remainingBudget==180 && data.mercato.ownedPlayers.empty());
 	std::cout<<"Budget and second round OK\n";
+	// Tournoi : 18 joueurs au plus, sans minimum par poste. Sans profondeur imposee, il reste les 11 titulaires et un second gardien.
+	auto tournament=data;
+	tournament.tournament.emplace();
+	tournament.league.budget=tournament.mercato.remainingBudget=120;
+	WMPGOptimizerInput open{tournament,eval,bids,available};
+	auto& options=generator.GetParameters();
+	options.Set("budget.maxCredits.G",0);
+	for (const auto& key:{"G","D","M","A"}) options.Set(std::string("depth.")+key,0);
+	const auto thin=generator.Optimize(open);
+	assert(thin.feasible && thin.picks.size()==12 && thin.totalCost<=120);
+	assert(thin.counts[0]==2 && thin.counts[1]==4 && thin.counts[2]==4 && thin.counts[3]==2);
+	options.Set("tournament.freeSize",0);
+	assert(!generator.Optimize(open).feasible);
+	tournament.league.budget=tournament.mercato.remainingBudget=1000;
+	const auto exact=generator.Optimize(open);
+	assert(exact.feasible && exact.picks.size()==18 && exact.counts[0]==2 && exact.counts[3]==4);
+	options.Set("tournament.freeSize",1);
+	const auto rich=generator.Optimize(open);
+	assert(rich.feasible && rich.picks.size()<=18 && rich.objective>=exact.objective-1e-6);
+	std::cout<<"Tournament squad size OK\n";
 	}

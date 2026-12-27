@@ -6,7 +6,7 @@
 //   equipe      : mpg_team_... (args[6], pris seulement s'il commence par mpg_team) ;
 //   journee     : args[7] sans '=' ni ':' -> saison en cours (divisionStatus 4) ; "live" -> journee en direct.
 //   Options (n'importe ou) : knapsack, precise, explain, base:<id>=<v>, sim:<id>=<v>, eval:<id>=<v>,
-//   exclure=<nom|numero>, joueur=<nom>, gkmarge=<v>.
+//   exclure=<nom|numero>, joueur=<nom>, gkmarge=<v>, compo:<id>=<v>.
 // --mercatotest : memes arguments, plus sims=N (3000) et journees=N (8) pour la comparaison de terrain.
 // --modeltest <sortie> [championnat (defaut 4)] [mpg_division_... ...] [periode=a-b ...] [depuis=N] [jusqu=N]
 //   [set=nom;id=v;... ...] [detail] [evaluateur] [horizon=N]
@@ -355,6 +355,17 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				const std::size_t equal = arg.find(L'=');
 				engine.GetEvaluators().Selected().GetParameters().Set(Narrow(arg.substr(5, equal - 5)), _wtof(arg.substr(equal + 1).c_str()));
 				}
+		// Reglage de l'optimiseur de compo : compo:<id>=<valeur>, applique aussi au calcul de reference.
+		auto setLineup = [&](WMPGMercatoEngine& target)
+			{
+			for (const std::wstring& arg : args)
+				if (arg.rfind(L"compo:", 0) == 0 && arg.find(L'=') != std::wstring::npos)
+					{
+					const std::size_t equal = arg.find(L'=');
+					target.GetLineupOptimizers().Selected().GetParameters().Set(Narrow(arg.substr(6, equal - 6)), _wtof(arg.substr(equal + 1).c_str()));
+					}
+			};
+		setLineup(engine);
 		const bool baseOverrides = std::any_of(args.begin(), args.end(), [](const std::wstring& arg)
 			{
 			return arg.rfind(L"base:", 0) == 0 || arg.rfind(L"sim:", 0) == 0 || arg.rfind(L"exclure=", 0) == 0;
@@ -384,6 +395,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		if (baseOverrides && !engine.GetPlan().picks.empty())
 			{
 			WMPGMercatoEngine reference;
+			setLineup(reference);
 			reference.SetDataSet(WMPGMercatoDataSet(dataSetCopy));
 			reference.Run(true);
 			auto* simulated = dynamic_cast<WMPGSimulatedSquadOptimizer*>(&reference.GetOptimizers().Selected());
@@ -398,8 +410,10 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 				const int gameweeks = (std::min)(IntArgument(args, L"journees=", 8), (std::max)(1, reference.GetDataSet().league.GameweekCount()));
 				const int simulations = IntArgument(args, L"sims=", 3000);
 				using Side = WMPGSimulatedSquadOptimizer::Side;
-				const auto defaults = simulated->Simulate(reference.GetDataSet(), ids(reference.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
-				const auto tuned = simulated->Simulate(reference.GetDataSet(), ids(engine.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations);
+				const int threads = IntArgument(args, L"threads=", 1);
+				// Scenarios distincts de ceux qui ont choisi les effectifs : pas d'avantage au plus chanceux.
+				const auto defaults = simulated->Simulate(reference.GetDataSet(), ids(reference.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations, threads, true);
+				const auto tuned = simulated->Simulate(reference.GetDataSet(), ids(engine.GetPlan()), simulated->GetLastReferences(), Side::Schedule, gameweeks, simulations, threads, true);
 				report << Format("\n=== Reglages base: contre defaut (memes references, %d journees, %d simulations) ===\n", gameweeks, simulations);
 				// Ecart observe pour chaque strategie sur les marches simules.
 				auto risk = [](const WMPGSquadPlan& plan)

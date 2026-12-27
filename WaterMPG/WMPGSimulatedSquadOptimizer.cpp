@@ -466,8 +466,19 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 
 	std::vector<Candidate> candidates;
 	std::vector<std::string> failures;     // Raisons des formations impossibles, sans doublon.
+	// Tournoi a effectif libre : chaque formation est aussi essayee avec un banc court (un remplacant jouable par ligne
+	// de champ) et sans banc impose ; le second gardien reste demande. Les matchs simules
+	// disent si les credits du banc valent mieux chez les titulaires.
+	struct Bench { const char* suffix; int maximumDepth; };
+	std::vector<Bench> benches = { { "", 99 } };
+	if (dataSet.tournament && base.GetBool("tournament.freeSize"))
+		benches.insert(benches.end(), { { " banc court", 1 }, { " sans banc", 0 } });
+	for (const Bench& bench : benches)
 	for (const Variant& variant : VARIANTS)
 		{
+		if (bench.maximumDepth < 99)
+			for (const char* key : { "D", "M", "A" })
+				base.Set(std::string("depth.") + key, std::min(bench.maximumDepth, m_baseOptimizer.GetParameters().GetInt(std::string("depth.") + key)));
 		const bool hybrid = variant.defenders + variant.midfielders + variant.attackers > 10;
 		if (hybrid && !m_parameters.GetBool("hybrids")) continue;
 
@@ -493,7 +504,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		const auto duplicate = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate& c) { return c.ids == ids; });
 		if (duplicate != candidates.end())
 			{
-			duplicate->label += std::string(", ") + variant.label;
+			duplicate->label += std::string(", ") + variant.label + bench.suffix;
 			continue;
 			}
 
@@ -511,7 +522,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				}
 			else second = std::max(second, pick.price);
 			}
-		candidates.push_back({ variant.label, &variant, std::move(plan), std::move(ids) });
+		candidates.push_back({ std::string(variant.label) + bench.suffix, &variant, std::move(plan), std::move(ids) });
 
 		if (!useShortlist || !m_parameters.GetBool("star.enabled") || star == static_cast<std::size_t>(-1) || second <= 0
 			|| top < (1.0 + m_parameters.Get("star.gap")) * second)

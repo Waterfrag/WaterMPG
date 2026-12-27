@@ -1277,8 +1277,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		const int maxQuotation = ToInt(settings.Get("maxPlayersQuotation"), -1);
 		const std::string referenceDate = ToString(json.Get("ageCalculationReferenceDate"));
 
-		rules.constraints.push_back("Budget " + std::to_string(league.budget) + ", effectif de " + std::to_string(league.minimumPlayers[0] + league.minimumPlayers[1] + league.minimumPlayers[2] + league.minimumPlayers[3])
-			+ " joueurs (" + std::to_string(league.minimumPlayers[0]) + " G, " + std::to_string(league.minimumPlayers[1]) + " D, " + std::to_string(league.minimumPlayers[2]) + " M, " + std::to_string(league.minimumPlayers[3]) + " A)");
+		rules.constraints.push_back("Budget " + std::to_string(league.budget) + ", " + std::to_string(WMPGTournamentRules::MAXIMUM_SQUAD_SIZE) + " joueurs au plus, sans minimum par poste");
 		rules.constraints.push_back(rules.playersByClub > 0 ? std::to_string(rules.playersByClub) + " joueurs max par club" : "Pas de limite de joueurs par club");
 		if (!excludedClubs.empty())
 			{

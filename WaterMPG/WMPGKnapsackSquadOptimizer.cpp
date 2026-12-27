@@ -278,6 +278,8 @@ WMPGKnapsackSquadOptimizer::WMPGKnapsackSquadOptimizer()
 		"Probabilite de jouer minimale pour compter dans la profondeur (un fantome ou un blesse de longue duree n'en fait pas partie).");
 	m_parameters.AddBool("depth.inTournament", "Profondeur aussi en tournoi", true,
 		"Applique aussi les remplacants jouables en tournoi : l'effectif reste le meme pendant tout le tournoi, un titulaire absent y est remplace par le banc.");
+	m_parameters.AddBool("tournament.freeSize", "Effectif libre en tournoi", true,
+		"MPG accepte en tournoi tout effectif de 18 joueurs au plus, sans minimum par poste : le banc peut etre raccourci pour mieux payer les titulaires (deux gardiens sont toujours pris). Decoche : 18 joueurs exactement, avec les minimums des ligues (2 G, 6 D, 6 M, 4 A).");
 	m_parameters.AddBool("gk.rotation", "Second gardien selon les affiches", true,
 		"Les deux gardiens sont choisis ensemble : chaque journee, celui qui a la meilleure affiche joue. Un second gardien moyen au calendrier complementaire est ainsi valorise.");
 
@@ -380,6 +382,12 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 	// Tournoi : profondeur optionnelle (effectif fixe pour tout le tournoi, mais peu de journees).
 	if (dataSet.tournament && !m_parameters.GetBool("depth.inTournament"))
 		settings.depth = {};
+	// Tournoi : 18 joueurs au plus, sans minimum par poste. Il faut les titulaires de la formation, et deux gardiens
+	// (notre choix, pas une regle MPG) : tournoi lance, remplacer un gardien absent coute un joker transfert.
+	const bool freeSize = dataSet.tournament && m_parameters.GetBool("tournament.freeSize");
+	std::array<int, WMPG_POSITION_COUNT> minimumPlayers = freeSize ? settings.starters : league.minimumPlayers;
+	if (freeSize) minimumPlayers[0] = 2;
+	const int maximumSquadSize = freeSize ? WMPGTournamentRules::MAXIMUM_SQUAD_SIZE : league.maximumSquadSize;
 	settings.clubMaxPlayers = m_parameters.GetInt("club.maxPlayers");
 	// Tournoi : la limite par club est celle de l'organisateur (regle, pas preference).
 	if (dataSet.tournament)
@@ -470,7 +478,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		// joueurs aptes que de places. Les places manquantes vont aux meilleurs des joueurs ecartes par leur statut.
 		if (dataSet.tournament)
 			{
-			const int missing = league.minimumPlayers[position] - static_cast<int>(pool.size() + forced.size());
+			const int missing = minimumPlayers[position] - static_cast<int>(pool.size() + forced.size());
 			std::sort(unfit.begin(), unfit.end(), [](const Candidate& a, const Candidate& b)
 				{
 				return a.effectiveScore != b.effectiveScore ? a.effectiveScore > b.effectiveScore : a.cost < b.cost;
@@ -486,7 +494,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 				plan.messages.push_back(std::string(WMPGPositionName(WMPGPositionFromIndex(position))) + " : pas assez de joueurs aptes eligibles, effectif complete avec " + names + ".");
 			if (missing > static_cast<int>(unfit.size()))
 				plan.messages.push_back(std::string(WMPGPositionName(WMPGPositionFromIndex(position))) + " : " + std::to_string(pool.size() + forced.size())
-					+ " joueur(s) eligible(s) pour " + std::to_string(league.minimumPlayers[position]) + " places obligatoires.");
+					+ " joueur(s) eligible(s) pour " + std::to_string(minimumPlayers[position]) + " places obligatoires.");
 			}
 
 		// Meilleures notes + joueurs les moins chers (pour pouvoir completer l'effectif).
@@ -522,12 +530,11 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 
 		candidates[position] = std::move(selected);
 
-		settings.minimum[position] = std::max(league.minimumPlayers[position], static_cast<int>(forced.size()));
+		settings.minimum[position] = std::max(minimumPlayers[position], static_cast<int>(forced.size()));
 		settings.maximum[position] = std::max(settings.minimum[position], league.PositionMaximum(position, m_parameters.GetInt(std::string("squad.max.") + PositionKey(position))));
-		// Tournoi : effectif exact (18 joueurs : 2 G, 6 D, 6 M, 4 A).
 		if (dataSet.tournament)
 			{
-			settings.maximum[position] = settings.minimum[position];
+			if (!freeSize) settings.maximum[position] = settings.minimum[position];
 			// Joueurs jouables trop rares parmi les eligibles : la profondeur demandee se limite a ceux qui existent.
 			const int wanted = settings.Need(position);
 			settings.playableLimit[position] = static_cast<int>(std::count_if(candidates[position].begin(), candidates[position].end(), [](const Candidate& candidate) { return candidate.playable; }));
@@ -558,14 +565,14 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 		minimumTotal += settings.minimum[position];
 		maximumTotal += settings.maximum[position];
 		}
-	const bool countLimited = !dataSet.tournament && maximumTotal > league.maximumSquadSize;
-	if (countLimited && minimumTotal > league.maximumSquadSize)
+	const bool countLimited = (freeSize || !dataSet.tournament) && maximumTotal > maximumSquadSize;
+	if (countLimited && minimumTotal > maximumSquadSize)
 		{
 		plan.feasible = false;
-		plan.messages.push_back("Effectif deja trop grand pour la limite de la ligue (" + std::to_string(league.maximumSquadSize) + " joueurs max).");
+		plan.messages.push_back("Effectif deja trop grand pour la limite de la ligue (" + std::to_string(maximumSquadSize) + " joueurs max).");
 		return plan;
 		}
-	const int slack = countLimited ? league.maximumSquadSize - minimumTotal : 0;
+	const int slack = countLimited ? maximumSquadSize - minimumTotal : 0;
 	const int slots = slack + 1;
 	const std::size_t row = static_cast<std::size_t>(plan.budget) + 1;
 
@@ -632,7 +639,7 @@ WMPGSquadPlan WMPGKnapsackSquadOptimizer::Optimize(const WMPGOptimizerInput& inp
 					}
 				}
 
-		// Deux gardiens exactement (le minimum MPG est de 2).
+		// Deux gardiens exactement (minimum MPG en ligue, impose aussi en tournoi).
 		std::fill(bestByBudget[0].begin(), bestByBudget[0].end(), NEG_INFINITY);
 		std::fill(bestCountByBudget[0].begin(), bestCountByBudget[0].end(), -1);
 		for (int b = 0; b <= plan.budget; ++b)

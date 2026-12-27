@@ -358,6 +358,9 @@ struct WMPGMercatoState
 // Tournoi : prix fixes (pas d'encheres), effectif exact et contraintes de l'organisateur.
 struct WMPGTournamentRules
 	{
+	// Seule regle d'effectif de MPG en tournoi (client web, verifie sur des equipes adverses de 10 a 18 joueurs).
+	static constexpr int MAXIMUM_SQUAD_SIZE = 18;
+
 	std::map<std::string, int> prices;      // Joueurs eligibles -> prix fixe.
 	int playersByClub = 0;                  // 0 : pas de limite.
 	int users = 0;                          // Coachs inscrits au premier tour.

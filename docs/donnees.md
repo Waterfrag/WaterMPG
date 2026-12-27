@@ -295,6 +295,7 @@ Le pool ne donne que les totaux de la saison et les 3 derniers matchs. Le détai
 
 - **Prix** : prix d'achat = **cote** du joueur, ni plus ni moins (vérifié : les équipes MPG sont payées à la cote). Le champ `price` des tournois sponsorisés est ignoré (avertissement s'il diffère).
 - **Contraintes de l'organisateur** appliquées aux joueurs éligibles : clubs exclus, nationalités exclues, âge min / max (à la date de référence du tournoi), cote min / max ; joueurs par club au plus (`playersByClub`, -1 ou 0 = pas de limite). Les contraintes sont affichées en clair.
+- **Effectif** : **18 joueurs au plus, sans minimum ni quota par poste** (vérifié le 2026-12-26 dans le client web MPG et sur des équipes adverses de 10 à 18 joueurs). Le minimum 2 / 6 / 6 / 4 ne concerne que les ligues. Une fois le tournoi lancé, les joueurs possédés sont verrouillés.
 - **Tours** : élimination directe, un tour par journée ; nombre de tours = ⌈log2(coachs inscrits au premier tour)⌉ (+1 s'il y a un tour préliminaire). Le calendrier n'est évalué que sur les **4 premiers tours** (il faut passer les premiers pour jouer les suivants).
 - **Simulation de tournoi** (bouton « Simuler » de l'écran de choix) : tout le championnat au prix de la cote, budget et limite par club choisis, 128 coachs. Identifiant `simulation_tournament_<championnat>_<budget>_<limite>`.
 - Pas d'enchères (MPGStats non chargé), pas d'effectif possédé.

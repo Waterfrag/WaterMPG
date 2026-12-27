@@ -203,6 +203,8 @@ Options (n'importe ou) :
 | `explain`               | optimiseur de compo : explication des formations                                                                             |
 | `analyse` | analyse de ligue (fenêtre Analyse de ligue) imprimée dans le rapport, si une journée est chargée : classement prévisionnel, affiches des deux prochaines journées, compos estimées de la première journée simulée |
 | `saisons=<n>` | avec `analyse` : nombre de saisons simulées (défaut 1000) |
+| `compo:<id>=<v>`        | parametre de l'optimiseur de compo (ex. `compo:maxPlayProbability=0.9`), applique aussi au calcul de reference |
+| `threads=<n>`           | threads de la comparaison `base:` / `sim:` / `exclure=` (defaut 1)                                                           |
 | `gkmarge=<v>`           | optimiseur de compo : parametre `opponentKeeperMargin`                                                                       |
 
 Rapport : source des donnees, periode, coachs, budget ; avertissements ; lignes `[dernier match]` (evenement du dernier match du club : sortie sur blessure, carton rouge, second jaune, jaune qui suspend, avec journee, minute, date, et statut retenu ou statut MPG / Betinf qui prime) ; lignes `[betinf]` (chaque entree Betinf rapprochee : joueur, club, statut MPG, marqueur, blessure, date de mise a jour, date du dernier match joue, et `applique` / `MPG prime` / `a rejoue, ignore`) ; top 15 par poste (note, titu,
