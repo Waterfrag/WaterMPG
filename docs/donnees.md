@@ -120,6 +120,13 @@ Les mêmes clés suffixées `6`, `8`, `10` (`n8`, `BR18`, `Q28`, `D98`, `M8`…)
 
 Si le fichier est inaccessible (et absent du cache), un avertissement est émis et le prix de marché retombe sur l'estimation générique.
 
+**Prix récents** (`WMPGAttachRecentAuctions`). Les prix montent au fil des semaines et la période par défaut est en retard. Tant que la ligue n'est pas en saison, les 60 joueurs libres les plus disputés (taux d'achat × prix médian) sont relus sur `https://backend.mpgstats.fr/player/auctions/{i}.json` (`i` : numéro MPGStats, dans le fichier du championnat), période `short`.
+
+- Au plus 60 téléchargements par 24 h et par championnat, toutes ligues confondues (clé `mpgstats_recent_quota_<id>`), espacés de 0,3 s, arrêtés après 3 échecs de suite. « Forcer le rafraîchissement » ne les relit pas.
+- Cache 24 h, clé `mpgstats_recent_<id>_<i>`, réduit aux lignes utiles. En cas d'échec, il sert encore 7 jours ; sinon le joueur garde ses prix habituels et un avertissement est émis.
+- Par taille de ligue, la courbe récente remplace l'ancienne, lissée par l'équivalent de 10 ligues de l'ancienne (`WMPGBlendRecentSample`).
+- Jamais utilisés dans les backtests, qui rejouent des dates passées.
+
 ### 2.3 ClubElo (clubelo.com)
 
 Site bénévole qui publie un classement Elo de ~1 700 clubs européens, calculé uniquement sur les résultats et comparable entre pays et divisions. Il sert d'**a priori à la force des clubs** (en backtest, il prédit nettement mieux que les résultats lissés de la saison).
@@ -392,7 +399,7 @@ Match réel : identifiant, journée de la compétition, date ISO, championnat r�
 | Constante                                        | Valeur                                            | Rôle                                                     |
 | ------------------------------------------------ | ------------------------------------------------- | -------------------------------------------------------- |
 | Durées de cache API MPG                          | voir tableau 2.1                                  | Fraîcheur de chaque ressource                            |
-| Cache MPGStats                                   | 7 jours (liste), 24 h (fichier de championnat)    |                                                          |
+| Cache MPGStats                                   | 7 jours (liste), 24 h (championnat, prix récents) | 60 prix récents au plus par jour et par championnat      |
 | Cache ClubElo                                    | 24 h (jour même), illimité (dates passées)        |                                                          |
 | `MAX_TARGETED_DETAILS`                           | 150                                               | Détails ciblés au plus en mercato                        |
 | Seuil « titulaire habituel » (détail ciblé)      | ≥ 60 % de titularisations parmi les matchs joués  | Sélection du détail ciblé                                |
@@ -431,7 +438,7 @@ Match réel : identifiant, journée de la compétition, date ISO, championnat r�
 - Statuts MPG incomplets : N blessure(s) / absence(s) de la journée précédente reprise(s).
 - Statuts MPG indisponibles : un titulaire habituel absent du dernier match est considéré comme absent.
 - Tournoi : aucun match trouvé pour le tour N (équipe éliminée ?).
-- Enchères MPGStats indisponibles (prix de marché estimé) ; aucun joueur reconnu.
+- Enchères MPGStats indisponibles (prix de marché estimé) ; aucun joueur reconnu ; prix récents absents pour certains joueurs.
 - Classement ClubElo indisponible ; clubs non reconnus.
 
 ---

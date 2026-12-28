@@ -1666,6 +1666,13 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		{
 		report("Encheres MPGStats", 0.997f);
 		WMPGAttachAuctionMarkets(dataSet, m_cache, options.forceRefresh);
+		// Seulement si des encheres restent a faire ; jamais dans les backtests (prix d'aujourd'hui).
+		if (options.externalStatuses && divisionStatus != 4 && divisionStatus != 5)
+			{
+			WMPGAttachRecentAuctions(dataSet, m_cache, cancelled, [&](int done, int total)
+				{ report("Prix recents MPGStats " + std::to_string(done + 1) + " / " + std::to_string(total), 0.997f); });
+			if (cancelled()) throw std::runtime_error("Chargement annule");
+			}
 		}
 
 	// --- Force des clubs a priori (ClubElo) ------------------------------------------------------

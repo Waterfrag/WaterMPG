@@ -158,7 +158,7 @@ double WMPGAuctionMarket::OpponentPurchaseRate(int turn, int coachCount) const
 	return 1.0 - std::pow(free, (coachCount-1.0)/coachCount);
 	}
 
-double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, int floor) const
+double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, int floor, bool winTies) const
 	{
 	const Sample* sample = Select(coachCount);
 	if (!sample || bid<floor) return 0.0;
@@ -172,6 +172,7 @@ double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, i
 		return std::pow(std::clamp(all,0.0,1.0),1.0/coachCount);
 		};
 	const double lower = individual(bid-0.5), upper = individual(bid+0.5);
+	if (winTies) return std::clamp(std::pow(upper,coachCount-1.0),0.0,1.0);
 	// Priorite uniforme a egalite : k rivaux ex aequo donnent 1/(k+1).
 	// Moyenne des N termes lower^j * upper^(N-1-j), stable meme si lower == upper.
 	double sum = 1.0, power = 1.0;
@@ -181,6 +182,48 @@ double WMPGAuctionMarket::WinProbability(double bid, int turn, int coachCount, i
 		sum = sum*upper + power;
 		}
 	return std::clamp(sum/coachCount,0.0,1.0);
+	}
+
+WMPGAuctionMarket::Sample WMPGBlendRecentSample(const WMPGAuctionMarket::Sample& current, const WMPGAuctionMarket::Sample& recent,
+	double recentLeagues, double smoothingLeagues)
+	{
+	if (recentLeagues <= 0.0) return current;
+	const double smoothing = current.Valid() ? std::max(0.0, smoothingLeagues) : 0.0;
+	const double leagues = recentLeagues + smoothing;
+
+	WMPGAuctionMarket::Sample result;
+	result.sales = recent.sales + static_cast<int>(std::min<double>(smoothing, current.sales));
+	for (std::size_t t = 0; t < result.buyRate.size(); ++t)
+		result.buyRate[t] = (recentLeagues * recent.buyRate[t] + smoothing * current.buyRate[t]) / leagues;
+
+	// Prix du premier tour : chaque source pese ses ventes de ce tour.
+	const double recentWeight = recent.Valid() ? recentLeagues * recent.buyRate[0] : 0.0;
+	const double currentWeight = smoothing * current.buyRate[0];
+	if (recentWeight + currentWeight <= 0.0)
+		{
+		result.quantiles = recent.Valid() ? recent.quantiles : current.quantiles;
+		return result;
+		}
+	std::vector<double> prices;
+	if (recentWeight > 0.0) for (const auto& [p, price] : recent.quantiles) prices.push_back(price);
+	if (currentWeight > 0.0) for (const auto& [p, price] : current.quantiles) prices.push_back(price);
+	std::sort(prices.begin(), prices.end());
+	prices.erase(std::unique(prices.begin(), prices.end()), prices.end());
+	auto mixture = [&](double price)
+		{
+		double sum = 0.0;
+		if (recentWeight > 0.0) sum += recentWeight * PriceDistribution(recent.quantiles, price);
+		if (currentWeight > 0.0) sum += currentWeight * PriceDistribution(current.quantiles, price);
+		return sum / (recentWeight + currentWeight);
+		};
+	for (const double price : prices)
+		{
+		// Limite a gauche puis valeur : garde les paliers (plusieurs quantiles au meme prix).
+		const double before = mixture(price - 1e-6), at = mixture(price);
+		if (at - before > 1e-4 || result.quantiles.empty()) result.quantiles.push_back({ before, price });
+		if (at > result.quantiles.back().first) result.quantiles.push_back({ at, price });
+		}
+	return result;
 	}
 
 std::string WMPGPlayerProfile::LastMatchEvent::Describe() const

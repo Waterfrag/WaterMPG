@@ -27,6 +27,28 @@ int main()
 		last=p;
 		}
 
+	// Prix recents : melange de ligues (30 recentes a 20 credits, 10 anciennes a 10 credits).
+		{
+		WMPGAuctionMarket::Sample old, recent;
+		old.sales=100; old.buyRate={1,0,0}; old.quantiles={{0,10},{.5,10},{1,10}};
+		recent.sales=30; recent.buyRate={1,0,0}; recent.quantiles={{0,20},{.5,20},{1,20}};
+		const auto same=WMPGBlendRecentSample(old,recent,0);
+		assert(same.sales==100 && same.quantiles==old.quantiles);
+		WMPGAuctionMarket blended;
+		blended.samples[2]=WMPGBlendRecentSample(old,recent,30);
+		assert(blended.samples[2].sales==40);
+		assert(blended.WinProbability(9,1,8)==0);
+		assert(std::abs(blended.WinProbability(15,1,8)-std::pow(0.25,7.0/8))<1e-6);
+		assert(blended.WinProbability(21,1,8)==1);
+		for (std::size_t i=1;i<blended.samples[2].quantiles.size();++i)
+			assert(blended.samples[2].quantiles[i]>=blended.samples[2].quantiles[i-1]);
+		recent.buyRate={.5,.25,0};
+		assert(std::abs(WMPGBlendRecentSample(old,recent,30).buyRate[0]-.625)<1e-12);
+		recent.quantiles.clear(); recent.buyRate={};
+		const auto unsold=WMPGBlendRecentSample(old,recent,30);
+		assert(std::abs(unsold.buyRate[0]-.25)<1e-12 && unsold.quantiles.front().second==10);
+		}
+
 	// Loin des paliers : (1 - r + r F(b))^((N-1)/N).
 	sample.quantiles={{0,20},{1,60}};
 	sample.buyRate={0.6,0.2,0};
@@ -41,6 +63,9 @@ int main()
 	assert(market.WinProbability(19,1,8,20)==0);
 	assert(market.WinProbability(20,1,8,20)==0.125);
 	assert(market.WinProbability(21,1,8,20)==1);
+	// Offre la plus ancienne : egalites gagnees.
+	assert(market.WinProbability(20,1,8,20,true)==1);
+	assert(market.WinProbability(19,1,8,20,true)==0);
 	auto markets=[](int n,unsigned)
 		{
 		World w;

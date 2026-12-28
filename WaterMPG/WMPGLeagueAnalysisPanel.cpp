@@ -221,7 +221,9 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 	const int fixed = 10 + (playoffs ? 2 : 0);
 	constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit
 		| ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
-	if (!ImGui::BeginTable("##Standings", fixed + teamCount, flags)) return;
+	// Un identifiant par format de ligue : ImGui conserve l'ordre des colonnes d'un tableau, et le melange quand elles changent.
+	const std::string tableId = "##Standings" + std::to_string(teamCount) + (playoffs ? "Playoffs" : "");
+	if (!ImGui::BeginTable(tableId.c_str(), fixed + teamCount, flags)) return;
 	ImGui::TableSetupScrollFreeze(2, 1);
 	ImGui::TableSetupColumn("#");
 	ImGui::TableSetupColumn("Coach");

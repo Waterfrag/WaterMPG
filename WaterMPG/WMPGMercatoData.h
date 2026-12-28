@@ -151,9 +151,16 @@ struct WMPGAuctionMarket
 
 	// Probabilite de remporter le joueur avec cette mise au tour donne : personne d'autre ne l'achete a ce
 	// tour, ou la meilleure autre mise (le prix qu'il aurait atteint) est inferieure a la notre.
+	// winTies : nos offres sont les plus anciennes, elles gagnent les egalites (regle MPG) ; sinon priorite uniforme.
 	double OpponentPurchaseRate(int turn, int coachCount) const;
-	double WinProbability(double bid, int turn, int coachCount, int floor = 1) const;
+	double WinProbability(double bid, int turn, int coachCount, int floor = 1, bool winTies = false) const;
 	};
+
+// Echantillon recent observe dans recentLeagues ligues, lisse par l'equivalent de smoothingLeagues ligues de
+// l'echantillon courant (utile seulement quand les ventes recentes sont rares). Taux d'achat et distribution du prix
+// sont ceux du melange. Sans ligue recente : echantillon courant.
+WMPGAuctionMarket::Sample WMPGBlendRecentSample(const WMPGAuctionMarket::Sample& current, const WMPGAuctionMarket::Sample& recent,
+	double recentLeagues, double smoothingLeagues = 10.0);
 
 struct WMPGPlayerProfile
 	{

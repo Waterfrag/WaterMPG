@@ -73,6 +73,7 @@ Le jeu de données (`WMPGMercatoDataSet`) est neutre vis-à-vis de la source :
 Pour chaque joueur connu de MPGStats et chaque taille de ligue (toutes tailles, 6, 8, 10 coachs) : nombre de ventes, part des ligues où il est acheté au tour 1, 2, 3, et distribution du prix payé au premier tour (quantiles).
 
 - **Échantillon utilisé** : la taille de ligue la plus proche (6, 8 ou 10) si elle a au moins 8 ventes, sinon l'échantillon toutes tailles, sinon la taille la plus proche même avec peu de ventes.
+- **Prix récents** : pendant le mercato, les 60 joueurs libres les plus disputés utilisent la période courte de MPGStats (voir [Données](donnees.md)). Sur 319 offres réelles de décembre 2026, l'erreur (Brier) passe de 0,223 à 0,190 et les chances restent surestimées d'environ 7 points.
 - **Prix médian** : quantile 0,5 de la distribution des prix (interpolation linéaire).
 - **Probabilité de remporter le joueur avec une mise b au tour t** :
   - le taux d’achat conditionnel tient compte des départs aux tours précédents. Une part libre nulle entraîne un taux nul par convention.
@@ -444,6 +445,7 @@ Bruit de simulation : deux candidats sont déclarés à égalité (« = ») si l
 | `bids.flatTolerance`  | 0,05   | 0 – 0,3             | Parmi les mises dont le gain attendu est à moins de cette part du meilleur, la plus haute est retenue (0 : gain strictement maximal).                                                       |
 | `bids.maxPlayerShare` | 0      | 0 – 1               | Garde-fou : mise maximale sur un joueur en part du budget restant (0 : pas de limite).                                                                                                        |
 | `bids.competition`    | 1      | 0,5 – 2             | Multiplie les taux d'achat MPGStats : au-dessus de 1, on se croit moins seul sur chaque joueur (mises plus hautes, risque plus grand).                                                        |
+| `bids.early`          | activé | case à cocher       | « J'enchéris tôt » : à mise égale, MPG retient l'offre la plus ancienne (238 égalités sur 238, 22 divisions, décembre 2026) ; nos égalités sont donc gagnées. Décoché : égalités partagées au hasard. |
 | `bids.lossDraws`      | 20     | 0 – 200 (entier)    | Marchés simulés pour la perte si une cible échappe (remplaçants partis chez un adversaire). 0 : remplaçants toujours disponibles. Impact sur le temps de calcul.                                 |
 | `fillers.lastTurn` | 1 | 0 – 10 (entier) | Jusqu'à ce tour, un remplaçant non jouable pris pour l'effectif minimal laisse sa place à un joueur jouable du même poste tenté à sa cote, si l'effectif final y gagne. 0 : désactivé. |
 | `early.preference` | 0,2 | 0 – 1 | Préférence aux joueurs qui partent tôt : note × (1 + réglage × chance d'être acheté à ce tour par un adversaire) au moment de choisir les cibles, et échange d'un ou deux remplaçants peu disputés contre un meilleur joueur. 0 : désactivé.

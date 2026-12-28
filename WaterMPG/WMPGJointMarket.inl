@@ -17,7 +17,7 @@ int RivalPrice(const WMPGAuctionMarket::Sample& sample, int floor, double q)
 	}
 
 std::vector<AuctionWorld> DrawMarkets(const WMPGOptimizerInput& input, double competition,
-	int count, unsigned seed)
+	int count, unsigned seed, bool winTies = false)
 	{
 	const auto& data=input.dataSet;
 	const int n=std::max(1,data.league.coachCount);
@@ -82,6 +82,9 @@ std::vector<AuctionWorld> DrawMarkets(const WMPGOptimizerInput& input, double co
 		std::vector<int> priority(n);
 		std::iota(priority.begin(),priority.end(),0);
 		std::shuffle(priority.begin(),priority.end(),rng);
+		// Le dernier rang est le notre. A egalite, MPG retient l'offre la plus ancienne.
+		auto bidEarly=[&]() { if (winTies) std::iter_swap(std::prev(priority.end()),std::max_element(priority.begin(),priority.end())); };
+		bidEarly();
 		std::shuffle(first[d].begin(),first[d].end(),rng);
 		for (const auto& offer:first[d])
 			{
@@ -99,6 +102,7 @@ std::vector<AuctionWorld> DrawMarkets(const WMPGOptimizerInput& input, double co
 			if (w.owner[p]>=0) w.residual[w.owner[p]]-=w.paid[p];
 		std::shuffle(w.next.begin(),w.next.end(),rng);
 		std::shuffle(priority.begin(),priority.end(),rng);
+		bidEarly();
 		for (auto& offer:w.next) offer.priority=priority[offer.coach]>priority.back();
 		}
 	return worlds;
@@ -154,7 +158,7 @@ WMPGSquadPlan CompleteMarket(const WMPGOptimizerInput& input, WMPGKnapsackSquadO
 WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput& input,
 	WMPGKnapsackSquadOptimizer& generator,
 	double competition, double maxShare, int draws, int validation, int passes,
-	double aversion, const std::vector<std::size_t>& newcomers, const std::function<void()>& cancel)
+	double aversion, const std::vector<std::size_t>& newcomers, const std::function<void()>& cancel, bool winTies)
 	{
 	using namespace WMPGJointBids;
 	const auto& data=input.dataSet;
@@ -181,7 +185,7 @@ WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput&
 		const int n=data.league.coachCount;
 		const auto market=(p.auctionMarket && p.auctionMarket->Select(n)) ? *p.auctionMarket : SyntheticMarket(floor,pick.market);
 		for (int b=floor;b<=t.cap;++b)
-			t.probabilities.push_back(std::clamp(1.0-competition*(1.0-market.WinProbability(b,data.mercato.turn,n,floor)),0.0,1.0));
+			t.probabilities.push_back(std::clamp(1.0-competition*(1.0-market.WinProbability(b,data.mercato.turn,n,floor,winTies)),0.0,1.0));
 		t.entry=std::clamp(pick.market,floor,t.cap);
 		picks.push_back(pick);
 		targets.push_back(std::move(t));
@@ -245,7 +249,7 @@ WMPGJointBids::Result ImproveBids(WMPGSquadPlan& plan, const WMPGOptimizerInput&
 		const auto rebuilt=CompleteMarket(input,generator,drawn,fallback,w,acquisitions);
 		return std::make_pair(rebuilt.feasible,rebuilt.objective);
 		};
-	auto draw=[&](int count,unsigned seed){return DrawMarkets(input,competition,count,seed);};
+	auto draw=[&](int count,unsigned seed){return DrawMarkets(input,competition,count,seed,winTies);};
 	auto result=Optimize(targets,initial,plan.budget,limits,draw,legal,draws,validation,passes,aversion,rebuild,cancel);
 	if (!result.accepted) return result;
 	const auto original=plan;

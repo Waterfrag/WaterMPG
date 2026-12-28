@@ -168,6 +168,9 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 		"(petits echantillons, ex. debut de Ligue des champions) et preserve le pouvoir de mise sur le reste de l'effectif.");
 	m_parameters.AddFloat("bids.competition", "Multiplicateur de concurrence", 1.0, 0.5, 2.0,
 		"Multiplie les taux d'achat MPGStats (chance qu'un adversaire achete le joueur a ce tour) : au-dessus de 1, on se croit moins seul sur chaque joueur.");
+	m_parameters.AddBool("bids.early", "J'encheris tot", true,
+		"A mise egale, MPG donne le joueur a l'offre la plus ancienne : en encherissant des le debut du tour, on gagne les egalites. "
+		"Decoche : egalites partagees au hasard entre les coachs.");
 	m_parameters.AddInt("bids.lossDraws", "Tirages pour la perte", 20, 0, 200,
 		"Marches simules ou chaque cible est tour a tour gagnee puis perdue : joueurs achetes par les adversaires a ce tour (taux d'achat MPGStats), "
 		"autres cibles gagnees selon leur mise, repli dispute au tour suivant. 0 : remplacants supposes toujours disponibles.");
@@ -425,6 +428,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 	// Chance qu'un joueur que l'on ne vise pas soit achete par un adversaire a ce tour (MPGStats ; inconnu : rarement achete) :
 	// taux d'achat du tour / part des ligues ou il etait encore libre, x bids.competition, borne a [0, 1] (5 % si inconnu).
 	const double competition = m_parameters.Get("bids.competition");
+	const bool winTies = m_parameters.GetBool("bids.early");   // Offres deposees tot : egalites gagnees.
 	std::vector<double> goneRate(dataSet.players.size(), 0.05);
 	{
 	const int coachCount = dataSet.league.coachCount;
@@ -744,7 +748,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				const WMPGAuctionMarket market = t.observed ? *player.auctionMarket : SyntheticMarket(t.low, pick.market);
 				const int high = std::max(t.low, std::min(static_cast<int>(std::ceil(t.value)), playerCap));
 				for (int b = t.low; b <= high; ++b)
-					t.chance.push_back(std::max(0.0, 1.0 - competition * (1.0 - market.WinProbability(b, turn, coachCount, t.low))));
+					t.chance.push_back(std::max(0.0, 1.0 - competition * (1.0 - market.WinProbability(b, turn, coachCount, t.low, winTies))));
 				targets.push_back(std::move(t));
 				}
 
@@ -1029,7 +1033,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 			const auto original=candidate;
 			const auto result=ImproveBids(candidate.plan,input,completion,competition,
 				m_parameters.Get("bids.maxPlayerShare"),m_parameters.GetInt("joint.draws"),validation,
-				m_parameters.GetInt("joint.passes"),m_parameters.Get("risk.aversion"),newcomersFor(candidate),[&](){ThrowIfCancelled();});
+				m_parameters.GetInt("joint.passes"),m_parameters.Get("risk.aversion"),newcomersFor(candidate),[&](){ThrowIfCancelled();},winTies);
 			if (result.accepted)
 				{
 				std::vector<std::string> ids;
@@ -1185,7 +1189,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		};
 	if (useShortlist && optimalBids && dataSet.mercato.turn <= m_parameters.GetInt("fillers.lastTurn"))
 		{
-		const std::vector<AuctionWorld> worlds = DrawMarkets(input, competition, 32, 20261223u);
+		const std::vector<AuctionWorld> worlds = DrawMarkets(input, competition, 32, 20261223u, winTies);
 		std::vector<Candidate*> plans;
 		for (std::size_t index = 0; index < candidates.size(); ++index)
 			{
@@ -1354,8 +1358,8 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		};
 	if (earlyPreference > 0.0)
 		{
-		const std::vector<AuctionWorld> search = DrawMarkets(input, competition, 16, 20261224u);
-		const std::vector<AuctionWorld> validation = DrawMarkets(input, competition, 64, 20261225u);
+		const std::vector<AuctionWorld> search = DrawMarkets(input, competition, 16, 20261224u, winTies);
+		const std::vector<AuctionWorld> validation = DrawMarkets(input, competition, 64, 20261225u, winTies);
 		std::vector<Candidate*> plans;
 		for (std::size_t index = 0; index < candidates.size(); ++index)
 			{
@@ -1378,7 +1382,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		const int matchSimulations=m_parameters.GetInt("risk.simulations");
 		const int scenarioSlots=std::max(1,4096/(2*matchSimulations));
 		const double aversion=m_parameters.Get("risk.aversion");
-		const std::vector<AuctionWorld> worlds=DrawMarkets(input,competition,draws,20261215u);
+		const std::vector<AuctionWorld> worlds=DrawMarkets(input,competition,draws,20261215u, winTies);
 		auto sharedCompletion=m_generator;
 		{
 		auto& config=sharedCompletion.GetParameters();
@@ -1609,13 +1613,13 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		};
 	if (lossDraws > 0)
 		{
-		const std::vector<AuctionWorld> worlds = DrawMarkets(input, competition, lossDraws, 20261222u);
+		const std::vector<AuctionWorld> worlds = DrawMarkets(input, competition, lossDraws, 20261222u, winTies);
 		ParallelFor(candidates.size(), threads, [&](std::size_t index) { updateLosses(candidates[index], worlds); });
 		endStage("pertes");
 		}
 
 	// --- Chances de gagner selon la mise (infobulle) ----------------------------------------------------------
-	// Formule fermee (1 - r + r F(b))^((N-1)/N), egalites partagees, et non la frequence sur les marches simules (bruitee,
+	// Formule fermee (1 - r + r F(b))^((N-1)/N), egalites selon bids.early, et non la frequence sur les marches simules (bruitee,
 	// et relevee par les budgets adverses). La chance affichee est lue sur cette courbe. Elle va de la
 	// cote a la mise qui gagne presque toujours (10 credits au moins), et au moins jusqu'a la mise maximale.
 	if (useShortlist && optimalBids)
@@ -1629,7 +1633,7 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 				const WMPGAuctionMarket market = player.auctionMarket && player.auctionMarket->Select(coachCount) ? *player.auctionMarket : SyntheticMarket(floor, pick.market);
 				auto chance = [&](int bid)
 					{
-					return std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, std::max(1, dataSet.mercato.turn), coachCount, floor)), 0.0, 1.0);
+					return std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, std::max(1, dataSet.mercato.turn), coachCount, floor, winTies)), 0.0, 1.0);
 					};
 				const int shown = std::max(pick.price, pick.maximum);
 				const int last = std::max(shown, dataSet.mercato.remainingBudget);

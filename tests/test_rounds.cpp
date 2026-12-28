@@ -41,6 +41,18 @@ int main()
 		for (const auto& w:drawn) for (std::size_t p=0;p<20;++p) wins+=w.Wins(p,b);
 		assert(std::abs(wins/20000-data.players[0].auctionMarket->WinProbability(b,1,2,10))<0.015);
 		}
+	// Offres deposees tot : egalites gagnees, au tour courant comme au suivant.
+	const auto early=DrawMarkets(input,1,1000,123,true);
+	for (int b:{10,15,20,25})
+		{
+		double wins=0;
+		for (const auto& w:early)
+			{
+			for (std::size_t p=0;p<20;++p) wins+=w.Wins(p,b);
+			for (const auto& offer:w.next) assert(!offer.priority);
+			}
+		assert(std::abs(wins/20000-data.players[0].auctionMarket->WinProbability(b,1,2,10,true))<0.015);
+		}
 	}
 	// Tour 2 avec soldes adverses connus : les credits sont reserves offre apres offre.
 	data.league.budget=10;

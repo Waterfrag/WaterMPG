@@ -222,7 +222,7 @@ void WMPGSquadPanel::DrawContent()
 			curve.chances = pick.winCurve;
 			curve.bid = pick.price;
 			curve.maximum = pick.maximum;
-			curve.explanation = "Estimation contre les autres coachs, avec partage des egalites (MPGStats ou modele de repli).";
+			curve.explanation = "Estimation contre les autres coachs, egalites selon le reglage J'encheris tot (MPGStats ou modele de repli).";
 			WMPGDrawBidCurve(curve);
 			ImGui::EndTooltip();
 			}
