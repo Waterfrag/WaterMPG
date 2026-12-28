@@ -68,6 +68,7 @@ class WMPGApiDataProvider : public WMPGDataProvider
 			{
 			const WMPGCompetition* competition = nullptr;
 			const Water::WUJson* division = nullptr;
+			int divisionStatus = 0;     // Statut de la division, a defaut celui du dashboard.
 			std::map<std::string, WMPGCoachTeam> teams;
 			int currentGameweek = 0;
 			int totalGameweeks = 0;

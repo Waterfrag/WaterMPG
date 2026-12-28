@@ -307,7 +307,7 @@ Le pool ne donne que les totaux de la saison et les 3 derniers matchs. Le détai
 
 Chargée pour une ligue avec token et une équipe.
 
-- **Étape** (`phase`) : statut du dashboard, sinon de la division — 5 → saison terminée ; 4 → match en cours si `isLive`, sinon préparation ; autre → mercato.
+- **Étape** (`phase`) : statut de la division (relu à chaque chargement), sinon du dashboard (lu à l'ouverture de l'application, donc parfois périmé) — 5 → saison terminée ; 4 → match en cours si `isLive`, sinon préparation ; autre → mercato. `isLive` n'existe que dans le dashboard : il y est relu à chaque chargement d'une ligue (`RefreshLeagueState`) ; en cas d'échec, l'ancienne valeur est gardée, avec un avertissement.
 - **Journées** : `currentGameWeek` désigne la journée MPG en préparation, ou en cours pendant le direct. Le match suivi en direct est celui de la journée en cours (ou de la dernière jouée en préparation) ; le match préparé est le suivant. Journée réelle = `championshipGameWeekNumber` du match, sinon `firstRealGameWeek + journée MPG − 1`.
 - **Égalité de but MPG** (`tieBreak`) : ligue aller-retour → l'équipe à domicile l'emporte ; aller simple → l'attaquant l'emporte des deux côtés.
 - **Lu pour la préparation** : adversaire, domicile / extérieur, compo enregistrée sur MPG (`savedLineup`), bonus restants (de la compo, sinon de l'équipe), remplacements live autorisés par la ligue (`gameSettings.liveSubstitutesAvailable`) et mode choisi sur la compo enregistrée (`isLiveSubstitutesEnabled`), compo d'origine de l'adversaire à la journée précédente, et — si un bonus reste — l'affiche de tous les matchs suivants (`futureMatches`, pour valoriser un bonus gardé).

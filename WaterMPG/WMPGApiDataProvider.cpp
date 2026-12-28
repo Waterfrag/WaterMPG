@@ -1249,7 +1249,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 			CollectFixtures(details->Get("championships").Get(std::to_string(realChampionship)).Get("total").Get("matches"), 0, fixtures);
 			}
 		}
-	else if (competition.divisionStatus != 4 && competition.divisionStatus != 5)
+	else if (divisionStatus != 4 && divisionStatus != 5)
 		{
 		// Mercato : detail cible sur les titulaires habituels qui ont manque des matchs, pour
 		// distinguer blessures / suspensions (exclues du taux de titularisation) des choix de l'entraineur.
@@ -1644,6 +1644,7 @@ WMPGMercatoDataSet WMPGApiDataProvider::Load(const WMPGCompetition& competition,
 		MatchDayInputs inputs;
 		inputs.competition = &competition;
 		inputs.division = &*competitionJson;
+		inputs.divisionStatus = divisionStatus;
 		inputs.teams = std::move(coachTeams);
 		inputs.currentGameweek = currentGameweek.value_or(0);
 		inputs.totalGameweeks = totalGameweeksWithPlayoffs.value_or(totalGameweeks.value_or(0));
@@ -2025,10 +2026,10 @@ void WMPGApiDataProvider::LoadMatchDay(const MatchDayInputs& inputs, const WMPGL
 		if (const WMPGBonus bonus = WMPGBonusFromApiName(key); bonus != WMPGBonus::None)
 			day.bonusesRules[bonus] = ToInt(bonusesRules.Get(key));
 
-	// Etape : statut du dashboard, sinon celui de la division (4 saison en cours : direct si isLive,
-	// sinon preparation ; 5 terminee ; 1 / 3 creation / mercato).
-	int status = competition.divisionStatus;
-	if (status == 0) status = ToInt(division.Get("status"));
+	// Etape : statut de la division, relu a chaque chargement (celui du dashboard date de l'ouverture de
+	// l'application : le mercato a pu se terminer depuis). 4 saison en cours : direct si isLive, sinon
+	// preparation ; 5 terminee ; 1 / 3 creation / mercato.
+	const int status = inputs.divisionStatus;
 
 	if (status == 5) day.phase = WMPGLeaguePhase::Finished;
 	else if (status == 4) day.phase = competition.isLive ? WMPGLeaguePhase::Live : WMPGLeaguePhase::Preparation;

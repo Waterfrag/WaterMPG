@@ -32,7 +32,11 @@ class WMPGClient
 		bool IsAuthenticated() const { return !m_token.empty(); }
 
 		// Ligues et tournois de l'utilisateur (GET /dashboard, tuiles "league" et "tournament").
-		std::vector<WMPGCompetition> GetDashboard();
+		std::vector<WMPGCompetition> GetDashboard() const;
+
+		// Relit l'etat d'une ligue (divisionStatus, isLive) dans le dashboard : celui de la liste date de son dernier
+		// affichage. Ligue absente du dashboard : inchangee. Leve une exception si la requete echoue.
+		void RefreshLeagueState(WMPGCompetition& competition) const;
 
 		// Tournois publics ouverts (/contest/first-public-contests puis /contest/mixed-public-contests).
 		std::vector<WMPGCompetition> GetPublicTournaments();

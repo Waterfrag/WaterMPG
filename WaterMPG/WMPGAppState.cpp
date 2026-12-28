@@ -39,7 +39,21 @@ void WMPGAppState::StartLoad(const WMPGCompetition& selectedCompetition)
 		jobOptions.cancelRequested = &cancelRequested;
 
 		WMPGApiDataProvider provider(apiClient, WMPGCache(cacheDirectory));
-		return provider.Load(selectedCompetition, jobOptions, progress);
+
+		// Une journee a pu commencer ou se terminer depuis la lecture de la liste des competitions : etat relu,
+		// sinon la preparation porterait sur la mauvaise journee.
+		WMPGCompetition current = selectedCompetition;
+		std::string stateError;
+		if (apiClient.IsAuthenticated() && current.type == WMPGCompetitionType::League && !current.divisionId.empty())
+			{
+			try { apiClient.RefreshLeagueState(current); }
+			catch (const std::exception& exception) { stateError = exception.what(); }
+			}
+
+		WMPGMercatoDataSet dataSet = provider.Load(current, jobOptions, progress);
+		if (!stateError.empty())
+			dataSet.warnings.push_back("Etat de la ligue non relu, la journee a preparer peut etre fausse (" + stateError + ").");
+		return dataSet;
 		});
 	}
 

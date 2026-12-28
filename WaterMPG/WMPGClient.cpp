@@ -55,7 +55,7 @@ void WMPGClient::SetToken(const std::string& token)
 	m_token = cleaned;
 	}
 
-std::vector<WMPGCompetition> WMPGClient::GetDashboard()
+std::vector<WMPGCompetition> WMPGClient::GetDashboard() const
 	{
 	if (!IsAuthenticated())
 		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
@@ -131,6 +131,17 @@ std::vector<WMPGCompetition> WMPGClient::GetDashboard()
 		}
 
 	return competitions;
+	}
+
+void WMPGClient::RefreshLeagueState(WMPGCompetition& competition) const
+	{
+	for (const WMPGCompetition& current : GetDashboard())
+		if (current.type == competition.type && current.id == competition.id && current.divisionId == competition.divisionId)
+			{
+			competition.divisionStatus = current.divisionStatus;
+			competition.isLive = current.isLive;
+			return;
+			}
 	}
 
 std::string WMPGClient::GetAuthenticated(const std::string& path) const
