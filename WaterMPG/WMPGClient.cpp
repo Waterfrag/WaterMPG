@@ -157,11 +157,15 @@ std::string WMPGClient::GetPublic(const std::string& path) const
 	return Get(std::string(API_BASE_URL) + PUBLIC_DATA_PATH + path, false);
 	}
 
-std::string WMPGClient::Get(const std::string& url, bool authenticated) const
+std::string WMPGClient::Get(const std::string& url, bool authenticated, int timeoutMs) const
 	{
 	Water::WUcURL curl;
 
-	const Water::WUcURLResponse response = curl.Get(url, GetHeaders(authenticated));
+	Water::WUcURLRequest request;
+	request.url = url;
+	request.headers = GetHeaders(authenticated);
+	if (timeoutMs > 0) request.timeoutMs = timeoutMs;
+	const Water::WUcURLResponse response = curl.Perform(request);
 
 	if (response.HasTransportError())
 		throw std::runtime_error("WMPGClient: erreur reseau (" + url + "): " + response.error);
@@ -190,7 +194,7 @@ Water::WUcURLHeaders WMPGClient::GetHeaders(bool authenticated) const
 	return headers;
 	}
 
-std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments()
+std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments(std::string& warning, const std::atomic<bool>* cancelRequested) const
 	{
 	if (!IsAuthenticated())
 		throw std::runtime_error("WMPGClient: aucun token d'authentification.");
@@ -216,25 +220,36 @@ std::vector<WMPGCompetition> WMPGClient::GetPublicTournaments()
 		tournaments.push_back(std::move(competition));
 		};
 
-	const Water::WUJson first = Water::WUJson::Parse(GetAuthenticated("/contest/first-public-contests"));
+	// Delai court : MPG laisse parfois la liste complete sans reponse (constate le 2026-12-28).
+	constexpr int TIMEOUT_MS = 10000;
+	auto fetch = [&](const std::string& path) { return Water::WUJson::Parse(Get(std::string(API_BASE_URL) + path, true, TIMEOUT_MS)); };
+
+	const Water::WUJson first = fetch("/contest/first-public-contests");
 	if (first.Get("tournaments").IsArray())
 		for (const Water::WUJson& entry : first.Get("tournaments").GetArray())
 			add(entry);
 
 	// Liste complete, par pages (ligues et tournois melanges) : { contests: [...], hasNext }.
 	// 20 pages au plus, garde-fou contre une pagination qui ne se terminerait pas.
-	int offset = 0;
-	for (int page = 0; page < 20; ++page)
+	try
 		{
-		const Water::WUJson json = Water::WUJson::Parse(GetAuthenticated("/contest/mixed-public-contests?offset=" + std::to_string(offset)));
-		const Water::WUJson contests = json.Get("contests");
-		if (!contests.IsArray() || contests.GetArray().empty()) break;
+		int offset = 0;
+		for (int page = 0; page < 20 && !(cancelRequested && cancelRequested->load()); ++page)
+			{
+			const Water::WUJson json = fetch("/contest/mixed-public-contests?offset=" + std::to_string(offset));
+			const Water::WUJson contests = json.Get("contests");
+			if (!contests.IsArray() || contests.GetArray().empty()) break;
 
-		for (const Water::WUJson& entry : contests.GetArray())
-			add(entry);
+			for (const Water::WUJson& entry : contests.GetArray())
+				add(entry);
 
-		offset += static_cast<int>(contests.GetArray().size());
-		if (!json.Get("hasNext").GetBool(false)) break;
+			offset += static_cast<int>(contests.GetArray().size());
+			if (!json.Get("hasNext").GetBool(false)) break;
+			}
+		}
+	catch (const std::exception& exception)
+		{
+		warning = std::string("Liste incomplete, MPG n'a pas renvoye la suite : ") + exception.what();
 		}
 
 	return tournaments;

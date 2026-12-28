@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <exception>
 #include <string>
 #include <utility>
@@ -56,6 +57,12 @@ WMPGDashboardWindow::WMPGDashboardWindow(WMPGClient& client)
 	: Water::WUIPanel("DashboardPanel", "Mes competitions", false),
 	m_client(client)
 	{
+	}
+
+WMPGDashboardWindow::~WMPGDashboardWindow()
+	{
+	m_tournamentsCancel = true;
+	if (m_tournamentsRequest.valid()) m_tournamentsRequest.wait();   // Requete non annulable : 10 s au plus.
 	}
 
 // Synchrone : bloque l'interface le temps de la requete (connexion, bouton Actualiser).
@@ -122,20 +129,39 @@ static std::string TournamentIdFromInput(const std::string& input)
 	return code.empty() ? std::string() : prefix + code;
 	}
 
-// Appel synchrone (bouton) : liste des tournois publics ouverts.
-void WMPGDashboardWindow::LoadPublicTournaments()
+// Liste des tournois publics ouverts, en arriere-plan : MPG met parfois plus de 20 s a repondre.
+void WMPGDashboardWindow::StartPublicTournaments()
 	{
+	if (m_tournamentsRequest.valid()) return;
 	m_tournamentError.clear();
 
-	try
+	// Copie : l'interface peut changer le token (reconnexion) pendant la requete.
+	m_tournamentsRequest = std::async(std::launch::async, [client = m_client, cancel = &m_tournamentsCancel]()
 		{
-		m_tournaments = m_client.GetPublicTournaments();
-		m_tournamentsLoaded = true;
-		}
-	catch (const std::exception& exception)
-		{
-		m_tournamentError = exception.what();
-		}
+		TournamentsResult result;
+		try
+			{
+			result.tournaments = client.GetPublicTournaments(result.error, cancel);
+			result.loaded = true;
+			}
+		catch (const std::exception& exception)
+			{
+			result.error = exception.what();
+			}
+		return result;
+		});
+	}
+
+// En cas d'echec, la liste deja affichee est gardee.
+void WMPGDashboardWindow::PollPublicTournaments()
+	{
+	if (!m_tournamentsRequest.valid() || m_tournamentsRequest.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+
+	TournamentsResult result = m_tournamentsRequest.get();
+	m_tournamentError = std::move(result.error);
+	if (!result.loaded) return;
+	m_tournaments = std::move(result.tournaments);
+	m_tournamentsLoaded = true;
 	}
 
 void WMPGDashboardWindow::DrawTournaments()
@@ -192,8 +218,17 @@ void WMPGDashboardWindow::DrawTournaments()
 		open(tournament);
 		}
 
+	PollPublicTournaments();
+	const bool loading = m_tournamentsRequest.valid();
+	ImGui::BeginDisabled(loading);
 	if (ImGui::Button(m_tournamentsLoaded ? "Actualiser les tournois publics" : "Afficher les tournois publics"))
-		LoadPublicTournaments();
+		StartPublicTournaments();
+	ImGui::EndDisabled();
+	if (loading)
+		{
+		ImGui::SameLine();
+		ImGui::TextDisabled("Lecture en cours...");
+		}
 
 	if (!m_tournamentError.empty())
 		ImGui::TextWrapped("%s", m_tournamentError.c_str());

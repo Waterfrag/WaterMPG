@@ -4,7 +4,9 @@
 
 #include <WUIPanel.h>
 
+#include <atomic>
 #include <functional>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,7 @@ class WMPGDashboardWindow : public Water::WUIPanel
 		using CompetitionSelectedCallback = std::function<void(const WMPGCompetition&)>;
 
 		explicit WMPGDashboardWindow(WMPGClient& client);
+		~WMPGDashboardWindow() override;
 
 		// Charge les competitions de l'utilisateur ; renvoie false si la connexion a echoue.
 		bool Load();
@@ -40,7 +43,8 @@ class WMPGDashboardWindow : public Water::WUIPanel
 		void DrawCompetitionWidget(const WMPGCompetition& competition);
 		void DrawSimulation();
 		void DrawTournaments();
-		void LoadPublicTournaments();
+		void StartPublicTournaments();
+		void PollPublicTournaments();
 
 		WMPGClient& m_client;
 
@@ -52,7 +56,10 @@ class WMPGDashboardWindow : public Water::WUIPanel
 		std::string m_selectedCompetitionId;    // Competition surlignee (derniere chargee).
 		int m_simulationChampionship = 0;       // Index dans la liste des championnats (pas l'id MPG).
 
-		// Tournois publics.
+		// Tournois publics (lus en arriere-plan).
+		struct TournamentsResult { std::vector<WMPGCompetition> tournaments; std::string error; bool loaded = false; };
+		std::future<TournamentsResult> m_tournamentsRequest;
+		std::atomic<bool> m_tournamentsCancel = false;
 		std::vector<WMPGCompetition> m_tournaments;
 		bool m_tournamentsLoaded = false;
 		std::string m_tournamentError;

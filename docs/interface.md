@@ -82,7 +82,9 @@ respectant les contraintes du tournoi.
   *Mes ligues et tournois* qu'ensuite.
 - **Tournois publics** : **Afficher / Actualiser les tournois publics** liste les tournois
   ouverts (nom, championnat, nombre de coachs, délai avant le début). Cliquer une ligne lance
-  le calcul pour ce tournoi ; l'infobulle rappelle son identifiant.
+  le calcul pour ce tournoi ; l'infobulle rappelle son identifiant. La liste est lue en
+  arrière-plan (« Lecture en cours... ») ; si MPG ne répond pas à temps, les tournois déjà reçus sont
+  affichés avec un avertissement.
 
 ### 2.3 Mes ligues et tournois
 Liste des compétitions de votre compte MPG (une tuile par ligue / tournoi). Cliquer une tuile

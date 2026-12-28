@@ -17,6 +17,7 @@
 #include "WMPGCompetition.h"
 #include "WUcURL.h"
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,9 @@ class WMPGClient
 		void RefreshLeagueState(WMPGCompetition& competition) const;
 
 		// Tournois publics ouverts (/contest/first-public-contests puis /contest/mixed-public-contests).
-		std::vector<WMPGCompetition> GetPublicTournaments();
+		// Peut durer plusieurs dizaines de secondes (jusqu'a 21 requetes) : a appeler hors du thread de l'interface.
+		// Leve une exception si la premiere liste echoue ; si la suite echoue, renvoie les tournois deja lus et remplit warning.
+		std::vector<WMPGCompetition> GetPublicTournaments(std::string& warning, const std::atomic<bool>* cancelRequested = nullptr) const;
 
 		// Requete authentifiee : https://api.mpg.football{path}
 		std::string GetAuthenticated(const std::string& path) const;
@@ -49,7 +52,7 @@ class WMPGClient
 
 	private:
 		// GET brut : renvoie le corps de la reponse, leve une exception si erreur reseau ou code HTTP hors 2xx.
-		std::string Get(const std::string& url, bool authenticated) const;
+		std::string Get(const std::string& url, bool authenticated, int timeoutMs = 0) const;   // 0 : delai par defaut (30 s).
 		Water::WUcURLHeaders GetHeaders(bool authenticated) const;
 
 		static constexpr const char* API_BASE_URL = "https://api.mpg.football";
