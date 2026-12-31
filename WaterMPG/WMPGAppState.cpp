@@ -1,6 +1,7 @@
 #include "WMPGAppState.h"
 
 #include "WMPGApiDataProvider.h"
+#include "WMPGJsonWriter.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -13,6 +14,7 @@ WMPGAppState::WMPGAppState()
 	m_tokenPath(m_dataDirectory / "token.txt")
 	{
 	LoadSettings();
+	LoadPlayoffChoices();
 	}
 
 void WMPGAppState::StartLoad(const WMPGCompetition& selectedCompetition)
@@ -195,6 +197,62 @@ void WMPGAppState::ResetAllSettings()
 	for (std::size_t i = 0; i < engine.GetLineupOptimizers().Count(); ++i) engine.GetLineupOptimizers().At(i).GetParameters().ResetToDefaults();
 
 	OnParametersEdited();
+	}
+
+// --- Bonus a garder pour les playoffs choisis a la main ---
+
+std::string WMPGAppState::MyTeamId() const
+	{
+	return engine.HasData() && engine.GetDataSet().matchDay ? engine.GetDataSet().matchDay->myTeamId : std::string();
+	}
+
+const std::map<WMPGBonus, int>* WMPGAppState::GetPlayoffChoice() const
+	{
+	const auto it = m_playoffChoices.find(MyTeamId());
+	return it == m_playoffChoices.end() ? nullptr : &it->second;
+	}
+
+void WMPGAppState::SetPlayoffChoice(const std::optional<std::map<WMPGBonus, int>>& keep)
+	{
+	const std::string team = MyTeamId();
+	if (team.empty()) return;
+	if (keep) m_playoffChoices[team] = *keep;
+	else m_playoffChoices.erase(team);
+	if (playoffBonuses && playoffBonusesGeneration == inputGeneration) playoffBonuses->ApplyChoice(GetPlayoffChoice());
+	playoffChoiceVersion++;
+
+	WMPGJsonWriter writer;
+	writer.BeginObject();
+	for (const auto& [id, bonuses] : m_playoffChoices)
+		{
+		writer.Key(id).BeginObject();
+		for (const auto& [bonus, quantity] : bonuses)
+			if (quantity > 0) writer.Key(WMPGBonusApiName(bonus)).Integer(quantity);
+		writer.EndObject();
+		}
+	writer.EndObject();
+	std::ofstream stream(m_dataDirectory / "playoff_bonuses.json", std::ios::binary | std::ios::trunc);
+	stream << writer.GetString();
+	}
+
+void WMPGAppState::LoadPlayoffChoices()
+	{
+	std::ifstream stream(m_dataDirectory / "playoff_bonuses.json", std::ios::binary);
+	if (!stream) return;
+	try
+		{
+		const Water::WUJson root = Water::WUJson::Parse(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
+		for (const std::string& team : root.GetKeys())
+			{
+			std::map<WMPGBonus, int> keep;   // Vide : l'utilisateur ne veut rien garder.
+			const Water::WUJson bonuses = root.Get(team);
+			for (const std::string& name : bonuses.GetKeys())
+				if (const WMPGBonus bonus = WMPGBonusFromApiName(name); bonus != WMPGBonus::None)
+					keep[bonus] = static_cast<int>(bonuses.Get(name).GetInteger(0));
+			m_playoffChoices[team] = std::move(keep);
+			}
+		}
+	catch (...) {}   // Fichier illisible : choix du calcul.
 	}
 
 // Token en clair dans WaterMPGData/token.txt (a ne pas partager ; nettoye par WMPGClient::SetToken).

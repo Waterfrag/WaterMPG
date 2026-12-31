@@ -60,7 +60,7 @@ WMPGPreparationPanel::~WMPGPreparationPanel()
 	CancelComputation();
 	}
 
-void WMPGPreparationPanel::StartComputation()
+void WMPGPreparationPanel::StartComputation(bool newPlayoffPlan)
 	{
 	CancelComputation();
 
@@ -77,12 +77,45 @@ void WMPGPreparationPanel::StartComputation()
 	auto cancel = std::make_shared<std::atomic<bool>>(false);
 	const WMPGLineupOptimizer* optimizer = &m_state.engine.GetLineupOptimizers().Selected();
 
+	const auto known = newPlayoffPlan ? std::nullopt : m_state.GetPlayoffBonuses();
+	std::optional<std::map<WMPGBonus, int>> choice;
+	if (const auto* keep = m_state.GetPlayoffChoice()) choice = *keep;
+	m_choiceVersion = m_state.playoffChoiceVersion;
+	auto progress = std::make_shared<std::atomic<int>>(0);
+	auto progressTotal = std::make_shared<std::atomic<int>>(0);
+
 	m_cancel = cancel;
-	m_future = std::async(std::launch::async, [dataSet, cancel, optimizer]()
+	m_progress = progress;
+	m_progressTotal = progressTotal;
+	auto draft = std::make_shared<std::promise<WMPGLineupPlan>>();
+	m_draftFuture = draft->get_future();
+	m_future = std::async(std::launch::async, [dataSet, cancel, optimizer, known, choice, progress, progressTotal, draft]()
 		{
-		WMPGLineupInput input{ *dataSet, *dataSet->matchDay, cancel.get() };
-		input.threads = 0;   // Calcul seul : scenarios evalues sur tous les coeurs.
-		return optimizer->Optimize(input);
+		auto optimize = [&]()
+			{
+			WMPGLineupInput input{ *dataSet, *dataSet->matchDay, cancel.get() };
+			input.threads = 0;   // Calcul seul : scenarios evalues sur tous les coeurs.
+			return optimizer->Optimize(input);
+			};
+		// Ligue avec playoffs : bonus a garder (saisons simulees, long), puis la compo de la journee. En attendant,
+		// compo provisoire sans bonus : tout le stock est reserve, aucun conseil qui pourrait s'inverser ensuite.
+		Result result;
+		if (known) result.playoffBonuses = *known;
+		else if (optimizer->NeedsPlayoffBonusPlan(*dataSet, *dataSet->matchDay))
+			{
+			dataSet->matchDay->playoffReserve = dataSet->matchDay->availableBonuses;
+			draft->set_value(optimize());
+			dataSet->matchDay->playoffReserve.reset();
+			WMPGLeagueAnalysisInput season{ *dataSet, *dataSet->matchDay, cancel.get() };
+			season.progress = progress.get();
+			season.progressTotal = progressTotal.get();
+			season.playoffChoice = choice ? &*choice : nullptr;
+			result.playoffBonuses = optimizer->PlanPlayoffBonuses(season);
+			}
+		if (result.playoffBonuses.valid) dataSet->matchDay->playoffReserve = result.playoffBonuses.Chosen().keep;
+		progressTotal->store(0);
+		result.plan = optimize();
+		return result;
 		});
 	}
 
@@ -92,21 +125,31 @@ void WMPGPreparationPanel::CancelComputation()
 	if (m_cancel) m_cancel->store(true);
 	if (m_future.valid()) m_future.wait();
 	m_future = {};
+	m_draftFuture = {};
 	m_cancel.reset();
 	}
 
 void WMPGPreparationPanel::PollComputation()
 	{
+	if (m_draftFuture.valid() && m_draftFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+		{
+		// Promesse abandonnee : pas de compo provisoire pour ce calcul.
+		try { m_plan = m_draftFuture.get(); m_playoffBonuses = {}; m_draft = true; m_selectedComposition.clear(); }
+		catch (const std::future_error&) {}
+		}
 	if (!m_future.valid() || m_future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 		return;
 
-	WMPGLineupPlan plan = m_future.get();
+	Result result = m_future.get();
 	const bool cancelled = m_cancel && m_cancel->load();
 	m_cancel.reset();
 
 	if (!cancelled)
 		{
-		m_plan = std::move(plan);
+		m_plan = std::move(result.plan);
+		m_draft = false;
+		m_playoffBonuses = std::move(result.playoffBonuses);
+		m_state.SetPlayoffBonuses(m_playoffBonuses, m_generation);
 		m_selectedComposition.clear();
 		}
 	}
@@ -143,7 +186,7 @@ std::string WMPGPreparationPanel::LineupText(const WMPGMatchDay& day, const WMPG
 		for (const WMPGLiveSubRule& rule : live->rules) text += "  " + LiveSubText(rule) + "\n";
 		}
 
-	if (lineup.bonus != WMPGBonus::None)
+	if (lineup.bonus != WMPGBonus::None && !m_draft)
 		text += std::string("Bonus : ") + WMPGBonusName(lineup.bonus) + (lineup.bonusTarget.empty() ? "" : " sur " + PlayerName(lineup.bonusTarget)) + "\n";
 
 	return text;
@@ -181,6 +224,11 @@ void WMPGPreparationPanel::DrawContent()
 		if (!day.divisionMatchId.empty())
 			StartComputation();
 		}
+	else if (m_choiceVersion != m_state.playoffChoiceVersion && !day.divisionMatchId.empty())
+		{
+		m_draft = true;   // Le conseil de bonus affiche ne vaut plus.
+		StartComputation();
+		}
 
 	DrawHeader(day);
 
@@ -196,14 +244,17 @@ void WMPGPreparationPanel::DrawContent()
 	const bool running = m_future.valid();
 	ImGui::BeginDisabled(running);
 	if (ImGui::Button("Calculer la compo"))
-		StartComputation();
+		StartComputation(true);
 	ImGui::EndDisabled();
 	ImGui::SetItemTooltip("Relance la simulation (les reglages sont dans Parametres > Composition).");
 
 	if (running)
 		{
 		ImGui::SameLine();
-		ImGui::TextDisabled("Calcul en cours...");
+		if (const int total = m_progressTotal ? m_progressTotal->load() : 0; total > 0)
+			ImGui::TextDisabled("Bonus a garder pour les playoffs : %d / %d...", m_progress->load(), total);
+		else
+			ImGui::TextDisabled("Calcul en cours...");
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Annuler"))
 			CancelComputation();
@@ -225,6 +276,9 @@ void WMPGPreparationPanel::DrawContent()
 		ImGui::TextDisabled("%d simulations, %.0f ms", plan.simulations, plan.milliseconds);
 		}
 
+	if (m_draft)
+		ImGui::TextColored(COLOR_WARNING, running ? "Compo provisoire, sans conseil de bonus : le choix des bonus a jouer ou a garder pour les playoffs est en cours de calcul (une a deux minutes la premiere fois)."
+			: "Calcul des bonus interrompu : aucun conseil de bonus. \"Calculer la compo\" pour le relancer.");
 	for (const std::string& message : plan.messages)
 		ImGui::TextColored(COLOR_WARNING, "%s", message.c_str());
 
@@ -266,7 +320,9 @@ void WMPGPreparationPanel::DrawRecommendation(const WMPGMatchDay& day)
 	ImGui::Separator();
 	ImGui::Text("Compo recommandee : %s", plan.lineup.composition.c_str());
 	ImGui::SameLine();
-	if (plan.lineup.bonus != WMPGBonus::None)
+	if (m_draft)
+		ImGui::TextColored(COLOR_WARNING, m_future.valid() ? "bonus : calcul en cours..." : "bonus : non calcule");
+	else if (plan.lineup.bonus != WMPGBonus::None)
 		ImGui::TextColored(COLOR_GOOD, "avec %s%s", WMPGBonusName(plan.lineup.bonus),
 			plan.lineup.bonusTarget.empty() ? "" : (" sur " + PlayerName(plan.lineup.bonusTarget)).c_str());
 	else
@@ -575,6 +631,54 @@ const WMPGLiveSubPlan* WMPGPreparationPanel::SelectedLiveSubs() const
 	return plan.live ? &*plan.live : nullptr;
 	}
 
+// Bonus a garder pour les playoffs : choix du calcul, ou une des combinaisons simulees.
+void WMPGPreparationPanel::DrawPlayoffChoice()
+	{
+	const WMPGPlayoffBonusPlan& plan = m_playoffBonuses;
+	const std::string automatic = "Automatique (" + WMPGBonusListText(plan.Recommended().keep) + ")";
+	const std::string current = plan.manual ? WMPGBonusListText(plan.Chosen().keep) : automatic;
+
+	ImGui::BeginDisabled(m_future.valid());
+	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.0f);
+	if (ImGui::BeginCombo("Bonus a garder", current.c_str(), ImGuiComboFlags_HeightLarge))
+		{
+		if (ImGui::Selectable(automatic.c_str(), !plan.manual)) m_state.SetPlayoffChoice(std::nullopt);
+		ImGui::Separator();
+
+		std::vector<std::size_t> order(plan.tried.size());
+		for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+		std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return plan.tried[a].Value() > plan.tried[b].Value(); });
+		if (ImGui::BeginTable("##PlayoffChoice", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+			{
+			ImGui::TableSetupColumn("Garder");
+			ImGui::TableSetupColumn("Titre (moyenne)");
+			ImGui::TableSetupColumn("Rivaux jouent tout");
+			ImGui::TableSetupColumn("Rivaux gardent aussi");
+			ImGui::TableSetupColumn("Points saison");
+			ImGui::TableHeadersRow();
+			for (const std::size_t i : order)
+				{
+				const WMPGPlayoffBonusPlan::Option& option = plan.tried[i];
+				ImGui::PushID(static_cast<int>(i));
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				if (ImGui::Selectable(WMPGBonusListText(option.keep).c_str(), plan.manual == i, ImGuiSelectableFlags_SpanAllColumns)) m_state.SetPlayoffChoice(option.keep);
+				ImGui::TableNextColumn(); ImGui::Text("%.1f %%", 100.0 * option.Value());
+				ImGui::TableNextColumn(); ImGui::Text("%.1f %%", 100.0 * option.champion);
+				ImGui::TableNextColumn(); ImGui::Text("%.1f %%", 100.0 * option.championRivalsKeep);
+				ImGui::TableNextColumn(); ImGui::Text("%.1f", option.points);
+				ImGui::PopID();
+				}
+			ImGui::EndTable();
+			}
+		ImGui::EndCombo();
+		}
+	ImGui::EndDisabled();
+	ImGui::SetItemTooltip("Choix memorise pour cette ligue, repris par l'analyse de ligue. Des ecarts de titre d'un point ou moins ne sont pas significatifs.");
+	if (!plan.manual && m_state.GetPlayoffChoice())
+		ImGui::TextColored(COLOR_WARNING, "Le choix manuel (%s) n'est plus possible avec le stock actuel : choix du calcul.", WMPGBonusListText(*m_state.GetPlayoffChoice()).c_str());
+	}
+
 void WMPGPreparationPanel::DrawBonuses()
 	{
 	const WMPGLineupPlan& plan = *m_plan;
@@ -582,6 +686,19 @@ void WMPGPreparationPanel::DrawBonuses()
 	ImGui::TextDisabled("Sans bonus :");
 	ImGui::SameLine();
 	DrawEvaluation(plan.evaluationWithoutBonus, IsKnockout());
+
+	if (m_draft)
+		{
+		ImGui::TextDisabled(m_future.valid() ? "Bonus a jouer ou a garder : calcul en cours..." : "Bonus a jouer ou a garder : calcul interrompu.");
+		return;
+		}
+
+	if (m_playoffBonuses.valid)
+		{
+		ImGui::TextWrapped("%s", WMPGPlayoffBonusSummary(m_playoffBonuses).c_str());
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", WMPGPlayoffBonusDetails(m_playoffBonuses).c_str());
+		DrawPlayoffChoice();
+		}
 
 	if (plan.bonuses.empty())
 		{
@@ -626,7 +743,8 @@ void WMPGPreparationPanel::DrawBonuses()
 		ImGui::TextColored(option.gain > 0.0 ? COLOR_GOOD : COLOR_BAD, "%+.2f", option.gain);
 
 		ImGui::TableSetColumnIndex(5);
-		ImGui::Text("%.2f", option.requiredGain);
+		if (option.reserved >= option.stock) ImGui::TextDisabled("-");
+		else ImGui::Text("%.2f", option.requiredGain);
 
 		ImGui::TableSetColumnIndex(6);
 		ImGui::Text("%.0f / %.0f / %.0f %%", option.evaluation.win * 100.0, option.evaluation.draw * 100.0, option.evaluation.loss * 100.0);

@@ -22,20 +22,14 @@
 // Enchainement de l'analyse de ligue, commun a tous les optimiseurs de compo : chaque compo est celle de
 // Optimize (la preparation de match), la simulation des saisons est confiee a SimulateLeague. Une
 // amelioration de l'optimiseur est donc prise en compte par l'analyse sans rien y changer.
-WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const
+WMPGLeagueLineups WMPGLineupOptimizer::PrepareLineups(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups* rivals,
+	std::map<WMPGBonus, double>* gains) const
 	{
 	// Pour chaque journee restante de la saison reguliere, la preparation de match complete (Optimize) est
 	// lancee pour chaque coach contre son adversaire reel. Les journees s'enchainent : le stock de bonus d'un
 	// coach perd les bonus recommandes aux journees precedentes, et la compo precedente de son adversaire est
 	// celle qui vient d'etre calculee. Statuts actuels jusqu'a la journee a preparer, tous disponibles ensuite.
 	// Les coachs d'une meme journee sont calcules en parallele (Optimize est const).
-	const auto start = std::chrono::steady_clock::now();
-	if (!SimulatesLeague())
-		{
-		WMPGLeagueAnalysis analysis;
-		analysis.messages.push_back("Cet optimiseur de compo ne sait pas simuler une saison : pas d'analyse de ligue.");
-		return analysis;
-		}
 	const WMPGMatchDay& day = input.day;
 	WMPGLeagueLineups optimized;
 	auto cancelled = [&]() { return input.cancelRequested && input.cancelRequested->load(); };
@@ -49,14 +43,6 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 			if (gameweek <= regular)
 				for (const auto& g : games)
 					if (g.homeScore < 0 || g.awayScore < 0) first = std::min(first, gameweek);
-
-		// Taches de chaque journee, et progression (compos a calculer + journees a simuler).
-		int jobCount = 0;
-		for (int w = first; w <= regular; ++w)
-			if (const auto it = day.schedule.find(w); it != day.schedule.end())
-				for (const auto& g : it->second)
-					if (g.homeScore < 0 || g.awayScore < 0) jobCount += 2;
-		if (input.progressTotal) input.progressTotal->store(jobCount + std::max(0, total - first + 1));
 
 		std::map<std::string, std::map<WMPGBonus, int>> initialStock;
 		for (const auto& [id, team] : day.teams) initialStock[id] = team.bonuses;
@@ -84,6 +70,7 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 			int waiting = 0;
 			std::optional<WMPGLineupIds> lineup;
 			std::map<WMPGBonus, int> stockAfter;
+			std::map<WMPGBonus, double> gains;
 			};
 		std::vector<Job> jobs;
 		std::map<std::string, int> lastJob;
@@ -103,7 +90,7 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 					job.team = home ? game.home : game.away;
 					job.opponent = home ? game.away : game.home;
 					job.home = home;
-					if (!day.FindTeam(job.team)) continue;
+					if (!day.FindTeam(job.team) || (rivals && job.team != day.myTeamId)) continue;
 					if (const auto it = lastJob.find(job.team); it != lastJob.end()) job.ownDependency = it->second;
 					if (const auto it = lastJob.find(job.opponent); it != lastJob.end()) job.opponentDependency = it->second;
 					created.push_back({ job.team, static_cast<int>(jobs.size()) });
@@ -121,6 +108,18 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 					++jobs[i].waiting;
 					}
 
+		if (input.progressTotal) *input.progressTotal += static_cast<int>(jobs.size());
+
+		// rivals : compo deja calculee de l'adversaire a sa journee precedente.
+		auto knownPrevious = [&](const std::string& team, int gameweek) -> const WMPGLineupIds*
+			{
+			if (rivals)
+				for (int w = gameweek - 1; w >= first; --w)
+					if (const auto week = rivals->find(w); week != rivals->end())
+						if (const auto it = week->second.find(team); it != week->second.end()) return &it->second;
+			return nullptr;
+			};
+
 		auto run = [&](Job& job)
 			{
 			Job* own = job.ownDependency >= 0 ? &jobs[job.ownDependency] : nullptr;
@@ -137,6 +136,7 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 				context.divisionGameweek = job.gameweek;
 				context.realGameweek = job.realWeek;
 				context.availableBonuses = stockBefore;
+				if (job.team != day.myTeamId) context.playoffReserve.reset();
 				context.savedLineup.reset();
 				context.opponentKnownLineup.reset();
 				context.liveMatch.reset();
@@ -145,6 +145,8 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 					{
 					if (opposing->lineup) context.opponentPreviousLineup = opposing->lineup;
 					}
+				else if (const WMPGLineupIds* known = knownPrevious(job.opponent, job.gameweek))
+					context.opponentPreviousLineup = *known;
 				else if (const auto it = initialPrevious.find(job.opponent); it != initialPrevious.end())
 					context.opponentPreviousLineup = it->second;
 				context.futureMatches.clear();
@@ -160,6 +162,7 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 			lineupInput.lineupOnly = true;
 			const WMPGLineupPlan plan = Optimize(lineupInput);
 			if (plan.valid) job.lineup = plan.lineup;
+			for (const WMPGLineupBonusOption& option : plan.bonuses) job.gains[option.bonus] = option.gain;
 			job.stockAfter = stockBefore;
 			if (job.lineup && job.lineup->bonus != WMPGBonus::None)
 				if (auto& count = job.stockAfter[job.lineup->bonus]; count > 0) --count;
@@ -197,18 +200,241 @@ WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisIn
 		work();
 		for (std::thread& thread : pool) thread.join();
 		if (cancelled())
-			{
-			WMPGLeagueAnalysis result;
-			result.messages.push_back("Analyse annulee.");
-			return result;
-			}
+			return {};
 		for (const Job& job : jobs)
 			if (job.lineup) optimized[job.gameweek][job.team] = *job.lineup;
+		if (gains)
+			{
+			std::map<WMPGBonus, int> samples;
+			for (const Job& job : jobs)
+				for (const auto& [bonus, gain] : job.gains) { (*gains)[bonus] += gain; ++samples[bonus]; }
+			for (auto& [bonus, gain] : *gains) gain /= std::max(1, samples[bonus]);
+			}
+		}
+	return optimized;
+	}
+
+namespace
+	{
+	// Bonus du plus fort au plus faible.
+	std::vector<WMPGBonus> StrongestFirst(const std::map<WMPGBonus, double>& gains)
+		{
+		std::vector<std::pair<WMPGBonus, double>> sorted(gains.begin(), gains.end());
+		std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+		std::vector<WMPGBonus> order;
+		for (const auto& [bonus, gain] : sorted) order.push_back(bonus);
+		return order;
 		}
 
-	WMPGLeagueAnalysis analysis = SimulateLeague(input, optimized);
+	// Retire des compos d'une equipe ses bonus des dernieres journees d'abord : quantity par bonus.
+	void RemoveBonuses(WMPGLeagueLineups& lineups, const std::string& team, std::map<WMPGBonus, int> quantity)
+		{
+		for (auto week = lineups.rbegin(); week != lineups.rend(); ++week)
+			if (const auto it = week->second.find(team); it != week->second.end())
+				if (const auto left = quantity.find(it->second.bonus); left != quantity.end() && left->second > 0)
+					{
+					--left->second;
+					it->second.bonus = WMPGBonus::None;
+					it->second.bonusTarget.clear();
+					}
+		}
+
+	// Bonus prevus en saison reguliere, de la derniere journee a la premiere. Le 4-2-4 est lie a sa formation : jamais garde.
+	std::vector<WMPGBonus> PlannedBonuses(const WMPGLeagueLineups& lineups, const std::string& team)
+		{
+		std::vector<WMPGBonus> planned;
+		for (auto week = lineups.rbegin(); week != lineups.rend(); ++week)
+			if (const auto it = week->second.find(team); it != week->second.end()
+				&& it->second.bonus != WMPGBonus::None && it->second.bonus != WMPGBonus::FourStrikers)
+				planned.push_back(it->second.bonus);
+		return planned;
+		}
+	}
+
+WMPGPlayoffBonusPlan WMPGLineupOptimizer::ChoosePlayoffBonuses(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups& lineups) const
+	{
+	WMPGPlayoffBonusPlan plan;
+	const WMPGMatchDay& day = input.day;
+	const PlayoffBonusSettings settings = GetPlayoffBonusSettings();
+	const int rounds = input.dataSet.league.playoffGameweeks;
+	const WMPGCoachTeam* mine = day.FindTeam(day.myTeamId);
+	if (!settings.enabled || day.tournament || rounds <= 0 || lineups.empty() || !mine) return plan;
+
+	// Bonus prevus en saison reguliere (candidats a la reserve) et bonus qu'aucune journee ne merite (gardes de toute facon).
+	std::map<WMPGBonus, int> planned, spare;
+	for (const WMPGBonus bonus : PlannedBonuses(lineups, day.myTeamId)) ++planned[bonus];
+	for (const auto& [bonus, stock] : day.availableBonuses.empty() ? mine->bonuses : day.availableBonuses)
+		if (bonus != WMPGBonus::None && bonus != WMPGBonus::FourStrikers)
+			if (const auto it = planned.find(bonus); stock > (it == planned.end() ? 0 : it->second))
+				spare[bonus] = stock - (it == planned.end() ? 0 : it->second);
+	if (planned.empty() && spare.empty()) return plan;
+
+	// Toutes les combinaisons de bonus prevus, un par tour de playoffs au plus.
+	std::vector<std::map<WMPGBonus, int>> reserves{ {} };
+	auto size = [](const std::map<WMPGBonus, int>& bonuses) { int sum = 0; for (const auto& [b, q] : bonuses) sum += q; return sum; };
+	for (const auto& [bonus, count] : planned)
+		for (std::size_t i = 0, known = reserves.size(); i < known; ++i)
+			for (int quantity = 1; quantity <= count && size(reserves[i]) + quantity <= rounds; ++quantity)
+				{
+				auto next = reserves[i];
+				next[bonus] = quantity;
+				reserves.push_back(std::move(next));
+				}
+
+	// Second cas : chaque rival garde aussi ses deux derniers bonus prevus.
+	WMPGLeagueLineups cautious = lineups;
+	for (const auto& [id, team] : day.teams)
+		if (id != day.myTeamId)
+			{
+			std::map<WMPGBonus, int> last;
+			const std::vector<WMPGBonus> bonuses = PlannedBonuses(lineups, id);
+			for (std::size_t i = 0; i < bonuses.size() && i < static_cast<std::size_t>(std::min(2, rounds)); ++i) ++last[bonuses[i]];
+			RemoveBonuses(cautious, id, last);
+			}
+
+	WMPGLeagueAnalysisInput season = input;
+	season.draws = settings.draws;
+	season.strength = false;
+	season.progress = nullptr;
+	season.progressTotal = nullptr;
+	if (input.progressTotal) *input.progressTotal += static_cast<int>(2 * reserves.size());
+
+	std::map<int, WMPGPlayoffBonusPlan::Option> best;   // Par nombre de bonus retires de la saison reguliere.
+	for (const auto& reserve : reserves)
+		{
+		WMPGPlayoffBonusPlan::Option option;
+		option.keep = spare;
+		for (const auto& [bonus, quantity] : reserve) option.keep[bonus] += quantity;
+		option.extra = size(reserve);
+		for (const bool rivalsKeep : { false, true })
+			{
+			WMPGLeagueLineups variant = rivalsKeep ? cautious : lineups;
+			RemoveBonuses(variant, day.myTeamId, reserve);
+			const WMPGLeagueAnalysis result = SimulateLeague(season, variant);
+			const auto* team = result.valid ? result.FindTeam(day.myTeamId) : nullptr;
+			if (!team) return {};
+			(rivalsKeep ? option.championRivalsKeep : option.champion) = team->champion;
+			if (!rivalsKeep)
+				{
+				option.points = team->expectedPoints;
+				option.playoffs = team->playoffs;
+				}
+			if (input.progress) ++*input.progress;
+			}
+		plan.tried.push_back(option);
+		const auto [it, added] = best.emplace(option.extra, option);
+		if (!added && option.Value() > it->second.Value()) it->second = option;
+		}
+	for (auto& [extra, option] : best) plan.options.push_back(std::move(option));
+	plan.chosen = WMPGChoosePlayoffOption(plan.options, settings.minGain);
+	plan.draws = settings.draws;
+	plan.valid = true;
+	plan.ApplyChoice(input.playoffChoice);
+	return plan;
+	}
+
+bool WMPGLineupOptimizer::NeedsPlayoffBonusPlan(const WMPGMercatoDataSet& dataSet, const WMPGMatchDay& day) const
+	{
+	const WMPGCoachTeam* mine = day.FindTeam(day.myTeamId);
+	auto hasBonus = [](const std::map<WMPGBonus, int>& bonuses)
+		{ return std::any_of(bonuses.begin(), bonuses.end(), [](const auto& entry) { return entry.first != WMPGBonus::None && entry.second > 0; }); };
+	return SimulatesLeague() && GetPlayoffBonusSettings().enabled && !day.tournament && !day.schedule.empty() && mine
+		&& dataSet.league.playoffGameweeks > 0 && day.RemainingGameweeks() > dataSet.league.playoffGameweeks
+		&& hasBonus(day.availableBonuses.empty() ? mine->bonuses : day.availableBonuses);
+	}
+
+WMPGPlayoffBonusPlan WMPGLineupOptimizer::PlanPlayoffBonuses(const WMPGLeagueAnalysisInput& input) const
+	{
+	if (!NeedsPlayoffBonusPlan(input.dataSet, input.day)) return {};   // Rien a decider : pas de calcul long.
+	std::map<WMPGBonus, double> gains;
+	const WMPGLeagueLineups lineups = PrepareLineups(input, nullptr, &gains);
+	WMPGLeagueAnalysisInput season = input;
+	season.playoffBonusOrder = StrongestFirst(gains);
+	return ChoosePlayoffBonuses(season, lineups);
+	}
+
+WMPGLeagueAnalysis WMPGLineupOptimizer::AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const
+	{
+	const auto start = std::chrono::steady_clock::now();
+
+	// Pour chaque journee restante de la saison reguliere, la preparation de match complete (Optimize) est
+	// lancee pour chaque coach contre son adversaire reel. Les journees s'enchainent : le stock de bonus d'un
+	// coach perd les bonus recommandes aux journees precedentes, et la compo precedente de son adversaire est
+	// celle qui vient d'etre calculee. Statuts actuels jusqu'a la journee a preparer, tous disponibles ensuite.
+	// Les coachs d'une meme journee sont calcules en parallele (Optimize est const).
+	std::map<WMPGBonus, double> gains;
+	WMPGLeagueLineups lineups = PrepareLineups(input, nullptr, &gains);
+	WMPGLeagueAnalysisInput season = input;
+	season.playoffBonusOrder = StrongestFirst(gains);
+
+	// Notre equipe garde des bonus pour les playoffs : ses compos sont recalculees sans eux (memes compos adverses).
+	const WMPGPlayoffBonusPlan playoffPlan = input.playoffPlan ? *input.playoffPlan : ChoosePlayoffBonuses(season, lineups);
+	if (playoffPlan.valid)
+		{
+		WMPGMatchDay reserved = input.day;
+		reserved.playoffReserve = playoffPlan.Chosen().keep;
+		const WMPGLeagueAnalysisInput own{ input.dataSet, reserved, input.cancelRequested, input.draws, input.strength, input.threads, input.progress, input.progressTotal };
+		for (auto& [gameweek, teams] : PrepareLineups(own, &lineups))
+			for (auto& [team, lineup] : teams) lineups[gameweek][team] = lineup;
+		}
+
+	if (input.progressTotal && !input.day.schedule.empty())
+		{
+		const int total = std::max(input.day.totalGameweeks, input.day.schedule.rbegin()->first);
+		const int first = lineups.empty() ? total - std::max(0, input.dataSet.league.playoffGameweeks) + 1 : lineups.begin()->first;
+		*input.progressTotal += std::max(0, total - first + 1);
+		}
+	WMPGLeagueAnalysis analysis = SimulateLeague(season, lineups);
+	analysis.playoffPlan = playoffPlan;
+	if (playoffPlan.valid)
+		analysis.messages.push_back(WMPGPlayoffBonusSummary(playoffPlan) + " Seule notre equipe garde des bonus dans le classement affiche ; les rivaux jouent les leurs comme le recommande leur preparation.");
 	analysis.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	return analysis;
+	}
+
+std::string WMPGBonusListText(const std::map<WMPGBonus, int>& bonuses)
+	{
+	std::string text;
+	for (const auto& [bonus, quantity] : bonuses)
+		if (quantity > 0)
+			text += (text.empty() ? "" : ", ") + std::string(WMPGBonusName(bonus)) + (quantity > 1 ? " x" + std::to_string(quantity) : "");
+	return text.empty() ? "aucun" : text;
+	}
+
+std::string WMPGPlayoffBonusSummary(const WMPGPlayoffBonusPlan& plan)
+	{
+	if (!plan.valid) return {};
+	const auto& chosen = plan.Chosen();
+	const auto& none = plan.options.front();
+	std::string text = std::string("Bonus a garder pour les playoffs") + (plan.manual ? " (choix manuel) : " : " : ") + WMPGBonusListText(chosen.keep) + ".";
+	if (chosen.extra > 0)
+		{
+		char buffer[200];
+		std::snprintf(buffer, sizeof(buffer), " Titre %.0f %% au lieu de %.0f %%, points en saison reguliere %.1f au lieu de %.1f, qualification %.0f %% au lieu de %.0f %%.",
+			100 * chosen.Value(), 100 * none.Value(), chosen.points, none.points, 100 * chosen.playoffs, 100 * none.playoffs);
+		text += buffer;
+		}
+	if (plan.manual && chosen.keep != plan.Recommended().keep)
+		{
+		char buffer[80];
+		std::snprintf(buffer, sizeof(buffer), " (titre %.1f %%, contre %.1f %%).", 100 * plan.Recommended().Value(), 100 * chosen.Value());
+		text += " Choix du calcul : " + WMPGBonusListText(plan.Recommended().keep) + buffer;
+		}
+	return text;
+	}
+
+std::string WMPGPlayoffBonusDetails(const WMPGPlayoffBonusPlan& plan)
+	{
+	std::string text;
+	for (std::size_t i = 0; i < plan.options.size(); ++i)
+		{
+		const auto& option = plan.options[i];
+		char buffer[200];
+		std::snprintf(buffer, sizeof(buffer), " : titre %.1f %% (%.1f %% si les rivaux gardent aussi des bonus), %.1f pts, qualification %.0f %%",
+			100 * option.champion, 100 * option.championRivalsKeep, option.points, 100 * option.playoffs);
+		text += (i ? "\n" : "") + std::string(i == plan.chosen ? "> " : "   ") + "Garder " + WMPGBonusListText(option.keep) + buffer;
+		}
+	return text;
 	}
 
 

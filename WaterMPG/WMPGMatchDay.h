@@ -104,6 +104,9 @@ struct WMPGMatchDay
 	// Preparation.
 	std::optional<WMPGLineupIds> savedLineup;           // Compo enregistree sur MPG pour cette journee.
 	std::map<WMPGBonus, int> availableBonuses;          // Stock restant (compo ou equipe).
+	// Bonus a garder pour les playoffs (WMPGLineupOptimizer::PlanPlayoffBonuses), compris dans availableBonuses :
+	// jamais recommandes en saison reguliere. Absent : pas de plan, les playoffs comptent comme des journees ordinaires.
+	std::optional<std::map<WMPGBonus, int>> playoffReserve;
 	std::optional<WMPGLineupIds> opponentPreviousLineup; // Compo de l'adversaire a la journee precedente.
 	std::optional<WMPGLineupIds> opponentKnownLineup;    // Diagnostic (post mortem "oracle adverse") : vraie compo d'origine de l'adversaire.
 

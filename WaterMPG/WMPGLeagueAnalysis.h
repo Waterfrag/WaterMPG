@@ -12,13 +12,73 @@
 #include "WMPGMatchDay.h"
 #include "WMPGMercatoData.h"
 
+#include <algorithm>
 #include <atomic>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 // Compos de la preparation de match : [journee de ligue][coach].
 using WMPGLeagueLineups = std::map<int, std::map<std::string, WMPGLineupIds>>;
+
+// Bonus de notre equipe a garder pour les playoffs, choisis sur les chances de titre : des saisons completes sont
+// simulees en gardant chaque combinaison (un bonus par tour au plus), le reste etant joue comme prevu.
+struct WMPGPlayoffBonusPlan
+	{
+	struct Option
+		{
+		std::map<WMPGBonus, int> keep;     // Bonus gardes, y compris ceux qu'aucune journee reguliere ne merite.
+		int extra = 0;                     // Dont bonus retires des journees regulieres ou ils etaient prevus.
+		double points = 0.0;               // Points attendus a la fin de la saison reguliere.
+		double playoffs = 0.0;             // P(qualifie).
+		double champion = 0.0;             // P(champion), rivaux sans reserve.
+		double championRivalsKeep = 0.0;   // P(champion) si chaque rival garde aussi ses derniers bonus.
+		// Les rivaux feront l'un ou l'autre : moyenne des deux cas.
+		double Value() const { return 0.5 * (champion + championRivalsKeep); }
+		};
+	bool valid = false;
+	std::vector<Option> options;           // Meilleure combinaison pour 0, 1, 2... bonus retires de la saison reguliere.
+	std::vector<Option> tried;             // Toutes les combinaisons simulees ; la premiere ne retire rien de la saison reguliere.
+	std::size_t chosen = 0;
+	int draws = 0;
+	std::optional<std::size_t> manual;     // Choix de l'utilisateur (indice dans tried), prioritaire sur chosen.
+	const Option& Chosen() const { return manual ? tried[*manual] : options[chosen]; }
+	const Option& Recommended() const { return options[chosen]; }
+
+	// Applique le choix de l'utilisateur (nullptr : celui du calcul). Il est ramene aux bonus encore en stock, plus ceux
+	// qu'aucune journee reguliere ne merite. Sans combinaison correspondante : choix du calcul (manual vide).
+	void ApplyChoice(const std::map<WMPGBonus, int>* keep)
+		{
+		manual.reset();
+		if (!valid || !keep || tried.empty()) return;
+		std::map<WMPGBonus, int> target = tried.front().keep;
+		for (const auto& [bonus, quantity] : *keep)
+			{
+			int available = 0;
+			for (const Option& option : tried)
+				if (const auto it = option.keep.find(bonus); it != option.keep.end()) available = (std::max)(available, it->second);
+			if (const int kept = (std::min)(quantity, available); kept > 0) target[bonus] = (std::max)(target[bonus], kept);
+			}
+		for (std::size_t i = 0; i < tried.size() && !manual; ++i)
+			if (tried[i].keep == target) manual = i;
+		}
+	};
+
+// Plus petite reserve justifiee : chaque bonus garde en plus doit rapporter au moins minGain (probabilite de titre).
+inline std::size_t WMPGChoosePlayoffOption(const std::vector<WMPGPlayoffBonusPlan::Option>& options, double minGain)
+	{
+	std::size_t chosen = 0;
+	for (std::size_t i = 1; i < options.size(); ++i)
+		if (options[i].Value() > options[chosen].Value() + minGain * (options[i].extra - options[chosen].extra))
+			chosen = i;
+	return chosen;
+	}
+
+// "Zahia, Suarez" ("aucun" si vide), phrase de conclusion, et une ligne par option comparee.
+std::string WMPGBonusListText(const std::map<WMPGBonus, int>& bonuses);
+std::string WMPGPlayoffBonusSummary(const WMPGPlayoffBonusPlan& plan);
+std::string WMPGPlayoffBonusDetails(const WMPGPlayoffBonusPlan& plan);
 
 struct WMPGLeagueAnalysisInput
 	{
@@ -29,7 +89,10 @@ struct WMPGLeagueAnalysisInput
 	bool strength = true;              // Points par match contre chacun des autres coachs (plus lent).
 	int threads = 0;                   // 0 : nombre de coeurs.
 	std::atomic<int>* progress = nullptr;        // Etapes terminees : compos optimisees puis journees simulees (affichage).
-	std::atomic<int>* progressTotal = nullptr;   // Nombre total d'etapes.
+	std::atomic<int>* progressTotal = nullptr;   // Nombre total d'etapes (augmente a chaque phase du calcul).
+	const WMPGPlayoffBonusPlan* playoffPlan = nullptr;   // Deja calcule pour ces donnees (nullptr : AnalyzeLeague le calcule).
+	const std::map<WMPGBonus, int>* playoffChoice = nullptr;   // Bonus que l'utilisateur veut garder (nullptr : choix du calcul).
+	std::vector<WMPGBonus> playoffBonusOrder;    // SimulateLeague : ordre d'utilisation en playoffs (vide : ordre de l'enumeration).
 	};
 
 struct WMPGLeagueAnalysis
@@ -42,6 +105,7 @@ struct WMPGLeagueAnalysis
 	int totalGameweeks = 0;            // Playoffs compris.
 	int playoffRounds = 0;
 	double seconds = 0.0;
+	WMPGPlayoffBonusPlan playoffPlan;  // Bonus que notre equipe garde pour les playoffs.
 
 	struct Team
 		{

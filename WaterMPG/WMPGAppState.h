@@ -8,11 +8,12 @@
 // le thread de l'interface ; seul le job de chargement tourne a part, sur des copies.
 //
 // Fichiers dans WaterMPGData (a cote de l'executable) : settings.json (parametres des modules),
-// token.txt (token MPG), cache/ (reponses brutes), corrections/ (corrections manuelles).
+// playoff_bonuses.json (bonus a garder choisis a la main), token.txt (token MPG), cache/ (reponses brutes), corrections/ (corrections manuelles).
 
 #include "WMPGClient.h"
 #include "WMPGCompetition.h"
 #include "WMPGCorrections.h"
+#include "WMPGLeagueAnalysis.h"
 #include "WMPGLoadTask.h"
 #include "WMPGMercatoEngine.h"
 
@@ -48,6 +49,26 @@ class WMPGAppState
 		// Incremente a chaque nouveau jeu de donnees et a chaque correction manuelle (calculs a refaire).
 		int inputGeneration = 0;
 		int correctionsGeneration = 0;
+
+		// Bonus a garder pour les playoffs, calcules par la preparation ou l'analyse de ligue (la premiere ouverte) et
+		// repris par l'autre : valables pour cette inputGeneration seulement.
+		std::optional<WMPGPlayoffBonusPlan> playoffBonuses;
+		int playoffBonusesGeneration = -1;
+		void SetPlayoffBonuses(const WMPGPlayoffBonusPlan& plan, int generation)
+			{
+			if (generation != inputGeneration) return;
+			playoffBonuses = plan;
+			playoffBonuses->ApplyChoice(GetPlayoffChoice());
+			playoffBonusesGeneration = generation;
+			}
+		std::optional<WMPGPlayoffBonusPlan> GetPlayoffBonuses() const
+			{ return playoffBonusesGeneration == inputGeneration ? playoffBonuses : std::nullopt; }
+
+		// Bonus que l'utilisateur veut garder pour les playoffs, par equipe (donc par ligue et par saison) : playoff_bonuses.json.
+		// nullptr : choix du calcul. playoffChoiceVersion change a chaque modification (les panneaux refont leurs calculs).
+		int playoffChoiceVersion = 0;
+		const std::map<WMPGBonus, int>* GetPlayoffChoice() const;
+		void SetPlayoffChoice(const std::optional<std::map<WMPGBonus, int>>& keep);
 
 		// Corrections manuelles du championnat charge (statut, poste), reappliquees apres chaque chargement.
 		WMPGCorrectionSet corrections;
@@ -115,6 +136,10 @@ class WMPGAppState
 		int m_playerDetailsGeneration = 0;            // dataGeneration au lancement (resultat ignore apres un rechargement).
 		std::map<std::string, std::string> m_playerDetailsFailed;  // Echecs du jeu de donnees courant (pas de nouvel essai a chaque image).
 		void PollPlayerDetails();
+
+		std::map<std::string, std::map<WMPGBonus, int>> m_playoffChoices;
+		std::string MyTeamId() const;
+		void LoadPlayoffChoices();
 
 		std::filesystem::path m_dataDirectory;
 		std::filesystem::path m_settingsPath;

@@ -27,7 +27,7 @@ class WMPGLeagueAnalysisPanel : public Water::WUIPanel
 		void DrawContent() override;
 
 	private:
-		void StartComputation();
+		void StartComputation(bool newPlayoffPlan = false);   // Vrai : bonus a garder pour les playoffs recalcules (reglages modifies).
 		void CancelComputation();
 		void PollComputation();
 
@@ -41,6 +41,7 @@ class WMPGLeagueAnalysisPanel : public Water::WUIPanel
 		WMPGAppState& m_state;
 
 		int m_generation = -1;              // inputGeneration du dernier calcul lance.
+		int m_choiceVersion = 0;            // playoffChoiceVersion du dernier calcul lance (bonus a garder choisis a la main).
 		std::shared_ptr<std::atomic<bool>> m_cancel;
 		std::shared_ptr<std::atomic<int>> m_progress;
 		std::shared_ptr<std::atomic<int>> m_progressTotal;

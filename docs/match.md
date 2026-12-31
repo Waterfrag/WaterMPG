@@ -218,6 +218,7 @@ Pour chaque scénario :
    - Miroir dépend des bonus tirés pour l’adversaire.
 5. **Jouer le bonus maintenant ou le garder ?** Pour chacun des `RemainingGameweeks() − 1` matchs suivants de la ligue (vrais adversaires, vraies affiches) : optimisation rapide (`bonusGainsOnly`, `bonusFutureSimulations` scénarios), gains × `bonusFutureFactor` ; journées sans affiche connue (playoffs) : gain moyen des matchs connus.
    Valeur du stock par programmation dynamique : `V(t, stock) = max(V(t+1, stock), max_i [gain_t(i) + V(t+1, stock − i)])`, un bonus par match, jamais un gain < `bonusMinGain`.
+   **Bonus gardés pour les playoffs** (ligues avec playoffs, `playoffBonuses`) : choisis sur les chances de titre, pas sur les points. `WMPGLineupOptimizer::PlanPlayoffBonuses` calcule les compos de tous les coachs (comme l'analyse de ligue), puis simule `playoffBonusDraws` saisons pour chaque combinaison de nos bonus prévus en saison régulière qu'on garderait (un par tour de playoffs au plus). Valeur = moyenne des chances de titre dans deux cas : rivaux jouant leurs bonus comme prévu, et chaque rival gardant aussi ses deux derniers. Un bonus de plus n'est gardé que s'il rapporte au moins `playoffBonusMinGain`. S'y ajoutent les bonus qu'aucune journée régulière ne mérite. Le 4-2-4 n'est jamais gardé. Les bonus gardés ne sont jamais recommandés en saison régulière ; pour les autres, `RemainingGameweeks()` s'arrête à la fin de la saison régulière. Limites : playoffs simulés avec des compos heuristiques et les bonus joués du plus fort au plus faible (gain moyen mesuré), rivaux non optimisés.
    Coût d'opportunité d'un bonus = `V(0, stock) − V(0, stock − 1 exemplaire)`. Un bonus est **recommandé** si son gain ≥ `bonusMinGain` et dépasse son coût d'opportunité ; s'il y en a plusieurs, celui dont l'écart est le plus grand.
 6. **Compo enregistrée** : évaluée telle quelle (avec son bonus) et sans son bonus, pour comparaison.
 
@@ -304,6 +305,9 @@ Défauts calibrés par backtest (`--modeltest`, championnat 4, 2026) et par post
 | `bonusMinGain`           | 0,1    | 0–1      | Gain minimum pour jouer un bonus (maintenant comme plus tard).             |
 | `bonusFutureSimulations` | 500    | 100–5000 | Scénarios par match futur pour estimer le gain d'un bonus gardé.           |
 | `bonusFutureFactor`      | 0,85   | 0,3–1    | Décote des gains futurs (compos, blessures et formes futures incertaines). |
+| `playoffBonuses`         | activé |          | Garder des bonus pour les playoffs selon les chances de titre. Désactivé : playoffs comptés comme des journées ordinaires. |
+| `playoffBonusMinGain`    | 0,01   | 0–0,1    | Probabilité de titre minimale rapportée par chaque bonus gardé en plus.    |
+| `playoffBonusDraws`      | 5000   | 500–20000 | Saisons simulées par combinaison de bonus gardés.                         |
 
 Constantes non paramétrables : P(jouer) ≥ 0,3 pour figurer parmi les « meilleures notes » de la recherche ; seuil tactique borné à [3 ; 7] et ignoré sous 4 ; écart-type minimum 0,3 pour le gain d'un remplacement tactique ; note attendue bornée à [2 ; 9], note simulée à [1 ; 10] ; buts du joueur × [0,4 ; 2,5] selon l'adversaire ; nul en tournoi = 1,5 point ; 7 formations affinées (1 en mode rapide).
 

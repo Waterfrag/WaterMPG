@@ -9,6 +9,7 @@
 // correction manuelle (pas apres un changement de reglage : bouton "Calculer la compo").
 // Rien n'est envoye a MPG : la compo est a reporter dans l'application MPG.
 
+#include "WMPGLeagueAnalysis.h"
 #include "WMPGLineupOptimizer.h"
 
 #include <WUIPanel.h>
@@ -31,7 +32,7 @@ class WMPGPreparationPanel : public Water::WUIPanel
 
 	private:
 		bool IsKnockout() const;
-		void StartComputation();
+		void StartComputation(bool newPlayoffPlan = false);   // Vrai : bonus a garder pour les playoffs recalcules (reglages modifies).
 		void CancelComputation();
 		void PollComputation();
 
@@ -60,8 +61,15 @@ class WMPGPreparationPanel : public Water::WUIPanel
 		WMPGAppState& m_state;
 
 		int m_generation = -1;              // inputGeneration du dernier calcul lance.
+		int m_choiceVersion = 0;            // playoffChoiceVersion du dernier calcul lance.
+		void DrawPlayoffChoice();
 		std::shared_ptr<std::atomic<bool>> m_cancel;
-		std::future<WMPGLineupPlan> m_future;
+		struct Result { WMPGLineupPlan plan; WMPGPlayoffBonusPlan playoffBonuses; };
+		std::shared_ptr<std::atomic<int>> m_progress, m_progressTotal;   // Bonus a garder pour les playoffs.
+		std::future<Result> m_future;
+		std::future<WMPGLineupPlan> m_draftFuture;   // Compo affichee pendant le calcul des bonus a garder.
+		bool m_draft = false;                        // m_plan est cette compo provisoire.
+		WMPGPlayoffBonusPlan m_playoffBonuses;
 		std::optional<WMPGLineupPlan> m_plan;
 		std::string m_selectedComposition;   // Formation affichee (vide : la recommandee ; LIVE_SELECTION + formation : mode live).
 	};

@@ -167,6 +167,49 @@ int main()
 	day.availableBonuses[WMPGBonus::Mirror]=1;
 	const auto bonus=engine.Optimize(input);
 	assert(bonus.valid && !bonus.bonuses.empty());
+	// Reserve pour les playoffs : jamais recommandee en saison reguliere, ignoree une fois en playoffs.
+	{
+	params.Set("bonusMinGain",0);
+	params.Set("decision",0);
+	auto stock=day;
+	stock.availableBonuses={{WMPGBonus::BoostAllPlayers,1}};
+	const WMPGLineupInput free{data,stock,nullptr,false,200};
+	auto played=engine.Optimize(free);
+	assert(played.bonuses.size()==1 && !played.bonuses[0].reserved && played.bonuses[0].requiredGain>0);
+	data.league.playoffGameweeks=1;
+	stock.playoffReserve=std::map<WMPGBonus,int>{{WMPGBonus::BoostAllPlayers,1}};
+	auto kept=engine.Optimize(free);
+	assert(kept.bonuses.size()==1 && kept.bonuses[0].reserved==1 && !kept.bonuses[0].recommended && kept.lineup.bonus==WMPGBonus::None);
+	stock.playoffReserve=std::map<WMPGBonus,int>{};      // Rien garde, derniere journee reguliere : a jouer maintenant.
+	played=engine.Optimize(free);
+	assert(played.bonuses[0].recommended && played.lineup.bonus==WMPGBonus::BoostAllPlayers);
+	stock.playoffReserve=std::map<WMPGBonus,int>{{WMPGBonus::BoostAllPlayers,1}};
+	stock.divisionGameweek=3;
+	played=engine.Optimize(free);
+	assert(played.bonuses[0].recommended && !played.bonuses[0].reserved);
+	data.league.playoffGameweeks=0;
+	params.Set("bonusMinGain",0.1);
+	params.Set("decision",2);
+	using Option=WMPGPlayoffBonusPlan::Option;
+	const std::vector<Option> options{Option{{},0,17,.9,.26,.24},Option{{},1,17,.9,.31,.29},Option{{},2,17,.9,.32,.29},Option{{},3,17,.9,.36,.34}};
+	assert(WMPGChoosePlayoffOption(options,0.01)==3);    // 2 ne vaut pas mieux que 1, mais 3 rapporte 5 points pour 2 bonus.
+	assert(WMPGChoosePlayoffOption(options,0.03)==1);
+	assert(WMPGChoosePlayoffOption(options,0.1)==0);
+	// Choix manuel : McDo+ inutile en saison (toujours garde), Suarez et Zahia au choix.
+	{
+	const auto M=WMPGBonus::BoostOnePlayer, S=WMPGBonus::NerfGoalkeeper, Z=WMPGBonus::BoostAllPlayers;
+	WMPGPlayoffBonusPlan p; p.valid=true;
+	p.tried={Option{{{M,1}},0},Option{{{M,1},{S,1}},1},Option{{{M,1},{Z,1}},1},Option{{{M,1},{S,1},{Z,1}},2}};
+	p.options={p.tried[0],p.tried[2],p.tried[3]}; p.chosen=1;
+	assert(p.Chosen().keep==p.tried[2].keep);
+	const std::map<WMPGBonus,int> suarez{{S,1}}, none, used{{S,1},{WMPGBonus::Mirror,1}}, twice{{S,2},{Z,1}};
+	p.ApplyChoice(&suarez); assert(p.manual==1 && p.Chosen().keep==p.tried[1].keep && p.Recommended().keep==p.tried[2].keep);
+	p.ApplyChoice(&none); assert(p.manual==0);
+	p.ApplyChoice(&used); assert(p.manual==1);    // Miroir deja joue : le reste du choix tient.
+	p.ApplyChoice(&twice); assert(p.manual==3);
+	p.ApplyChoice(nullptr); assert(!p.manual && p.Chosen().keep==p.tried[2].keep);
+	}
+	}
 	input.quick=true;
 	assert(engine.Optimize(input).diagnostics.empty());
 	std::atomic<bool> stop(true); input.cancelRequested=&stop;

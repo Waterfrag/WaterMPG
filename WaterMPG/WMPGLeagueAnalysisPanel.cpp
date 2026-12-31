@@ -57,7 +57,7 @@ WMPGLeagueAnalysisPanel::~WMPGLeagueAnalysisPanel()
 	CancelComputation();
 	}
 
-void WMPGLeagueAnalysisPanel::StartComputation()
+void WMPGLeagueAnalysisPanel::StartComputation(bool newPlayoffPlan)
 	{
 	CancelComputation();
 	const WMPGMercatoEngine& engine = m_state.engine;
@@ -73,16 +73,22 @@ void WMPGLeagueAnalysisPanel::StartComputation()
 	const WMPGLineupOptimizer* optimizer = &m_state.engine.GetLineupOptimizers().Selected();
 	const int draws = m_draws;
 	const bool strength = m_strength;
+	const auto playoffPlan = newPlayoffPlan ? std::nullopt : m_state.GetPlayoffBonuses();
+	std::optional<std::map<WMPGBonus, int>> choice;
+	if (const auto* keep = m_state.GetPlayoffChoice()) choice = *keep;
+	m_choiceVersion = m_state.playoffChoiceVersion;
 
 	m_cancel = cancel;
 	m_progress = progress;
 	m_progressTotal = progressTotal;
-	m_future = std::async(std::launch::async, [dataSet, cancel, progress, progressTotal, optimizer, draws, strength]()
+	m_future = std::async(std::launch::async, [dataSet, cancel, progress, progressTotal, optimizer, draws, strength, playoffPlan, choice]()
 		{
 		WMPGLeagueAnalysisInput input{ *dataSet, *dataSet->matchDay, cancel.get() };
 		input.draws = draws;
 		input.strength = strength;
 		input.progress = progress.get();
+		if (playoffPlan) input.playoffPlan = &*playoffPlan;
+		input.playoffChoice = choice ? &*choice : nullptr;
 		input.progressTotal = progressTotal.get();
 		try { return optimizer->AnalyzeLeague(input); }
 		catch (const std::exception& exception)
@@ -113,6 +119,7 @@ void WMPGLeagueAnalysisPanel::PollComputation()
 	if (cancelled) return;
 	if (analysis.valid)
 		{
+		m_state.SetPlayoffBonuses(analysis.playoffPlan, m_generation);
 		m_resultsGameweek = analysis.firstSimulatedGameweek <= analysis.regularGameweeks ? analysis.firstSimulatedGameweek : analysis.regularGameweeks;
 		m_lineupsGameweek = analysis.lineups.empty() ? 0 : analysis.lineups.front().gameweek;
 		}
@@ -148,6 +155,11 @@ void WMPGLeagueAnalysisPanel::DrawContent()
 	if (m_generation != m_state.inputGeneration)
 		{
 		m_generation = m_state.inputGeneration;
+		m_analysis.reset();
+		StartComputation();
+		}
+	else if (m_choiceVersion != m_state.playoffChoiceVersion)
+		{
 		m_analysis.reset();
 		StartComputation();
 		}
@@ -202,7 +214,7 @@ void WMPGLeagueAnalysisPanel::DrawControls(const WMPGMatchDay& day)
 		}
 	else
 		{
-		if (ImGui::Button("Calculer")) { m_analysis.reset(); StartComputation(); }
+		if (ImGui::Button("Calculer")) { m_analysis.reset(); StartComputation(true); }
 		if (m_analysis && m_analysis->valid)
 			{
 			ImGui::SameLine();
@@ -218,6 +230,11 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 	const WMPGLeagueAnalysis& analysis = *m_analysis;
 	const int teamCount = static_cast<int>(analysis.teams.size());
 	const bool playoffs = analysis.playoffRounds > 0;
+	if (analysis.playoffPlan.valid)
+		{
+		ImGui::TextWrapped("%s", WMPGPlayoffBonusSummary(analysis.playoffPlan).c_str());
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", WMPGPlayoffBonusDetails(analysis.playoffPlan).c_str());
+		}
 	const int fixed = 10 + (playoffs ? 2 : 0);
 	constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit
 		| ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;

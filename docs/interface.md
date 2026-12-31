@@ -342,7 +342,9 @@ sont écrites en haut de chaque zone.
   que personne ne peut remplacer. *Copier la compo* les inclut.
   La ligne **En live** du sélecteur montre, pour chaque formation, les meilleurs titulaires pour ce mode (la
   meilleure d'abord ; aussi en tableau dans l'onglet *Formations*) ; sous la recommandation, une ligne compare la meilleure à la compo recommandée en tactique (écart, marge d'erreur, titulaires qui changent).
-- **Bonus** : évaluation sans bonus, puis une ligne par bonus disponible : stock, cible,
+- **Bonus** : évaluation sans bonus, bonus à garder pour les playoffs (ligues avec playoffs ; leur
+  calcul prend une à deux minutes : en attendant, compo provisoire sans aucun conseil de bonus ; la liste
+  *Bonus à garder* permet d'imposer une autre combinaison simulée, mémorisée pour la ligue et reprise par l'analyse de ligue), puis une ligne par bonus disponible : stock, cible,
   points attendus (infobulle : courbe), **Gain** (par rapport à sans bonus), **Gain requis**
   (ce que le bonus rapporterait en le gardant pour les matchs suivants, décoté, et au moins le
   gain minimum), V / N / D, gains estimés aux matchs suivants, verdict (*Recommandé*,
@@ -391,7 +393,9 @@ Les compos sont calculées en parallèle : chacune démarre dès que la compo pr
 - **Compos** : pour une journée de saison régulière, la compo de chaque coach (ou d’un seul) : formation, adversaire, somme des notes attendues des titulaires (présence comprise), titulaires par ligne, capitaine, banc, remplacements tactiques et bonus. « (optimisée) » : préparation complète ; « (estimée) » : l’optimisation a échoué pour ce coach, compo heuristique et bonus tiré au hasard.
 - **Hypothèses** : rappel des hypothèses du calcul, nombre de compos optimisées, usage du cache de scénarios.
 
-Playoffs (affiches inconnues d’avance) : compos heuristiques ; les N premiers sont qualifiés (nombre fixé par la ligue), dans le tableau de MPG (premier contre dernier ; à 6, les deux premiers sont exemptés du barrage), chaque équipe utilise le premier bonus de son stock restant et une égalité est tirée au sort.
+Playoffs (affiches inconnues d’avance) : compos heuristiques ; les N premiers sont qualifiés (nombre fixé par la ligue), dans le tableau de MPG (premier contre dernier ; à 6, les deux premiers sont exemptés du barrage), chaque équipe utilise ses bonus restants du plus fort au plus faible (gain moyen mesuré ; une équipe exemptée garde le sien) et une égalité est tirée au sort.
+
+**Bonus gardés pour les playoffs.** Au-dessus du classement : les bonus que notre équipe a intérêt à garder, avec leur effet sur le titre, les points et la qualification (infobulle : meilleure combinaison pour 0, 1, 2… bonus gardés). Nos compos sont calculées sans eux. Seule notre équipe garde des bonus dans le classement affiché : notre chance de titre y est donc plutôt optimiste. Le même choix sert à la préparation du match (calculé une fois par chargement ; « Calculer » le refait).
 
 ---
 
@@ -630,6 +634,7 @@ Toutes les données sont dans le dossier **`WaterMPGData`**, à côté de l'exé
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `token.txt`                         | Token MPG mémorisé (en clair). Supprimer pour forcer une nouvelle saisie.                                                                                                                 |
 | `settings.json`                     | Paramètres de tous les modules (évaluation, cotation, effectif, composition) et module sélectionné. Sauvegardé à chaque modification ; rechargeable depuis le menu ou l'onglet *Fichier*. |
+| `playoff_bonuses.json`              | Bonus à garder pour les playoffs choisis à la main, par équipe (absent : choix du calcul). |
 | `corrections/championnat_<id>.json` | Corrections manuelles par championnat.                                                                                                                                                    |
 | `cache/`                            | Réponses brutes de l'API MPG et des sources de statistiques (accélère les rechargements, consultable pour diagnostic). *Forcer le rafraîchissement* l'ignore au prochain chargement.      |
 | `window.ini`                        | Position, écran et état maximisé de la fenêtre principale.                                                                                                                                |

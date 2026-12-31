@@ -282,6 +282,14 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 		WMPGMercatoDataSet dataSet = provider.Load(competition, {}, {});
 		if (competition.divisionId.empty())
 			dataSet.league.coachCount = coachCount;
+		// "appli" : memes corrections manuelles et memes reglages (settings.json) que l'application.
+		const bool asApplication = std::find(args.begin(), args.end(), std::wstring(L"appli")) != args.end();
+		if (asApplication)
+			{
+			WMPGCorrectionSet corrections;
+			corrections.Load(std::atoi(dataSet.league.championshipId.c_str()));
+			WMPGApplyCorrections(corrections, WMPGCorrectionGameweek(dataSet), dataSet.players);
+			}
 
 		report << dataSet.sourceDescription << "\n";
 		report << Format("Periode : J%d a J%d, %d coachs, budget %d\n", dataSet.league.firstGameweek, dataSet.league.lastGameweek, dataSet.league.coachCount, dataSet.league.budget);
@@ -323,6 +331,8 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 
 		// Options de reglage, appliquees dans l'ordre : choix de l'optimiseur, base:, sim:, eval:, exclure=.
 		WMPGMercatoEngine engine;
+		if (asApplication && !engine.LoadSettings(WMPGGetDataDirectory() / "settings.json"))
+			report << "  [avertissement] settings.json non lu, reglages par defaut\n";
 		// "knapsack" : optimiseur de base seul (rapide) ; par defaut, formations simulees.
 		if (std::find(args.begin(), args.end(), std::wstring(L"knapsack")) != args.end())
 			engine.GetOptimizers().SelectById("knapsack");
@@ -567,12 +577,37 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 			for (const auto& [bonus, stock] : day.availableBonuses)
 				report << Format("  bonus %-16s x%d\n", WMPGBonusName(bonus), stock);
 
+			// Bonus gardes pour les playoffs, comme les fenetres Preparation et Analyse de ligue.
+			WMPGPlayoffBonusPlan playoffPlan;
+			if (day.phase != WMPGLeaguePhase::Finished && !day.divisionMatchId.empty())
+				{
+				const auto begin = std::chrono::steady_clock::now();
+				playoffPlan = engine.GetLineupOptimizers().Selected().PlanPlayoffBonuses({ data, day, nullptr });
+				// garder=nerfGoalkeeper+boostAllPlayers : bonus gardes imposes, comme le choix manuel de la preparation.
+				for (const std::wstring& arg : args)
+					if (arg.rfind(L"garder=", 0) == 0)
+						{
+						std::map<WMPGBonus, int> keep;
+						std::istringstream names(Narrow(arg.substr(7)));
+						for (std::string name; std::getline(names, name, '+');)
+							if (const WMPGBonus bonus = WMPGBonusFromApiName(name); bonus != WMPGBonus::None) ++keep[bonus];
+						playoffPlan.ApplyChoice(&keep);
+						}
+				if (playoffPlan.valid)
+					report << WMPGPlayoffBonusSummary(playoffPlan) << Format(" (%.1f s)\n",
+						std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count()) << WMPGPlayoffBonusDetails(playoffPlan) << "\n";
+				for (const auto& option : playoffPlan.tried)
+					report << Format("   essai %-34s titre %.2f %% / rivaux gardent %.2f %% / moyenne %.2f %%\n", WMPGBonusListText(option.keep).c_str(),
+						100 * option.champion, 100 * option.championRivalsKeep, 100 * option.Value());
+				}
+
 			// Option "analyse" (saisons=N) : analyse de ligue (fenetre Analyse de ligue).
 			if (std::find(args.begin(), args.end(), std::wstring(L"analyse")) != args.end())
 				{
 				WMPGLeagueAnalysisInput analysisInput{ data, day, nullptr };
 				for (const std::wstring& arg : args)
 					if (arg.rfind(L"saisons=", 0) == 0) analysisInput.draws = std::stoi(arg.substr(8));
+				if (playoffPlan.valid) analysisInput.playoffPlan = &playoffPlan;
 				const WMPGLeagueAnalysis analysis = engine.GetLineupOptimizers().Selected().AnalyzeLeague(analysisInput);
 				report << Format("\n=== Analyse de ligue : %s, %d saisons, journees %d a %d, %.1f s ===\n", analysis.valid ? "ok" : "ECHEC",
 					analysis.draws, analysis.firstSimulatedGameweek, analysis.totalGameweeks, analysis.seconds);
@@ -705,6 +740,7 @@ int WMPGRunSelfTest(const std::wstring& commandLine)
 
 			if (!day.divisionMatchId.empty())
 				{
+				if (playoffPlan.valid) day.playoffReserve = playoffPlan.Chosen().keep;
 				WMPGLineupInput lineupInput{ data, day, nullptr };
 				lineupInput.threads = 0;
 				lineupInput.explainFormations = std::find(args.begin(), args.end(), std::wstring(L"explain")) != args.end();

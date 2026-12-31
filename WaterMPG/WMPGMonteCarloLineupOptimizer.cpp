@@ -1520,6 +1520,9 @@ WMPGMonteCarloLineupOptimizer::WMPGMonteCarloLineupOptimizer()
 	p.AddFloat("bonusMinGain", "Gain minimum d'un bonus", 0.1, 0.0, 1.0, "Points de match attendus en dessous desquels un bonus n'est jamais joue : mieux vaut finir la ligue avec un bonus inutilise. Au-dessus, un bonus n'est joue que s'il rapporte plus maintenant qu'aux matchs suivants.");
 	p.AddInt("bonusFutureSimulations", "Simulations par match futur", 500, 100, 5000, "Scenarios joues pour estimer le gain de chaque bonus a chacun des matchs restants de la ligue.");
 	p.AddFloat("bonusFutureFactor", "Decote des gains futurs", 0.85, 0.3, 1.0, "Les gains estimes aux matchs suivants sont multiplies par ce facteur : compos, blessures et formes futures sont incertaines.");
+	p.AddBool("playoffBonuses", "Garder des bonus pour les playoffs", true, "Ligues avec playoffs : compare par simulation de saisons completes les bonus a garder, sur les chances de titre. Decoche : les playoffs comptent comme des journees ordinaires.");
+	p.AddFloat("playoffBonusMinGain", "Gain minimum par bonus garde", 0.01, 0.0, 0.1, "Un bonus de plus n'est garde pour les playoffs que s'il augmente la probabilite de titre d'au moins cette valeur (0,01 = 1 point ; en dessous, c'est du bruit de simulation).");
+	p.AddInt("playoffBonusDraws", "Saisons simulees par combinaison", 5000, 500, 20000, "Saisons simulees pour chaque combinaison de bonus gardes.");
 	}
 
 std::string WMPGMonteCarloLineupOptimizer::GetDescription() const
@@ -1532,6 +1535,11 @@ std::string WMPGMonteCarloLineupOptimizer::GetDescription() const
 WMPGLeagueAnalysis WMPGMonteCarloLineupOptimizer::SimulateLeague(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups& lineups) const
 	{
 	return AnalyzeLeagueImpl(input, ReadSettings(m_parameters), lineups);
+	}
+
+WMPGLineupOptimizer::PlayoffBonusSettings WMPGMonteCarloLineupOptimizer::GetPlayoffBonusSettings() const
+	{
+	return { m_parameters.Get("playoffBonuses") != 0.0, m_parameters.Get("playoffBonusMinGain"), m_parameters.GetInt("playoffBonusDraws") };
 	}
 
 WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& input) const
@@ -1919,7 +1927,14 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 	// ce que vaut un bonus garde. Decote : compos et etats de forme futurs incertains. Chaque match futur
 	// est une optimisation rapide (bonusGainsOnly, bonusFutureSimulations scenarios), RemainingGameweeks() - 1
 	// matchs au plus.
-	const int remaining = day.RemainingGameweeks();
+	// Reserve pour les playoffs connue : ces bonus ne sont plus en jeu ici, et les autres ne comptent que sur la saison reguliere.
+	int remaining = day.RemainingGameweeks();
+	std::map<WMPGBonus, int> reserve;
+	if (const int rounds = std::max(0, input.dataSet.league.playoffGameweeks); day.playoffReserve && remaining > rounds)
+		{
+		reserve = *day.playoffReserve;
+		remaining -= rounds;
+		}
 	std::vector<std::map<WMPGBonus, double>> futureGains;
 	std::vector<int> futureGameweeks;
 	if (!candidates.empty())
@@ -1998,7 +2013,11 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 
 	std::vector<int> stock(count);
 	for (std::size_t i = 0; i < count; ++i)
-		stock[i] = std::max(0, candidates[i].option.stock);
+		{
+		WMPGLineupBonusOption& option = candidates[i].option;
+		if (const auto it = reserve.find(option.bonus); it != reserve.end()) option.reserved = std::clamp(it->second, 0, option.stock);
+		stock[i] = std::max(0, option.stock - option.reserved);
+		}
 	const double keepAll = value(value, 0, stock);
 
 	// Bonus joue maintenant : celui dont le gain depasse le plus ce qu'il rapporterait plus tard.
@@ -2010,10 +2029,16 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 		{
 		WMPGLineupBonusOption& option = candidates[i].option;
 
-		stock[i]--;
-		const double opportunity = keepAll - value(value, 0, stock);
-		stock[i]++;
-		option.requiredGain = std::max(opportunity, settings.bonusMinGain);
+		const bool reserved = stock[i] <= 0;
+		double opportunity = 0.0;
+		if (reserved) option.comment = "A garder pour les playoffs";
+		else
+			{
+			stock[i]--;
+			opportunity = keepAll - value(value, 0, stock);
+			stock[i]++;
+			option.requiredGain = std::max(opportunity, settings.bonusMinGain);
+			}
 
 		for (std::size_t t = 0; t < known; ++t)
 			{
@@ -2022,7 +2047,7 @@ WMPGLineupPlan WMPGMonteCarloLineupOptimizer::Optimize(const WMPGLineupInput& in
 			option.futureText += buffer;
 			}
 
-		if (option.gain >= settings.bonusMinGain && option.gain - opportunity > recommendedMargin + 1e-9)
+		if (!reserved && option.gain >= settings.bonusMinGain && option.gain - opportunity > recommendedMargin + 1e-9)
 			{
 			recommendedMargin = option.gain - opportunity;
 			recommendedIndex = static_cast<int>(i);

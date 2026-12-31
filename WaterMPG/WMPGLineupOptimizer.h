@@ -165,6 +165,7 @@ struct WMPGLineupBonusOption
 	int stock = 0;
 	WMPGLineupEvaluation evaluation;
 	double gain = 0.0;              // Points attendus en plus par rapport a "sans bonus".
+	int reserved = 0;               // Exemplaires gardes pour les playoffs (WMPGMatchDay::playoffReserve).
 	double requiredGain = 0.0;      // Gain minimum pour justifier son utilisation maintenant.
 	std::string futureText;         // Gain du meme bonus aux matchs suivants.
 	bool recommended = false;
@@ -324,7 +325,15 @@ class WMPGLineupOptimizer
 		// Chaque compo de chaque coach a chaque journee de saison reguliere est celle de Optimize (preparation de
 		// match complete) ; les journees s'enchainent (stock de bonus, compo precedente de l'adversaire). Les
 		// saisons sont ensuite simulees par SimulateLeague. Appele depuis un thread de calcul.
+		// Notre equipe garde pour les playoffs les bonus de PlanPlayoffBonuses.
 		WMPGLeagueAnalysis AnalyzeLeague(const WMPGLeagueAnalysisInput& input) const;
+
+		// Bonus de notre equipe a garder pour les playoffs (chances de titre). Invalide sans playoffs, une fois la
+		// saison reguliere finie, sans bonus, si l'option est desactivee ou si la ligue n'est pas simulable.
+		bool NeedsPlayoffBonusPlan(const WMPGMercatoDataSet& dataSet, const WMPGMatchDay& day) const;
+		WMPGPlayoffBonusPlan PlanPlayoffBonuses(const WMPGLeagueAnalysisInput& input) const;
+		struct PlayoffBonusSettings { bool enabled = false; double minGain = 0.01; int draws = 5000; };
+		virtual PlayoffBonusSettings GetPlayoffBonusSettings() const { return {}; }
 
 		// Simulation des saisons avec les compos calculees (propre au modele de match de l'optimiseur).
 		virtual bool SimulatesLeague() const { return false; }
@@ -336,4 +345,11 @@ class WMPGLineupOptimizer
 		virtual std::shared_ptr<const WMPGLiveForecast> PrepareLive(const WMPGLivePredictionInput&) const { return nullptr; }
 		// Commun a tous les optimiseurs : n'utilise que les previsions figees et le moteur de match.
 		static WMPGLivePrediction PredictLive(const WMPGLiveForecast& forecast, const WMPGMatch& match, const std::atomic<bool>* cancelRequested = nullptr);
+
+	private:
+		// Compos (Optimize) de tous les coachs pour les journees regulieres restantes. rivals : compos deja connues,
+		// seule notre equipe est recalculee. gains : gain moyen de chaque bonus, toutes preparations confondues.
+		WMPGLeagueLineups PrepareLineups(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups* rivals = nullptr,
+			std::map<WMPGBonus, double>* gains = nullptr) const;
+		WMPGPlayoffBonusPlan ChoosePlayoffBonuses(const WMPGLeagueAnalysisInput& input, const WMPGLeagueLineups& lineups) const;
 	};
