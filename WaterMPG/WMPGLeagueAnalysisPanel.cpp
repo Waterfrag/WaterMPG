@@ -343,15 +343,14 @@ void WMPGLeagueAnalysisPanel::DrawGameweeks(const WMPGMatchDay& day)
 	if (!GameweekCombo("Journee##Results", m_resultsGameweek, false)) return;
 
 	constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY;
-	if (!ImGui::BeginTable("##Results", 8, flags)) return;
+	if (!ImGui::BeginTable("##Results", 7, flags)) return;
 	ImGui::TableSetupScrollFreeze(0, 1);
 	ImGui::TableSetupColumn("Domicile");
 	ImGui::TableSetupColumn("Exterieur");
+	ImGui::TableSetupColumn("Buts attendus");
 	ImGui::TableSetupColumn("1");
 	ImGui::TableSetupColumn("N");
 	ImGui::TableSetupColumn("2");
-	ImGui::TableSetupColumn("Buts attendus");
-	ImGui::TableSetupColumn("Score probable");
 	ImGui::TableSetupColumn("Score reel");
 	ImGui::TableHeadersRow();
 	auto name = [&](const std::string& id)
@@ -367,21 +366,25 @@ void WMPGLeagueAnalysisPanel::DrawGameweeks(const WMPGMatchDay& day)
 		ImGui::TableSetColumnIndex(1); name(fixture.away);
 		if (fixture.played)
 			{
-			for (int c = 2; c <= 6; ++c) { ImGui::TableSetColumnIndex(c); ImGui::TextDisabled("-"); }
-			ImGui::TableSetColumnIndex(7); ImGui::Text("%d - %d", fixture.homeScore, fixture.awayScore);
+			for (int c = 2; c <= 5; ++c) { ImGui::TableSetColumnIndex(c); ImGui::TextDisabled("-"); }
+			ImGui::TableSetColumnIndex(6); ImGui::Text("%d - %d", fixture.homeScore, fixture.awayScore);
 			continue;
 			}
 		const bool simulated = fixture.homeWin + fixture.draw + fixture.awayWin > 0.0;
-		ImGui::TableSetColumnIndex(2); ShadeCell(fixture.homeWin); Percent(fixture.homeWin);
-		ImGui::TableSetColumnIndex(3); ShadeCell(fixture.draw, ImVec4(0.6f, 0.6f, 0.6f, 1.0f)); Percent(fixture.draw);
-		ImGui::TableSetColumnIndex(4); ShadeCell(fixture.awayWin); Percent(fixture.awayWin);
-		ImGui::TableSetColumnIndex(5);
-		if (simulated) ImGui::Text("%.2f - %.2f", fixture.homeGoals, fixture.awayGoals);
+		// Le score exact le plus frequent est presque toujours petit et rare : en infobulle, pour ne pas passer pour la prevision.
+		ImGui::TableSetColumnIndex(2);
+		if (simulated)
+			{
+			ImGui::Text("%.2f - %.2f", fixture.homeGoals, fixture.awayGoals);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Moyenne des buts simules, buts MPG compris.\nScore exact le plus frequent : %d - %d (%.0f%% des simulations).",
+					fixture.likelyHome, fixture.likelyAway, 100.0 * fixture.likelyShare);
+			}
 		else ImGui::TextDisabled("-");
-		ImGui::TableSetColumnIndex(6);
-		if (simulated) ImGui::Text("%d - %d (%.0f%%)", fixture.likelyHome, fixture.likelyAway, 100.0 * fixture.likelyShare);
-		else ImGui::TextDisabled("-");
-		ImGui::TableSetColumnIndex(7); ImGui::TextDisabled("a jouer");
+		ImGui::TableSetColumnIndex(3); ShadeCell(fixture.homeWin); Percent(fixture.homeWin);
+		ImGui::TableSetColumnIndex(4); ShadeCell(fixture.draw, ImVec4(0.6f, 0.6f, 0.6f, 1.0f)); Percent(fixture.draw);
+		ImGui::TableSetColumnIndex(5); ShadeCell(fixture.awayWin); Percent(fixture.awayWin);
+		ImGui::TableSetColumnIndex(6); ImGui::TextDisabled("a jouer");
 		}
 	ImGui::EndTable();
 	}

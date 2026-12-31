@@ -387,7 +387,7 @@ Les compos sont calculées en parallèle : chacune démarre dès que la compo pr
 **Onglets**
 
 - **Classement** : classement actuel (points, matchs, V-N-D, différence), puis *Force* = points par match attendus contre chacun des autres coachs, à domicile et à l’extérieur, sans bonus (infobulle : buts marqués et encaissés par match) ; *Calendrier* = points par match attendus sur les matchs restants réels (bonus compris) ; points et différence attendus en fin de saison régulière ; rang moyen ; avec des playoffs, chance de se qualifier et d’être champion ; enfin la distribution du rang final (égalités départagées au hasard ; la colonne « 1er » donne la chance de finir premier). Notre équipe est en bleu.
-- **Journées** : pour une journée, chaque affiche avec les chances de victoire à domicile, de nul et de victoire à l’extérieur, les buts attendus et le score le plus probable (avec sa fréquence) ; le score réel pour les matchs joués.
+- **Journées** : pour une journée, chaque affiche avec les buts attendus (moyenne simulée, buts MPG compris ; le score exact le plus fréquent est en infobulle) et les chances de victoire à domicile, de nul et de victoire à l’extérieur ; le score réel pour les matchs joués.
 - **Compos** : pour une journée de saison régulière, la compo de chaque coach (ou d’un seul) : formation, adversaire, somme des notes attendues des titulaires (présence comprise), titulaires par ligne, capitaine, banc, remplacements tactiques et bonus. « (optimisée) » : préparation complète ; « (estimée) » : l’optimisation a échoué pour ce coach, compo heuristique et bonus tiré au hasard.
 - **Hypothèses** : rappel des hypothèses du calcul, nombre de compos optimisées, usage du cache de scénarios.
 
