@@ -63,6 +63,38 @@ using Markets = std::function<std::vector<World>(int,unsigned)>;
 using Rebuild = std::function<std::pair<bool,double>(const World&,const Prices&,const std::vector<bool>&)>;
 using Legal = std::function<bool(const Prices&)>;
 
+// Repartit les credits non mises : chaque hausse retenue est celle qui augmente le plus la chance de l'emporter par credit
+// (toutes les hausses financables sont comparees, pour franchir les paliers de la courbe). Une mise perdue est remboursee ;
+// une hausse sans effet sur les chances n'est pas faite. Rend les credits qui restent.
+inline int SpreadRemainder(const std::vector<Target>& targets, Prices& prices, int credits, const Limits& limits)
+	{
+	Limits line{};
+	for (std::size_t i=0;i<targets.size();++i) line[targets[i].line]+=prices[i];
+	while (credits>0)
+		{
+		double best=1e-6;
+		std::size_t chosen=targets.size();
+		int raise=0;
+		for (std::size_t i=0;i<targets.size();++i)
+			{
+			const Target& t=targets[i];
+			if (prices[i]<t.floor) continue;
+			int most=std::min(credits,t.cap-prices[i]);
+			if (limits[t.line]>0) most=std::min(most,limits[t.line]-line[t.line]);
+			for (int step=1;step<=most;++step)
+				{
+				const double gain=(t.Chance(prices[i]+step)-t.Chance(prices[i]))/step;
+				if (gain>best+1e-12) { best=gain; chosen=i; raise=step; }
+				}
+			}
+		if (chosen==targets.size()) break;
+		prices[chosen]+=raise;
+		line[targets[chosen].line]+=raise;
+		credits-=raise;
+		}
+	return credits;
+	}
+
 inline Result Optimize(const std::vector<Target>& targets, const Prices& initial, int budget, const Limits& limits,
 	const Markets& draw, const Legal& legal, int draws, int validation,
 	int passes, double aversion, const Rebuild& rebuild, const std::function<void()>& cancel)

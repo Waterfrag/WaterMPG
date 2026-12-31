@@ -175,6 +175,10 @@ WMPGSimulatedSquadOptimizer::WMPGSimulatedSquadOptimizer(WMPGSquadOptimizer& bas
 		"Marches simules ou chaque cible est tour a tour gagnee puis perdue : joueurs achetes par les adversaires a ce tour (taux d'achat MPGStats), "
 		"autres cibles gagnees selon leur mise, repli dispute au tour suivant. 0 : remplacants supposes toujours disponibles.");
 
+	m_parameters.AddInt("bids.spreadFromTurn", "Miser tout le reste a partir du tour", 2, 0, 10,
+		"A partir de ce tour, les credits que les mises laissent de cote vont la ou ils augmentent le plus la chance de l'emporter "
+		"(budget et plafonds respectes ; rien n'est ajoute quand aucune chance n'augmente). 0 : desactive.");
+
 	m_parameters.AddInt("fillers.lastTurn", "Remplacer les bouche-trous jusqu'au tour", 1, 0, 10,
 		"Jusqu'a ce tour, un remplacant qui ne joue pas (sous le seuil d'un joueur jouable), pris seulement pour l'effectif minimal, laisse sa place "
 		"a un joueur jouable du meme poste tente a sa cote, si le budget le permet et si l'effectif final y gagne. 0 : desactive.");
@@ -1369,6 +1373,64 @@ WMPGSquadPlan WMPGSimulatedSquadOptimizer::Optimize(const WMPGOptimizerInput& in
 		ParallelFor(plans.size(), threads, [&](std::size_t index) { preferEarly(*plans[index], search, validation); });
 		endStage("joueurs qui partent tot");
 		}
+
+	// --- Credits non mises -----------------------------------------------------------------------------------
+	// Les etapes precedentes comptent un credit economise pour un credit, quel que soit le tour. Plus le mercato avance, moins
+	// il en reste pour le depenser : le reste est reparti sur les mises. Avant l'etape de risque, qui juge donc les mises proposees.
+	auto spreadRemainder = [&](Candidate& candidate)
+		{
+		WMPGSquadPlan& target = candidate.plan;
+		const int coachCount = dataSet.league.coachCount;
+		const double playerShare = m_parameters.Get("bids.maxPlayerShare");
+		const int playerCap = playerShare > 0.0 ? static_cast<int>(std::floor(playerShare * dataSet.mercato.remainingBudget)) : target.budget;
+		WMPGJointBids::Limits limits{};
+		for (std::size_t line = 0; line < WMPG_POSITION_COUNT; ++line)
+			limits[line] = base.GetInt(std::string("budget.maxCredits.") + "GDMA"[line]);
+
+		std::vector<WMPGJointBids::Target> targets;
+		std::vector<WMPGSquadPick*> picks;
+		WMPGJointBids::Prices prices;
+		int rest = target.budget;
+		for (WMPGSquadPick& pick : target.picks)
+			if (!pick.owned) rest -= pick.price;
+		if (rest <= 0) return;
+		for (WMPGSquadPick& pick : target.picks)
+			{
+			if (pick.owned) continue;
+			const WMPGPlayerProfile& player = dataSet.players[pick.playerIndex];
+			const int floor = std::max(1, player.quotation);
+			WMPGJointBids::Target t{ pick.playerIndex, WMPGPositionIndex(player.position), floor, std::max(pick.price, std::min(playerCap, pick.price + rest)), {} };
+			const WMPGAuctionMarket market = player.auctionMarket && player.auctionMarket->Select(coachCount) ? *player.auctionMarket : SyntheticMarket(floor, pick.market);
+			for (int bid = floor; bid <= t.cap; ++bid)
+				t.probabilities.push_back(std::clamp(1.0 - competition * (1.0 - market.WinProbability(bid, dataSet.mercato.turn, coachCount, floor, winTies)), 0.0, 1.0));
+			targets.push_back(std::move(t));
+			picks.push_back(&pick);
+			prices.push_back(pick.price);
+			}
+
+		const int left = WMPGJointBids::SpreadRemainder(targets, prices, rest, limits);
+		if (left == rest) return;
+		std::string raised;
+		for (std::size_t i = 0; i < picks.size(); ++i)
+			{
+			WMPGSquadPick& pick = *picks[i];
+			const int extra = prices[i] - pick.price;
+			if (extra <= 0) continue;
+			raised += (raised.empty() ? "" : ", ") + dataSet.players[pick.playerIndex].GetDisplayName() + Format(" (%d -> %d)", pick.price, prices[i]);
+			pick.price = prices[i];
+			pick.winProbability = targets[i].Chance(prices[i]);
+			pick.maximum = std::max(pick.maximum, pick.price);
+			target.totalCost += extra;
+			target.spentByPosition[targets[i].line] += extra;
+			}
+		candidate.notes.push_back(Format("Credits non mises repartis (%d sur %d) : %s.", rest - left, rest, raised.c_str()));
+		};
+	if (const int first = m_parameters.GetInt("bids.spreadFromTurn"); useShortlist && optimalBids && first > 0 && dataSet.mercato.turn >= first)
+		for (std::size_t index = 0; index < candidates.size(); ++index)
+			{
+			spreadRemainder(candidates[index]);
+			if (originals[index]) spreadRemainder(*originals[index]);
+			}
 
 	// Arbitrage direct sur les points des effectifs reconstruits. Ne pas extrapoler
 	// une pente unique depuis une autre formation ou depuis le seul effectif ideal.

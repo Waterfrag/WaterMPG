@@ -27,6 +27,22 @@ int main()
 		last=p;
 		}
 
+	// Credits non mises : meilleur gain par credit, paliers franchis, plafonds respectes, rien sans gain.
+		{
+		const Target steep{0,1,10,20,{.2,.3,.4,.5,.5,.5,.5,.5,.5,.5,.5}};
+		const Target plateau{1,2,10,20,{.5,.5,.5,.8,.8,.8,.8,.8,.8,.8,.8}};
+		const Target sure{2,3,5,20,std::vector<double>(16,1.0)};
+		const std::vector<Target> all={steep,plateau,sure};
+		Prices prices={10,10,5};
+		assert(SpreadRemainder(all,prices,10,{})==4 && prices==(Prices{13,13,5}));
+		prices={10,10,5};
+		assert(SpreadRemainder(all,prices,2,{})==0 && prices==(Prices{12,10,5}));
+		prices={10,10,5};
+		assert(SpreadRemainder(all,prices,10,{0,11,0,0})==6 && prices==(Prices{11,13,5}));
+		prices={10,10,5};
+		assert(SpreadRemainder(all,prices,0,{})==0 && prices==(Prices{10,10,5}));
+		}
+
 	// Prix recents : melange de ligues (30 recentes a 20 credits, 10 anciennes a 10 credits).
 		{
 		WMPGAuctionMarket::Sample old, recent;
