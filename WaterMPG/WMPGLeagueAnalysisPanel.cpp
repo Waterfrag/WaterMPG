@@ -1,6 +1,7 @@
 #include "WMPGLeagueAnalysisPanel.h"
 
 #include "WMPGAppState.h"
+#include "WMPGDistributionView.h"
 #include "WMPGLineupOptimizer.h"
 
 #include <imgui.h>
@@ -9,9 +10,11 @@
 #include <array>
 #include <map>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -43,6 +46,27 @@ namespace
 		if (share <= 0.0) ImGui::TextDisabled("-");
 		else if (share < 0.005) ImGui::TextUnformatted("<1%");
 		else ImGui::Text("%.0f%%", 100.0 * share);
+		}
+
+	// Infobulle de l'element precedent : distribution du rang final d'un coach sur les saisons simulees.
+	void RankTooltip(const WMPGLeagueAnalysis::Team& team, int draws)
+		{
+		if (!ImGui::IsItemHovered()) return;
+		std::vector<float> ranks;
+		for (std::size_t rank = 0; rank < team.rankShare.size(); ++rank)
+			ranks.insert(ranks.end(), static_cast<std::size_t>(std::llround(team.rankShare[rank] * draws)), static_cast<float>(rank + 1));
+		WMPGDistribution distribution;
+		distribution.Set(std::move(ranks));
+
+		WMPGDistributionStyle style;
+		style.title = team.name + " : rang final";
+		style.valueLabel = "Rang a la fin de la saison reguliere";
+		style.explanation = "Egalites departagees au hasard.";
+		style.binWidth = 1.0;
+		style.range = std::pair(1.0, static_cast<double>(team.rankShare.size()));
+		style.reversed = true;     // Le 1er a droite.
+		style.decimals = 1;
+		WMPGDistributionTooltip(distribution, style);
 		}
 	}
 
@@ -265,7 +289,7 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 			{ 6, "Points par match attendus contre chacun des autres coachs (domicile et exterieur, sans bonus),\nsur les journees restantes : la force de l'effectif, independante du calendrier." },
 			{ 7, "Points par match attendus sur ses matchs restants (adversaires reels, bonus compris)." },
 			{ 8, "Points attendus a la fin de la saison reguliere." },
-			{ 9, "Rang moyen a la fin de la saison reguliere." },
+			{ 9, "Rang moyen a la fin de la saison reguliere.\nSurvoler une valeur : distribution du rang sur les saisons simulees." },
 		};
 	ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
 	for (int column = 0; column < fixed + teamCount; ++column)
@@ -302,6 +326,7 @@ void WMPGLeagueAnalysisPanel::DrawStandings(const WMPGMatchDay& day)
 		ImGui::TableSetColumnIndex(8); ImGui::Text("%.1f", team.expectedPoints);
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Difference de buts attendue : %+.1f", team.expectedDifference);
 		ImGui::TableSetColumnIndex(9); ImGui::Text("%.1f", team.expectedRank);
+		RankTooltip(team, analysis.draws);
 		int column = 10;
 		if (playoffs)
 			{

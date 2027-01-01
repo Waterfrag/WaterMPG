@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct WMPGDistributionStyle
@@ -15,6 +16,8 @@ struct WMPGDistributionStyle
 	std::string valueLabel;             // Grandeur en abscisse (legende).
 	std::string explanation;            // Texte sous la courbe (facultatif).
 	double binWidth = 0.0;              // 0 : automatique. Les classes sont centrees sur les multiples de binWidth.
+	std::optional<std::pair<double, double>> range;   // Cadre impose, sans couper les queues : valeurs discretes et bornees (rang). Demande binWidth.
+	bool reversed = false;              // Valeurs decroissantes de gauche a droite (rang : le 1er a droite). Incompatible avec resultZones.
 	bool smooth = false;                // Densite lissee au lieu des barres : pour peu de tirages d'une valeur continue et positive.
 	bool resultZones = false;           // Note de match : fond rouge sous -0,5 (defaite), vert au-dessus de 0,5 (victoire).
 	std::optional<double> actual;       // Valeur reelle a marquer (post mortem).

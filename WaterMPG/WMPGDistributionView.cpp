@@ -61,6 +61,7 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 	// Classes centrees sur les multiples du pas ; queues extremes (0,5 % de chaque cote) hors cadre.
 	double first = distribution.Quantile(0.005);
 	double last = distribution.Quantile(0.995);
+	if (style.range) { first = style.range->first; last = style.range->second; }
 	if (style.actual) { first = (std::min)(first, *style.actual); last = (std::max)(last, *style.actual); }
 	const double width = style.binWidth > 0.0 ? style.binWidth : NiceStep((last - first) / 30.0);
 	const long long firstBin = std::llround(first / width);
@@ -100,7 +101,11 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 
 	const double xMin = style.smooth ? (std::max)(0.0, first - 3.0 * bandwidth) : (static_cast<double>(firstBin) - 0.5) * width;
 	const double xMax = style.smooth ? last + 3.0 * bandwidth : (static_cast<double>(lastBin) + 0.5) * width;
-	auto toX = [&](double value) { return left + static_cast<float>((value - xMin) / (std::max)(1e-9, xMax - xMin)) * (right - left); };
+	auto toX = [&](double value)
+		{
+		const float share = static_cast<float>((value - xMin) / (std::max)(1e-9, xMax - xMin));
+		return left + (style.reversed ? 1.0f - share : share) * (right - left);
+		};
 	auto toY = [&](double count) { return bottom - static_cast<float>(count / maxCount) * (bottom - top); };
 
 	if (style.resultZones)
@@ -137,7 +142,8 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 		}
 
 	// Graduations en abscisse.
-	const double tick = NiceStep((xMax - xMin) / 8.0);
+	double tick = NiceStep((xMax - xMin) / 8.0);
+	if (style.range) tick = (std::max)(1.0, std::ceil(tick / width)) * width;     // Graduations sur des valeurs possibles seulement.
 	const int tickDecimals = tick >= 1.0 ? 0 : tick >= 0.1 ? 1 : 2;
 	for (double value = std::ceil(xMin / tick) * tick; value <= xMax + 1e-9; value += tick)
 		{
@@ -170,7 +176,7 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 				}
 		const double peak = (std::max)(1e-9, *std::max_element(density.begin(), density.end()));
 		for (int i = 0; i <= POINTS; ++i)
-			curve.push_back(ImVec2(left + (right - left) * i / POINTS, bottom - static_cast<float>(density[static_cast<std::size_t>(i)] / peak) * (bottom - top)));
+			curve.push_back(ImVec2(toX(xMin + (xMax - xMin) * i / POINTS), bottom - static_cast<float>(density[static_cast<std::size_t>(i)] / peak) * (bottom - top)));
 		for (std::size_t i = 0; i + 1 < curve.size(); ++i)
 			draw->AddQuadFilled(curve[i], curve[i + 1], ImVec2(curve[i + 1].x, bottom), ImVec2(curve[i].x, bottom), COLOR_FILL);
 		// Un trait par tirage : le lissage ne cache pas leur petit nombre.
@@ -181,8 +187,9 @@ void WMPGDrawDistribution(const WMPGDistribution& distribution, const WMPGDistri
 	else for (int b = 0; b < binCount; ++b)
 		{
 		const double center = static_cast<double>(firstBin + b) * width;
-		const float x0 = toX(center - 0.5 * width);
-		const float x1 = toX(center + 0.5 * width);
+		const float side = style.reversed ? -0.5f : 0.5f;     // x0 : bord gauche a l'ecran.
+		const float x0 = toX(center - side * width);
+		const float x1 = toX(center + side * width);
 		const float y = toY(counts[static_cast<std::size_t>(b)]);
 		if (counts[static_cast<std::size_t>(b)] > 0) draw->AddRectFilled(ImVec2(x0 + 0.5f, y), ImVec2(x1 - 0.5f, bottom), COLOR_FILL);
 		curve.push_back(ImVec2(toX(center), y));
